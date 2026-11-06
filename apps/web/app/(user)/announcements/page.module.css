@@ -1,0 +1,753 @@
+.announcementsPage {
+  position: relative;
+  z-index: 1;
+  min-height: calc(100vh - 60px);
+  padding-top: 60px;
+  display: flex;
+  flex-direction: column;
+}
+
+.annHeader {
+  padding: 2.5rem 3rem 1.5rem;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.1);
+  background: var(--ash);
+}
+
+.annHeader h1 {
+  font-family: 'Cinzel', serif;
+  font-size: 2rem;
+  font-weight: 400;
+  color: var(--cream);
+  margin-bottom: 0.3rem;
+}
+
+.annHeader h1 span {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.subhead {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: rgba(201, 168, 76, 0.6);
+  margin-bottom: 0.8rem;
+}
+
+.description {
+  font-size: 1.05rem;
+  font-style: italic;
+  color: rgba(232, 224, 208, 0.55);
+  max-width: 700px;
+  line-height: 1.6;
+}
+
+.filterTabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.1);
+  background: var(--stone);
+  padding: 0 3rem;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.filterTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.filterTab {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  padding: 1rem 1.4rem;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: rgba(232, 224, 208, 0.4);
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s;
+  white-space: nowrap;
+  margin-bottom: -1px;
+}
+
+.filterTab:hover {
+  color: rgba(232, 224, 208, 0.7);
+}
+
+.filterTabActive {
+  color: var(--gold);
+  border-bottom-color: var(--gold);
+}
+
+.annBody {
+  flex: 1;
+  padding: 2.5rem 3rem;
+  overflow-y: auto;
+  min-height: 300px;
+}
+
+.announcementCard {
+  background: var(--ash);
+  border: 1px solid rgba(201, 168, 76, 0.15);
+  border-radius: 12px;
+  padding: 1.8rem;
+  margin-bottom: 2rem;
+  transition: all 0.3s;
+  animation: fadeIn 0.5s ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.announcementCard:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.announcementHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.announcementTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.4rem;
+  color: var(--gold);
+  margin-bottom: 0.3rem;
+}
+
+.announcementMeta {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.announcementBadge {
+  background: rgba(201, 168, 76, 0.15);
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  border-radius: 30px;
+  padding: 0.35rem 1rem;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badgeEvent {
+  background: rgba(46, 125, 50, 0.2);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #86efac;
+}
+
+.badgeHoliday {
+  background: rgba(147, 51, 234, 0.2);
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #d8b4fe;
+}
+
+.badgeMaintenance {
+  background: rgba(234, 88, 12, 0.2);
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #fdba74;
+}
+
+.badgeEmergency {
+  background: rgba(220, 38, 38, 0.25);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+}
+
+.badgeNotice {
+  background: rgba(2, 132, 199, 0.2);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.badgeGeneral {
+  background: rgba(201, 168, 76, 0.15);
+  border-color: rgba(201, 168, 76, 0.35);
+  color: var(--gold);
+}
+
+.scheduleBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(26, 24, 20, 0.9);
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 6px;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.78rem;
+  color: var(--cream);
+  margin-top: 0.4rem;
+}
+
+.announcementDate {
+  font-size: 0.85rem;
+  color: rgba(232, 224, 208, 0.5);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.announcementContent {
+  font-size: 1rem;
+  line-height: 1.8;
+  color: rgba(232, 224, 208, 0.8);
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.1);
+  white-space: pre-wrap;
+}
+
+.reactionBar {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.reactionBtn {
+  background: var(--stone);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 30px;
+  padding: 0.5rem 1.2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 0.9rem;
+  color: rgba(232, 224, 208, 0.8);
+}
+
+.reactionBtn:hover {
+  background: rgba(201, 168, 76, 0.15);
+  border-color: var(--gold);
+}
+
+.reactionBtnActive {
+  background: rgba(201, 168, 76, 0.2);
+  border-color: var(--gold);
+}
+
+.reactionIcon {
+  font-size: 1.1rem;
+}
+
+.reactionCount {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.8rem;
+  color: rgba(232, 224, 208, 0.8);
+}
+
+.commentsSection {
+  margin-top: 1rem;
+}
+
+.commentsHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.commentsTitle {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.8rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.commentCount {
+  background: rgba(201, 168, 76, 0.15);
+  border-radius: 20px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.7rem;
+}
+
+.commentForm {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.commentInputWrapper {
+  flex: 1;
+  position: relative;
+  min-width: 200px;
+}
+
+.commentInput {
+  width: 100%;
+  background: var(--stone);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 30px;
+  padding: 0.8rem 1.2rem;
+  color: var(--cream);
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 0.95rem;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.commentInput:focus {
+  border-color: var(--gold);
+  background: rgba(26, 24, 20, 0.95);
+}
+
+.commentInput::placeholder {
+  color: rgba(232, 224, 208, 0.3);
+  font-style: italic;
+}
+
+.commentSubmit {
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 30px;
+  padding: 0.8rem 2rem;
+  color: var(--stone);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.commentSubmit:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 15px rgba(201, 168, 76, 0.3);
+}
+
+.commentsList {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.commentItem {
+  background: var(--stone);
+  border: 1px solid rgba(201, 168, 76, 0.1);
+  border-radius: 8px;
+  padding: 1rem;
+  animation: slideIn 0.3s ease;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.commentHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.commentAuthor {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.commentAvatar {
+  width: 30px;
+  height: 30px;
+  background: rgba(201, 168, 76, 0.2);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  color: var(--gold);
+}
+
+.commentName {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.8rem;
+  color: var(--cream);
+}
+
+.commentDate {
+  font-size: 0.7rem;
+  color: rgba(232, 224, 208, 0.3);
+}
+
+.commentText {
+  font-size: 0.95rem;
+  color: rgba(232, 224, 208, 0.8);
+  line-height: 1.5;
+  margin-left: 2.5rem;
+}
+
+.commentActions {
+  display: flex;
+  gap: 1rem;
+  margin-top: 0.5rem;
+  margin-left: 2.5rem;
+}
+
+.commentAction {
+  background: transparent;
+  border: none;
+  color: rgba(232, 224, 208, 0.4);
+  font-size: 0.75rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  transition: color 0.2s;
+}
+
+.commentAction:hover {
+  color: var(--gold);
+}
+
+.emptyState {
+  text-align: center;
+  padding: 5rem 2rem;
+  background: var(--ash);
+  border: 1px dashed rgba(201, 168, 76, 0.2);
+  border-radius: 16px;
+  max-width: 600px;
+  margin: 2rem auto;
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0% {
+    opacity: 0.8;
+  }
+
+  50% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0.8;
+  }
+}
+
+.emptyState svg {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 1.5rem;
+  opacity: 0.3;
+  stroke: var(--gold);
+}
+
+.emptyState h3 {
+  font-family: 'Cinzel', serif;
+  font-size: 1.8rem;
+  font-weight: 400;
+  color: var(--gold);
+  margin-bottom: 1rem;
+}
+
+.emptyState p {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.9rem;
+  color: rgba(232, 224, 208, 0.4);
+  line-height: 1.8;
+  margin-bottom: 2rem;
+}
+
+.waitingIcon {
+  font-size: 2.5rem;
+  margin-bottom: 1rem;
+  animation: bounce 2s infinite;
+}
+
+@keyframes bounce {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.adminBadge {
+  background: rgba(201, 168, 76, 0.1);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 30px;
+  padding: 0.5rem 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--gold);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.8rem;
+  margin-top: 1rem;
+  cursor: pointer;
+}
+
+.loadingSpinner {
+  display: inline-block;
+  width: 30px;
+  height: 30px;
+  border: 2px solid rgba(201, 168, 76, 0.2);
+  border-radius: 50%;
+  border-top-color: var(--gold);
+  animation: spin 1s ease-in-out infinite;
+  margin-right: 0.5rem;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.annFooter {
+  border-top: 1px solid rgba(201, 168, 76, 0.08);
+  padding: 1.2rem 3rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--stone);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  color: rgba(232, 224, 208, 0.2);
+}
+
+.footerLinks a {
+  color: rgba(201, 168, 76, 0.5);
+  text-decoration: none;
+  margin-left: 1.5rem;
+  transition: color 0.2s;
+}
+
+.footerLinks a:hover {
+  color: var(--gold);
+}
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: var(--gold);
+  color: var(--stone);
+  padding: 0.8rem 1.5rem;
+  border-radius: 30px;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.8rem;
+  transform: translateY(100px);
+  opacity: 0;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 1000;
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+}
+
+.toastShow {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .annHeader {
+    padding: 1.8rem 1.5rem;
+  }
+
+  .filterTabs {
+    padding: 0 1.5rem;
+  }
+
+  .annBody {
+    padding: 2rem 1.5rem;
+  }
+
+  .announcementHeader {
+    flex-direction: column;
+  }
+
+  .commentForm {
+    flex-direction: column;
+  }
+
+  .commentSubmit {
+    width: 100%;
+  }
+
+  .annFooter {
+    padding: 1rem 1.5rem;
+    flex-direction: column;
+    gap: 0.8rem;
+    text-align: center;
+  }
+
+  .footerLinks a {
+    margin: 0 0.8rem;
+  }
+}
+
+/* ========================================================
+   LIGHT MODE OVERRIDES FOR USER ANNOUNCEMENTS
+   ======================================================== */
+:global(html[data-theme="light"]) .annHeader {
+  background: #ffffff !important;
+  border-bottom: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .annHeader h1 {
+  color: var(--admin-header-text) !important;
+}
+
+:global(html[data-theme="light"]) .subhead {
+  color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .description {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .filterTabs {
+  background: var(--admin-bg) !important;
+  border-bottom: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .filterTab {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .filterTab:hover {
+  color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .filterTabActive {
+  color: var(--admin-gold) !important;
+  border-bottom-color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .announcementCard {
+  background: #ffffff !important;
+  border: 1px solid var(--admin-border) !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05) !important;
+}
+
+:global(html[data-theme="light"]) .announcementTitle {
+  color: var(--admin-header-text) !important;
+}
+
+:global(html[data-theme="light"]) .announcementDate {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .announcementContent {
+  color: var(--admin-text-main) !important;
+  border-bottom: 1px solid var(--admin-border-subtle) !important;
+}
+
+:global(html[data-theme="light"]) .scheduleBadge {
+  background: var(--admin-input-bg) !important;
+  border: 1px solid var(--admin-border) !important;
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .reactionBtn {
+  background: var(--admin-input-bg) !important;
+  border: 1px solid var(--admin-input-border) !important;
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .reactionBtn:hover {
+  background: var(--admin-gold-hover) !important;
+  border-color: var(--admin-gold) !important;
+  color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .reactionBtnActive {
+  background: var(--admin-gold-hover) !important;
+  border-color: var(--admin-gold) !important;
+  color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .reactionCount {
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .badgeEvent {
+  background: rgba(34, 197, 94, 0.1) !important;
+  border-color: rgba(34, 197, 94, 0.3) !important;
+  color: #15803d !important;
+}
+
+:global(html[data-theme="light"]) .badgeHoliday {
+  background: rgba(168, 85, 247, 0.1) !important;
+  border-color: rgba(168, 85, 247, 0.3) !important;
+  color: #7e22ce !important;
+}
+
+:global(html[data-theme="light"]) .badgeMaintenance {
+  background: rgba(249, 115, 22, 0.1) !important;
+  border-color: rgba(249, 115, 22, 0.3) !important;
+  color: #c2410c !important;
+}
+
+:global(html[data-theme="light"]) .badgeEmergency {
+  background: rgba(239, 68, 68, 0.1) !important;
+  border-color: rgba(239, 68, 68, 0.3) !important;
+  color: #b91c1c !important;
+}
+
+:global(html[data-theme="light"]) .badgeNotice {
+  background: rgba(14, 165, 233, 0.1) !important;
+  border-color: rgba(14, 165, 233, 0.3) !important;
+  color: #0369a1 !important;
+}
+
+:global(html[data-theme="light"]) .badgeGeneral {
+  background: rgba(161, 98, 7, 0.1) !important;
+  border-color: rgba(161, 98, 7, 0.3) !important;
+  color: #854d0e !important;
+}
+
+:global(html[data-theme="light"]) .annFooter {
+  background: #ffffff !important;
+  border-top: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .annFooterText,
+:global(html[data-theme="light"]) .footerLinks a {
+  color: var(--admin-text-muted) !important;
+}

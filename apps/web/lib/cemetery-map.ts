@@ -1,0 +1,214 @@
+export interface GravePerson {
+  id: string;
+  name: string;
+  birthDate: string;
+  deathDate: string;
+  photoDataUrl: string;
+}
+
+export type GravePlotStatus = 'available' | 'occupied' | 'reserved' | 'maintenance';
+
+export interface GravePlotPosition {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+}
+
+export interface GravePlot {
+  id: string;
+  label: string;
+  name: string;
+  restingCount: number | null;
+  status: GravePlotStatus;
+  position?: GravePlotPosition;
+  referenceBlue?: boolean;
+  people: GravePerson[];
+}
+
+export interface CemeteryRoadPoint {
+  x: number;
+  y: number;
+}
+
+export interface CemeteryRoad {
+  id: string;
+  points: CemeteryRoadPoint[];
+  style: 'marked' | 'edge';
+  width: number;
+}
+
+export function getDefaultCemeteryRoads(): CemeteryRoad[] {
+  const yScale = 844 / 768;
+  const routes = [
+    [[214, 184], [765, 184]],
+    [[305, 264], [765, 264]],
+    [[299, 469], [710, 469]],
+    [[299, 537], [710, 537]],
+    [[293, 452], [293, 604]],
+    [[764, 145], [764, 721]],
+    [[150, 604], [764, 604]],
+    [[788, 445], [850, 445]],
+    [[273, 672], [273, 722]],
+    [[150, 738], [850, 738]],
+  ] as const;
+
+  return routes.map((route, index) => ({
+    id: `default-road-${index + 1}`,
+    points: route.map(([x, y]) => ({ x, y: y * yScale })),
+    style: index === routes.length - 1 ? 'edge' : 'marked',
+    width: index === routes.length - 1 ? 9 : 13,
+  }));
+}
+
+export interface CemeteryMap {
+  id: string;
+  name: string;
+  plots: GravePlot[];
+  roads?: CemeteryRoad[];
+}
+
+function isGravePerson(value: unknown): value is GravePerson {
+  if (!value || typeof value !== 'object') return false;
+  const person = value as Record<string, unknown>;
+  return (
+    typeof person.id === 'string' &&
+    typeof person.name === 'string' &&
+    typeof person.birthDate === 'string' &&
+    typeof person.deathDate === 'string' &&
+    typeof person.photoDataUrl === 'string' &&
+    (person.photoDataUrl === '' ||
+      /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl))
+  );
+}
+
+function isGravePlotPosition(value: unknown): value is GravePlotPosition {
+  if (!value || typeof value !== 'object') return false;
+  const position = value as Record<string, unknown>;
+  return (
+    typeof position.x === 'number' &&
+    Number.isFinite(position.x) &&
+    typeof position.y === 'number' &&
+    Number.isFinite(position.y) &&
+    typeof position.width === 'number' &&
+    Number.isFinite(position.width) &&
+    position.width > 0 &&
+    typeof position.height === 'number' &&
+    Number.isFinite(position.height) &&
+    position.height > 0 &&
+    (position.rotation === undefined ||
+      (typeof position.rotation === 'number' && Number.isFinite(position.rotation))) &&
+    position.x >= 0 &&
+    position.y >= 0 &&
+    position.x + position.width <= 914 &&
+    position.y + position.height <= 844
+  );
+}
+
+function isCemeteryRoad(value: unknown): value is CemeteryRoad {
+  if (!value || typeof value !== 'object') return false;
+  const road = value as Record<string, unknown>;
+  return (
+    typeof road.id === 'string' &&
+    road.id.length > 0 &&
+    road.id.length <= 120 &&
+    (road.style === 'marked' || road.style === 'edge') &&
+    typeof road.width === 'number' &&
+    Number.isFinite(road.width) &&
+    road.width >= 4 &&
+    road.width <= 60 &&
+    Array.isArray(road.points) &&
+    road.points.length >= 2 &&
+    road.points.length <= 100 &&
+    road.points.every(point => {
+      if (!point || typeof point !== 'object') return false;
+      const coordinates = point as Record<string, unknown>;
+      return (
+        typeof coordinates.x === 'number' &&
+        Number.isFinite(coordinates.x) &&
+        coordinates.x >= 0 &&
+        coordinates.x <= 914 &&
+        typeof coordinates.y === 'number' &&
+        Number.isFinite(coordinates.y) &&
+        coordinates.y >= 0 &&
+        coordinates.y <= 844
+      );
+    })
+  );
+}
+
+export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      map =>
+        map &&
+        typeof map.id === 'string' &&
+        typeof map.name === 'string' &&
+        (map.roads === undefined ||
+          (Array.isArray(map.roads) &&
+            map.roads.length <= 200 &&
+            map.roads.every(isCemeteryRoad))) &&
+        Array.isArray(map.plots) &&
+        map.plots.every(
+          (plot: Omit<GravePlot, 'people'> & { people?: unknown }) =>
+            plot &&
+            typeof plot.id === 'string' &&
+            typeof plot.label === 'string' &&
+            typeof plot.name === 'string' &&
+            (plot.restingCount === null ||
+              (Number.isInteger(plot.restingCount) && plot.restingCount >= 1)) &&
+            (plot.status === undefined ||
+              plot.status === 'available' ||
+              plot.status === 'occupied' ||
+              plot.status === 'reserved' ||
+              plot.status === 'maintenance') &&
+            (plot.position === undefined || isGravePlotPosition(plot.position)) &&
+            (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
+            (plot.people === undefined ||
+              (Array.isArray(plot.people) && plot.people.every(isGravePerson))),
+        ),
+    )
+  );
+}
+
+export function isCemeteryMapPayload(value: unknown): value is CemeteryMap[] {
+  return (
+    isCemeteryMaps(value) &&
+    value.length <= 100 &&
+    value.every(
+      map =>
+        map.id.length > 0 &&
+        map.id.length <= 120 &&
+        map.name.length > 0 &&
+        map.name.length <= 120 &&
+        Array.isArray(map.roads) &&
+        map.roads.length <= 200 &&
+        map.roads.every(road => isCemeteryRoad(road) && road.id.length <= 120) &&
+        map.plots.length <= 10000 &&
+        map.plots.every(
+          plot =>
+            plot.id.length > 0 &&
+            plot.id.length <= 120 &&
+            plot.label.length <= 120 &&
+            (plot.status === 'available' ||
+              plot.status === 'occupied' ||
+              plot.status === 'reserved' ||
+              plot.status === 'maintenance') &&
+            isGravePlotPosition(plot.position) &&
+            Array.isArray(plot.people) &&
+            plot.people.length <= 100 &&
+            plot.people.every(
+              person =>
+                person.id.length > 0 &&
+                person.id.length <= 120 &&
+                person.name.length <= 160 &&
+                person.birthDate.length <= 32 &&
+                person.deathDate.length <= 32 &&
+                person.photoDataUrl.length <= 1_400_000,
+            ),
+        ),
+    )
+  );
+}

@@ -1,0 +1,1625 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import Image from 'next/image';
+import CemeteryVectorMap from './CemeteryVectorMap';
+import { LOWER_CEMETERY_MARKER_POSITIONS } from './lowerCemeteryMarkerPositions';
+import { getDefaultPlotPosition, isDefaultBluePlot } from './mapGeometry';
+import {
+  getDefaultCemeteryRoads,
+  isCemeteryMaps,
+  type CemeteryMap,
+  type CemeteryRoad,
+  type GravePerson,
+  type GravePlot,
+  type GravePlotStatus,
+} from '../../../../lib/cemetery-map';
+import type { PlotPosition } from './mapGeometry';
+import styles from './page.module.css';
+
+const STORAGE_KEY = 'cemeteryAdminMaps';
+const LOWER_CEMETERY_ID = 'lower-cemetery';
+const MAX_MAP_UNDO_STEPS = 100;
+const DEFAULT_GRAVE_IMAGE = '/grave-default.jpg';
+
+interface MapLayoutSnapshot {
+  mapId: string;
+  plots: GravePlot[];
+  roads?: CemeteryRoad[];
+}
+
+function createMapLayoutSnapshot(map: CemeteryMap): MapLayoutSnapshot {
+  return { mapId: map.id, plots: map.plots, roads: map.roads };
+}
+
+function areMapLayoutsEqual(left: CemeteryMap, right: CemeteryMap): boolean {
+  return (
+    left.plots.length === right.plots.length &&
+    left.plots.every((plot, index) => {
+      const nextPlot = right.plots[index];
+      if (
+        !nextPlot ||
+        plot.id !== nextPlot.id ||
+        plot.label !== nextPlot.label ||
+        plot.referenceBlue !== nextPlot.referenceBlue
+      ) return false;
+      if (plot.position === nextPlot.position) return true;
+      return Boolean(
+        plot.position &&
+        nextPlot.position &&
+        plot.position.x === nextPlot.position.x &&
+        plot.position.y === nextPlot.position.y &&
+        plot.position.width === nextPlot.position.width &&
+        plot.position.height === nextPlot.position.height,
+      );
+    }) &&
+    JSON.stringify(left.roads) === JSON.stringify(right.roads)
+  );
+}
+
+function applyMapLayoutSnapshot(map: CemeteryMap, snapshot: MapLayoutSnapshot): CemeteryMap {
+  const savedPlotIds = new Set(snapshot.plots.map(plot => plot.id));
+  const currentPlots = new Map(map.plots.map(plot => [plot.id, plot]));
+  const plots = snapshot.plots.map(savedPlot => {
+    const currentPlot = currentPlots.get(savedPlot.id);
+    return currentPlot
+      ? {
+          ...currentPlot,
+          label: savedPlot.label,
+          position: savedPlot.position,
+          referenceBlue: savedPlot.referenceBlue,
+        }
+      : savedPlot;
+  });
+  const plotsWithResidentsAddedAfterSnapshot = map.plots.filter(
+    plot => !savedPlotIds.has(plot.id) && plot.people.length > 0,
+  );
+
+  return {
+    ...map,
+    plots: [...plots, ...plotsWithResidentsAddedAfterSnapshot],
+    roads: snapshot.roads,
+  };
+}
+
+const LOWER_CEMETERY: CemeteryMap = {
+  id: LOWER_CEMETERY_ID,
+  name: 'Lower Cemetery',
+  roads: getDefaultCemeteryRoads(),
+  plots: Array.from({ length: LOWER_CEMETERY_MARKER_POSITIONS.length }, (_, index) => {
+    const label = String(index + 1).padStart(3, '0');
+    return {
+      id: label,
+      label,
+      name: '',
+      restingCount: null,
+      status: 'available',
+      referenceBlue: isDefaultBluePlot(index, true),
+      people: [],
+    };
+  }),
+};
+
+const DEFAULT_MAPS: CemeteryMap[] = [LOWER_CEMETERY];
+const PLOT_STATUS_LABELS: Record<GravePlotStatus, string> = {
+  available: 'Available',
+  occupied: 'Occupied',
+  reserved: 'Reserved',
+  maintenance: 'Maintenance',
+};
+const PLOT_STATUS_OPTIONS: GravePlotStatus[] = [
+  'available',
+  'occupied',
+  'reserved',
+  'maintenance',
+];
+
+function isGravePlotStatus(value: string): value is GravePlotStatus {
+  return PLOT_STATUS_OPTIONS.includes(value as GravePlotStatus);
+}
+
+interface SharedMapResponse {
+  maps?: unknown;
+  updatedAt?: string | null;
+  history?: unknown;
+  error?: string;
+}
+
+interface SharedMapRevision {
+  id: string;
+  changedAt: string;
+  changedBy: string;
+}
+
+function isSharedMapRevision(value: unknown): value is SharedMapRevision {
+  if (!value || typeof value !== 'object') return false;
+  const revision = value as Record<string, unknown>;
+  return (
+    typeof revision.id === 'string' &&
+    typeof revision.changedAt === 'string' &&
+    typeof revision.changedBy === 'string'
+  );
+}
+
+function readSharedMapHistory(value: unknown): SharedMapRevision[] {
+  if (!Array.isArray(value) || !value.every(isSharedMapRevision)) {
+    throw new Error('Shared map revision history has an unexpected format.');
+  }
+  return value;
+}
+
+async function readSharedMapResponse(response: Response): Promise<SharedMapResponse> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('The shared map service returned an invalid response.');
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('The shared map service returned an invalid response.');
+  }
+
+  const result = payload as SharedMapResponse;
+  if (!response.ok) {
+    throw new Error(result.error || 'Could not access shared cemetery maps.');
+  }
+  return result;
+}
+
+function formatPersonDate(value: string): string {
+  if (!value) return 'Not recorded';
+  const [year, month, day] = value.split('-').map(Number);
+  if (!year || !month || !day) return value;
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function restoreMapsWithLowerCemeteryPlots(maps: CemeteryMap[]): CemeteryMap[] {
+  const normalizedMaps = maps.map(map => ({
+    ...map,
+    roads: map.roads ?? getDefaultCemeteryRoads(),
+    plots: map.plots.map((plot, index) => {
+      const people = Array.isArray(plot.people)
+        ? plot.people
+        : Array.from(
+            { length: plot.restingCount ?? (plot.name ? 1 : 0) },
+            (_, index): GravePerson => ({
+              id: `${plot.id}-person-${index + 1}`,
+              name: index === 0 ? plot.name : '',
+              birthDate: '',
+              deathDate: '',
+              photoDataUrl: '',
+            }),
+          );
+      const status: GravePlotStatus = people.length
+        ? 'occupied'
+        : plot.status === 'reserved' || plot.status === 'maintenance'
+          ? plot.status
+          : 'available';
+      return {
+        ...plot,
+        people,
+        status,
+        position: plot.position ?? getDefaultPlotPosition(index, map.id === LOWER_CEMETERY_ID),
+        referenceBlue:
+          plot.referenceBlue ?? isDefaultBluePlot(index, map.id === LOWER_CEMETERY_ID),
+      };
+    }),
+  }));
+  const lowerMapIndex = normalizedMaps.findIndex(map => map.id === LOWER_CEMETERY_ID);
+  if (lowerMapIndex < 0) {
+    const lowerMap = {
+      ...LOWER_CEMETERY,
+      roads: LOWER_CEMETERY.roads ?? getDefaultCemeteryRoads(),
+      plots: LOWER_CEMETERY.plots.map((plot, index) => ({
+        ...plot,
+        position: getDefaultPlotPosition(index, true),
+        referenceBlue: plot.referenceBlue ?? isDefaultBluePlot(index, true),
+      })),
+    };
+    return [lowerMap, ...normalizedMaps];
+  }
+
+  return normalizedMaps;
+}
+
+export default function GraveMappingPage() {
+  const [maps, setMaps] = useState<CemeteryMap[]>(DEFAULT_MAPS);
+  const [activeMapId, setActiveMapId] = useState(LOWER_CEMETERY_ID);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<GravePlotStatus | 'all'>('all');
+  const [searchError, setSearchError] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMapEditing, setIsMapEditing] = useState(false);
+  const [isSaveDecisionOpen, setIsSaveDecisionOpen] = useState(false);
+  const [isAddingPlot, setIsAddingPlot] = useState(false);
+  const [isAddingRoad, setIsAddingRoad] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
+  const [personDraft, setPersonDraft] = useState<GravePerson | null>(null);
+  const [photoError, setPhotoError] = useState('');
+  const [photoPreview, setPhotoPreview] = useState<{ src: string; alt: string } | null>(null);
+  const photoTriggerRef = useRef<HTMLButtonElement>(null);
+  const photoPreviewCloseRef = useRef<HTMLButtonElement>(null);
+  const [isAddingMap, setIsAddingMap] = useState(false);
+  const [newMapName, setNewMapName] = useState('');
+  const [storageReady, setStorageReady] = useState(false);
+  const [storageError, setStorageError] = useState('');
+  const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
+  const [history, setHistory] = useState<SharedMapRevision[]>([]);
+  const [historyError, setHistoryError] = useState('');
+  const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
+  const updatedAtRef = useRef<string | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const editSnapshotRef = useRef<CemeteryMap[] | null>(null);
+  const undoStackRef = useRef<MapLayoutSnapshot[]>([]);
+  const redoStackRef = useRef<MapLayoutSnapshot[]>([]);
+  const [undoRedoAvailability, setUndoRedoAvailability] = useState({
+    canUndo: false,
+    canRedo: false,
+  });
+  const saveBlockedRef = useRef(false);
+  const skipFirstSaveRef = useRef(true);
+  const skipNextSaveRef = useRef(false);
+  const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
+  const [formError, setFormError] = useState('');
+
+  const activeMap = maps.find(map => map.id === activeMapId) ?? maps[0] ?? LOWER_CEMETERY;
+  const selectedPlot = activeMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
+  const hasDraftChanges =
+    editSnapshotRef.current !== null &&
+    JSON.stringify(maps) !== JSON.stringify(editSnapshotRef.current);
+
+  const refreshUndoRedoAvailability = () => {
+    setUndoRedoAvailability({
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
+    });
+  };
+
+  const clearMapEditHistory = () => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    refreshUndoRedoAvailability();
+  };
+
+  const updateLayoutMaps = (updater: (current: CemeteryMap[]) => CemeteryMap[]) => {
+    const nextMaps = updater(maps);
+    if (nextMaps === maps) return;
+
+    if (isMapEditing) {
+      const currentMap = maps.find(map => map.id === activeMapId);
+      const nextMap = nextMaps.find(map => map.id === activeMapId);
+      if (
+        currentMap &&
+        nextMap &&
+        !areMapLayoutsEqual(currentMap, nextMap)
+      ) {
+        undoStackRef.current.push(createMapLayoutSnapshot(currentMap));
+        if (undoStackRef.current.length > MAX_MAP_UNDO_STEPS) undoStackRef.current.shift();
+        redoStackRef.current = [];
+        refreshUndoRedoAvailability();
+      }
+    }
+
+    setMaps(nextMaps);
+  };
+
+  const undoMapEdit = () => {
+    const previousLayout = undoStackRef.current.pop();
+    if (!previousLayout) return;
+
+    const currentMap = maps.find(map => map.id === previousLayout.mapId);
+    if (!currentMap) {
+      refreshUndoRedoAvailability();
+      return;
+    }
+    redoStackRef.current.push(createMapLayoutSnapshot(currentMap));
+    const restoredLayout = applyMapLayoutSnapshot(currentMap, previousLayout);
+    setMaps(current =>
+      current.map(map => map.id === previousLayout.mapId ? restoredLayout : map),
+    );
+    if (previousLayout.mapId === activeMapId) {
+      const restoredPlotIds = new Set(restoredLayout.plots.map(plot => plot.id));
+      setSelectedPlotId(current => current && restoredPlotIds.has(current) ? current : null);
+    }
+    refreshUndoRedoAvailability();
+  };
+
+  const redoMapEdit = () => {
+    const nextLayout = redoStackRef.current.pop();
+    if (!nextLayout) return;
+
+    const currentMap = maps.find(map => map.id === nextLayout.mapId);
+    if (!currentMap) {
+      refreshUndoRedoAvailability();
+      return;
+    }
+    undoStackRef.current.push(createMapLayoutSnapshot(currentMap));
+    const restoredLayout = applyMapLayoutSnapshot(currentMap, nextLayout);
+    setMaps(current =>
+      current.map(map => map.id === nextLayout.mapId ? restoredLayout : map),
+    );
+    if (nextLayout.mapId === activeMapId) {
+      const restoredPlotIds = new Set(restoredLayout.plots.map(plot => plot.id));
+      setSelectedPlotId(current => current && restoredPlotIds.has(current) ? current : null);
+    }
+    refreshUndoRedoAvailability();
+  };
+
+  useEffect(() => {
+    if (isSearchOpen) searchInputRef.current?.focus();
+  }, [isSearchOpen]);
+
+  useEffect(() => {
+    if (!photoPreview) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPhotoPreview(null);
+        photoTriggerRef.current?.focus();
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        photoPreviewCloseRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [photoPreview]);
+
+  const closePhotoPreview = () => {
+    setPhotoPreview(null);
+    photoTriggerRef.current?.focus();
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadSharedMaps = async () => {
+      try {
+        let response = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
+        let shared = await readSharedMapResponse(response);
+
+        if (shared.maps === null) {
+          let initialMaps = DEFAULT_MAPS;
+          const savedMaps = localStorage.getItem(STORAGE_KEY);
+          if (savedMaps) {
+            const parsed: unknown = JSON.parse(savedMaps);
+            if (!isCemeteryMaps(parsed)) {
+              throw new Error('Saved browser map data has an unexpected format.');
+            }
+            initialMaps = restoreMapsWithLowerCemeteryPlots(parsed);
+          }
+
+          response = await fetch('/api/admin/cemetery-layout', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ maps: initialMaps, expectedUpdatedAt: null }),
+          });
+          if (response.status !== 409) await readSharedMapResponse(response);
+          response = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
+          shared = await readSharedMapResponse(response);
+        }
+
+        if (!isCemeteryMaps(shared.maps)) {
+          throw new Error('Shared cemetery map data has an unexpected format.');
+        }
+        if (typeof shared.updatedAt !== 'string') {
+          throw new Error('Shared cemetery map version is missing.');
+        }
+
+        const restoredMaps = restoreMapsWithLowerCemeteryPlots(shared.maps);
+        const restoredHistory = readSharedMapHistory(shared.history);
+        if (cancelled) return;
+        updatedAtRef.current = shared.updatedAt;
+        skipFirstSaveRef.current =
+          JSON.stringify(restoredMaps) === JSON.stringify(shared.maps);
+        saveBlockedRef.current = false;
+        setMaps(restoredMaps);
+        setHistory(restoredHistory);
+        setHistoryError('');
+        setStorageError('');
+        setSaveStatus('saved');
+        setStorageReady(true);
+      } catch (error) {
+        if (cancelled) return;
+        saveBlockedRef.current = true;
+        setStorageError(
+          error instanceof Error
+            ? `Could not load shared map data: ${error.message}`
+            : 'Could not load shared map data.',
+        );
+        setSaveStatus('error');
+      }
+    };
+
+    void loadSharedMaps();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!storageReady || saveBlockedRef.current || isMapEditing) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    if (skipFirstSaveRef.current) {
+      skipFirstSaveRef.current = false;
+      return;
+    }
+
+    const mapsSnapshot = maps;
+    setSaveStatus('saving');
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      if (saveBlockedRef.current) return;
+      try {
+        const response = await fetch('/api/admin/cemetery-layout', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            maps: mapsSnapshot,
+            expectedUpdatedAt: updatedAtRef.current,
+          }),
+        });
+        const result = await readSharedMapResponse(response);
+        if (typeof result.updatedAt !== 'string') {
+          throw new Error('The shared map service did not return a version.');
+        }
+        updatedAtRef.current = result.updatedAt;
+        setStorageError('');
+        setSaveStatus('saved');
+        try {
+          const historyResponse = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
+          const historyResult = await readSharedMapResponse(historyResponse);
+          setHistory(readSharedMapHistory(historyResult.history));
+          setHistoryError('');
+        } catch (error) {
+          setHistoryError(
+            error instanceof Error
+              ? `Could not refresh map history: ${error.message}`
+              : 'Could not refresh map history.',
+          );
+        }
+      } catch (error) {
+        saveBlockedRef.current = true;
+        setStorageReady(false);
+        setSaveStatus('error');
+        setStorageError(
+          error instanceof Error
+            ? `Could not save shared map data: ${error.message}`
+            : 'Could not save shared map data.',
+        );
+      }
+    });
+  }, [isMapEditing, maps, storageReady]);
+
+  const enterMapEditing = () => {
+    clearMapEditHistory();
+    editSnapshotRef.current = maps;
+    setIsSaveDecisionOpen(false);
+    setIsMapEditing(true);
+  };
+
+  const requestFinishMapEditing = () => {
+    setIsAddingPlot(false);
+    setIsAddingRoad(false);
+
+    if (hasDraftChanges) {
+      setIsSaveDecisionOpen(true);
+      return;
+    }
+
+    editSnapshotRef.current = null;
+    clearMapEditHistory();
+    skipNextSaveRef.current = true;
+    setIsSaveDecisionOpen(false);
+    setIsMapEditing(false);
+  };
+
+  const saveMapEdits = () => {
+    editSnapshotRef.current = null;
+    clearMapEditHistory();
+    setIsAddingPlot(false);
+    setIsAddingRoad(false);
+    setIsSaveDecisionOpen(false);
+    setIsMapEditing(false);
+  };
+
+  const discardMapEdits = () => {
+    const snapshot = editSnapshotRef.current;
+    if (!snapshot) return;
+    if (!window.confirm('Discard all unsaved map changes?')) return;
+
+    skipNextSaveRef.current = true;
+    setMaps(snapshot);
+    setSelectedPlotId(current =>
+      snapshot.find(map => map.id === activeMapId)?.plots.some(plot => plot.id === current)
+        ? current
+        : null,
+    );
+    editSnapshotRef.current = null;
+    clearMapEditHistory();
+    setIsAddingPlot(false);
+    setIsAddingRoad(false);
+    setIsSaveDecisionOpen(false);
+    setIsMapEditing(false);
+  };
+
+  useEffect(() => {
+    const firstMap = maps[0];
+    if (!maps.some(map => map.id === activeMapId) && firstMap) {
+      setActiveMapId(firstMap.id);
+    }
+  }, [activeMapId, maps]);
+
+  const visiblePlots = useMemo(() => {
+    if (!activeMap) return [];
+    const normalizedSearch = search.trim().toLowerCase();
+    return activeMap.plots.filter(
+      plot =>
+        (statusFilter === 'all' || plot.status === statusFilter) &&
+        (!normalizedSearch ||
+          plot.label.toLowerCase().includes(normalizedSearch) ||
+          plot.people.some(person => person.name.toLowerCase().includes(normalizedSearch)) ||
+          plot.name.toLowerCase().includes(normalizedSearch)),
+    );
+  }, [activeMap, search, statusFilter]);
+  const visiblePlotIds = useMemo(
+    () => new Set(visiblePlots.map(plot => plot.id)),
+    [visiblePlots],
+  );
+
+  const mapStats = useMemo(() => {
+    const plots = activeMap?.plots ?? [];
+    return {
+      total: plots.length,
+      occupied: plots.filter(plot => plot.status === 'occupied').length,
+      available: plots.filter(plot => plot.status === 'available').length,
+      reserved: plots.filter(plot => plot.status === 'reserved').length,
+      maintenance: plots.filter(plot => plot.status === 'maintenance').length,
+      multiple: plots.filter(plot => plot.people.length > 1).length,
+    };
+  }, [activeMap]);
+
+  const selectPlot = (plot: Pick<GravePlot, 'id'>) => {
+    setSelectedPlotId(plot.id);
+  };
+
+  const renamePlot = (plotId: string, label: string) => {
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(plot =>
+                plot.id === plotId ? { ...plot, label } : plot,
+              ),
+            }
+          : map,
+      ),
+    );
+  };
+
+  const updatePlotPosition = (plotId: string, position: PlotPosition) => {
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(plot =>
+                plot.id === plotId ? { ...plot, position } : plot,
+              ),
+            }
+          : map,
+      ),
+    );
+  };
+
+  const updatePlotPositions = (positions: Record<string, PlotPosition>) => {
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(plot => {
+                const position = positions[plot.id];
+                return position ? { ...plot, position } : plot;
+              }),
+            }
+          : map,
+      ),
+    );
+  };
+
+  const reorderPlot = (plotId: string, direction: 'front' | 'back') => {
+    updateLayoutMaps(current =>
+      current.map(map => {
+        if (map.id !== activeMap.id) return map;
+
+        const currentIndex = map.plots.findIndex(plot => plot.id === plotId);
+        if (currentIndex < 0) return map;
+        const plots = map.plots.map((plot, index) => ({
+          ...plot,
+          position: plot.position ?? getDefaultPlotPosition(index, map.id === LOWER_CEMETERY_ID),
+        }));
+
+        if (direction === 'back') {
+          if (currentIndex === 0) return map;
+          const [selectedPlot] = plots.splice(currentIndex, 1);
+          if (!selectedPlot) return map;
+          plots.unshift(selectedPlot);
+        } else if (direction === 'front') {
+          if (currentIndex === plots.length - 1) return map;
+          const [selectedPlot] = plots.splice(currentIndex, 1);
+          if (!selectedPlot) return map;
+          plots.push(selectedPlot);
+        }
+        return { ...map, plots };
+      }),
+    );
+  };
+
+  const updateRoads = (roads: NonNullable<CemeteryMap['roads']>) => {
+    updateLayoutMaps(current =>
+      current.map(map => map.id === activeMap.id ? { ...map, roads } : map),
+    );
+  };
+
+  const reorderRoad = (roadId: string, direction: 'front' | 'back') => {
+    updateLayoutMaps(current =>
+      current.map(map => {
+        if (map.id !== activeMap.id) return map;
+        const roads = map.roads ?? getDefaultCemeteryRoads();
+        const currentIndex = roads.findIndex(road => road.id === roadId);
+        if (currentIndex < 0) return map;
+        const reorderedRoads = [...roads];
+
+        if (direction === 'back') {
+          if (currentIndex === 0) return map;
+          const [selectedRoad] = reorderedRoads.splice(currentIndex, 1);
+          if (!selectedRoad) return map;
+          reorderedRoads.unshift(selectedRoad);
+        } else if (direction === 'front') {
+          if (currentIndex === reorderedRoads.length - 1) return map;
+          const [selectedRoad] = reorderedRoads.splice(currentIndex, 1);
+          if (!selectedRoad) return map;
+          reorderedRoads.push(selectedRoad);
+        }
+        return { ...map, roads: reorderedRoads };
+      }),
+    );
+  };
+
+  const addRoad = (start: { x: number; y: number }, end: { x: number; y: number }) => {
+    if ((activeMap.roads ?? []).length >= 200) return;
+    updateRoads([
+      ...(activeMap.roads ?? []),
+      {
+        id: `${activeMap.id}-road-${crypto.randomUUID()}`,
+        points: [start, end],
+        style: 'marked',
+        width: 13,
+      },
+    ]);
+  };
+
+  const addGraveAtPosition = (position: PlotPosition) => {
+    const usedLabels = new Set(activeMap.plots.map(plot => plot.label));
+    let number = 1;
+    let label = String(number).padStart(3, '0');
+    while (usedLabels.has(label)) {
+      number += 1;
+      label = String(number).padStart(3, '0');
+    }
+
+    const newPlot: GravePlot = {
+      id: `${activeMap.id}-grave-${crypto.randomUUID()}`,
+      label,
+      name: '',
+      restingCount: null,
+      status: 'available',
+      position,
+      referenceBlue: false,
+      people: [],
+    };
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? { ...map, plots: [...map.plots, newPlot] }
+          : map,
+      ),
+    );
+    setSelectedPlotId(newPlot.id);
+    setIsAddingPlot(false);
+    setSearch('');
+    setStatusFilter('all');
+  };
+
+  const deleteEmptyGrave = (plot: GravePlot) => {
+    if (plot.people.length) return;
+    if (!window.confirm(`Delete Grave ${plot.label}? You can restore it with Undo while editing.`)) return;
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? { ...map, plots: map.plots.filter(currentPlot => currentPlot.id !== plot.id) }
+          : map,
+      ),
+    );
+    setSelectedPlotId(null);
+  };
+
+  const updatePlotStatus = (plotId: string, status: GravePlotStatus) => {
+    if (!activeMap) return;
+    setMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(plot =>
+                plot.id === plotId && !plot.people.length
+                  ? { ...plot, status }
+                  : plot,
+              ),
+            }
+          : map,
+      ),
+    );
+  };
+
+  const restoreMapRevision = async (revision: SharedMapRevision) => {
+    if (!window.confirm(
+      `Restore the cemetery map saved on ${new Date(revision.changedAt).toLocaleString()} by ${revision.changedBy}? Current map data will be replaced.`,
+    )) {
+      return;
+    }
+
+    setRestoringRevisionId(revision.id);
+    try {
+      const response = await fetch('/api/admin/cemetery-layout', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          revisionId: revision.id,
+          expectedUpdatedAt: updatedAtRef.current,
+        }),
+      });
+      const result = await readSharedMapResponse(response);
+      if (typeof result.updatedAt !== 'string') {
+        throw new Error('The shared map service did not return a version.');
+      }
+
+      const currentResponse = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
+      const current = await readSharedMapResponse(currentResponse);
+      if (!isCemeteryMaps(current.maps) || typeof current.updatedAt !== 'string') {
+        throw new Error('Restored shared map data has an unexpected format.');
+      }
+
+      const restoredMaps = restoreMapsWithLowerCemeteryPlots(current.maps);
+      updatedAtRef.current = current.updatedAt;
+      skipNextSaveRef.current = true;
+      setMaps(restoredMaps);
+      setHistory(readSharedMapHistory(current.history));
+      setHistoryError('');
+      setStorageError('');
+      setSaveStatus('saved');
+    } catch (error) {
+      saveBlockedRef.current = true;
+      setStorageReady(false);
+      setSaveStatus('error');
+      setStorageError(
+        error instanceof Error
+          ? `Could not restore the selected revision: ${error.message}`
+          : 'Could not restore the selected revision.',
+      );
+    } finally {
+      setRestoringRevisionId(null);
+    }
+  };
+
+  const openPersonEditor = (plot: GravePlot, person?: GravePerson) => {
+    setSelectedPlotId(plot.id);
+    setPersonDraft(person ?? {
+      id: `${plot.id}-person-${Date.now()}`,
+      name: '',
+      birthDate: '',
+      deathDate: '',
+      photoDataUrl: '',
+    });
+    setFormError('');
+    setPhotoError('');
+  };
+
+  const savePerson = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!activeMap || !selectedPlot || !personDraft) return;
+    if (!personDraft.name.trim()) {
+      setFormError('Enter the person’s name.');
+      return;
+    }
+
+    setMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(plot =>
+                plot.id === selectedPlot.id
+                  ? (() => {
+                      const existingIndex = plot.people.findIndex(person => person.id === personDraft.id);
+                      const people = [...plot.people];
+                      if (existingIndex < 0) people.push({ ...personDraft, name: personDraft.name.trim() });
+                      else people[existingIndex] = { ...personDraft, name: personDraft.name.trim() };
+                      return {
+                        ...plot,
+                        people,
+                        status: 'occupied',
+                        name: people[0]?.name ?? '',
+                        restingCount: people.length || null,
+                      };
+                    })()
+                  : plot,
+              ),
+            }
+          : map,
+      ),
+    );
+    setPersonDraft(null);
+    setFormError('');
+  };
+
+  const deletePerson = (plot: GravePlot, person: GravePerson) => {
+    if (!activeMap || !window.confirm(`Delete ${person.name}'s record from Grave ${plot.label}?`)) return;
+    setMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? {
+              ...map,
+              plots: map.plots.map(currentPlot => {
+                if (currentPlot.id !== plot.id) return currentPlot;
+                const people = currentPlot.people.filter(currentPerson => currentPerson.id !== person.id);
+                return {
+                  ...currentPlot,
+                  people,
+                  status: people.length
+                    ? 'occupied'
+                    : currentPlot.status === 'occupied'
+                      ? 'available'
+                      : currentPlot.status,
+                  name: people[0]?.name ?? '',
+                  restingCount: people.length || null,
+                };
+              }),
+            }
+          : map,
+      ),
+    );
+  };
+
+  const uploadPersonPhoto = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+
+    if (!file.type.startsWith('image/')) {
+      setPhotoError('Choose an image file.');
+      return;
+    }
+    if (file.size > 1_000_000) {
+      setPhotoError('Choose an image smaller than 1 MB.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setPhotoError('Could not read the selected image.');
+        return;
+      }
+      const photoDataUrl = reader.result;
+      setPersonDraft(current => current ? { ...current, photoDataUrl } : current);
+      setPhotoError('');
+    };
+    reader.onerror = () => setPhotoError('Could not read the selected image.');
+    reader.readAsDataURL(file);
+  };
+
+  const addMap = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = newMapName.trim();
+    if (!name) {
+      setFormError('Enter a cemetery name.');
+      return;
+    }
+
+    const id = `cemetery-${Date.now()}`;
+    const newMap: CemeteryMap = { id, name, plots: [], roads: getDefaultCemeteryRoads() };
+    setMaps(current => [...current, newMap]);
+    setActiveMapId(id);
+    setNewMapName('');
+    setFormError('');
+    setIsAddingMap(false);
+  };
+
+  const findGrave = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const query = search.trim().toLowerCase();
+    if (!query) {
+      setSearchError('Enter a grave label or name to search.');
+      return;
+    }
+
+    const match =
+      visiblePlots.find(plot => plot.label.toLowerCase() === query) ??
+      visiblePlots.find(plot =>
+        plot.people.some(person => person.name.toLowerCase() === query),
+      ) ??
+      visiblePlots[0];
+    if (!match) {
+      setSearchError('No graves match your search.');
+      return;
+    }
+    setSearchError('');
+    selectPlot(match);
+    setIsSearchOpen(false);
+  };
+
+  if (!storageReady) {
+    return (
+      <main className={styles.page}>
+        {storageError ? (
+          <div className={styles.noticeError} role="alert">
+            <p>{storageError}</p>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => window.location.reload()}
+            >
+              Reload shared data
+            </button>
+          </div>
+        ) : (
+          <p className={styles.storageStatus} role="status">Loading shared cemetery map…</p>
+        )}
+      </main>
+    );
+  }
+  if (!activeMap) return null;
+
+  return (
+    <main className={styles.page}>
+      <div className={styles.overviewRow}>
+        <div className={styles.overviewDetails}>
+          <header className={styles.header}>
+            <div>
+              <span className={styles.headerEyebrow}>CEMETERY MAP</span>
+              <h1>{activeMap.name}</h1>
+              <p>Manage grave locations and occupancy</p>
+            </div>
+            <div className={styles.headerActions}>
+              <label className={styles.mapSelectLabel} htmlFor="cemetery-map-select">
+                Cemetery map
+              </label>
+              <select
+                id="cemetery-map-select"
+                className={styles.mapSelect}
+                value={activeMap.id}
+                disabled={isMapEditing}
+                onChange={event => {
+                  setActiveMapId(event.target.value);
+                  setSelectedPlotId(null);
+                  setIsMapEditing(false);
+                  setIsAddingPlot(false);
+                  setIsAddingRoad(false);
+                  setPersonDraft(null);
+                  setSearch('');
+                  setStatusFilter('all');
+                  setSearchError('');
+                  setFormError('');
+                }}
+              >
+                {maps.map(map => (
+                  <option key={map.id} value={map.id}>
+                    {map.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                disabled={isMapEditing}
+                onClick={() => {
+                  setFormError('');
+                  setPersonDraft(null);
+                  setIsAddingMap(true);
+                }}
+              >
+                <span aria-hidden="true">＋</span> Add cemetery map
+              </button>
+            </div>
+          </header>
+          <p className={styles.storageStatus} role="status" aria-live="polite">
+            {isMapEditing
+              ? hasDraftChanges
+                ? 'Unsaved map changes · choose Done to save or discard.'
+                : 'Edit mode · changes are not saved until you choose.'
+              : saveStatus === 'saving'
+                ? 'Saving shared map…'
+                : 'Changes saved to shared map'}
+          </p>
+        </div>
+
+        <section className={styles.statsGrid} aria-label="Map summary">
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">▦</span>
+            <div>
+              <p>Total plots</p>
+              <strong>{mapStats.total}</strong>
+            </div>
+          </article>
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">●</span>
+            <div>
+              <p>Occupied</p>
+              <strong>{mapStats.occupied}</strong>
+            </div>
+          </article>
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">○</span>
+            <div>
+              <p>Available</p>
+              <strong>{mapStats.available}</strong>
+            </div>
+          </article>
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">◇</span>
+            <div>
+              <p>Reserved</p>
+              <strong>{mapStats.reserved}</strong>
+            </div>
+          </article>
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">⚒</span>
+            <div>
+              <p>Maintenance</p>
+              <strong>{mapStats.maintenance}</strong>
+            </div>
+          </article>
+          <article className={styles.statCard}>
+            <span className={styles.statIcon} aria-hidden="true">＋</span>
+            <div>
+              <p>Multiple resting</p>
+              <strong>{mapStats.multiple}</strong>
+            </div>
+          </article>
+        </section>
+      </div>
+
+      <section className={styles.workspace}>
+        <div className={styles.mapPanel}>
+          <div className={styles.panelHeader}>
+            <div className={styles.panelHeading}>
+              <span className={styles.panelEyebrow}>MAP VIEW</span>
+              <h2>Cemetery layout</h2>
+              <p>{activeMap.name} · Search a grave, then explore the floorplan.</p>
+            </div>
+            <label className={styles.statusFilterLabel}>
+              <span>Show</span>
+              <select
+                className={styles.statusFilter}
+                value={statusFilter}
+                onChange={event => {
+                  const value = event.target.value;
+                  setStatusFilter(value === 'all' || isGravePlotStatus(value) ? value : 'all');
+                }}
+                aria-label="Filter graves by status"
+              >
+                <option value="all">All statuses</option>
+                {Object.entries(PLOT_STATUS_LABELS).map(([status, label]) => (
+                  <option key={status} value={status}>{label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <CemeteryVectorMap
+            key={activeMap.id}
+            cemeteryName={activeMap.name}
+            plots={activeMap.plots}
+            roads={activeMap.roads ?? getDefaultCemeteryRoads()}
+            visiblePlotIds={visiblePlotIds}
+            selectedPlotId={selectedPlotId}
+            selectedPlotLabel={selectedPlot?.label ?? null}
+            selectedPlotCanDelete={Boolean(selectedPlot && selectedPlot.people.length === 0)}
+            isLowerCemetery={activeMap.id === LOWER_CEMETERY_ID}
+            isEditing={isMapEditing}
+            hasDraftChanges={hasDraftChanges}
+            isSaveDecisionOpen={isSaveDecisionOpen}
+            canUndo={undoRedoAvailability.canUndo}
+            canRedo={undoRedoAvailability.canRedo}
+            isAddingPlot={isAddingPlot}
+            isAddingRoad={isAddingRoad}
+            onSelectPlot={selectPlot}
+            onRenamePlot={renamePlot}
+            onPlotPositionChange={updatePlotPosition}
+            onPlotPositionsChange={updatePlotPositions}
+            onReorderPlot={reorderPlot}
+            onAddPlot={addGraveAtPosition}
+            onRoadsChange={updateRoads}
+            onReorderRoad={reorderRoad}
+            onAddRoad={addRoad}
+            onDeleteSelectedPlot={() => {
+              if (selectedPlot) deleteEmptyGrave(selectedPlot);
+            }}
+            onToggleEditing={isMapEditing ? requestFinishMapEditing : enterMapEditing}
+            onSaveChanges={saveMapEdits}
+            onDiscardChanges={discardMapEdits}
+            onContinueEditing={() => setIsSaveDecisionOpen(false)}
+            onUndo={undoMapEdit}
+            onRedo={redoMapEdit}
+            onToggleAddingPlot={() => {
+              setIsAddingRoad(false);
+              setIsAddingPlot(current => !current);
+            }}
+            onToggleAddingRoad={() => {
+              setIsAddingPlot(false);
+              setIsAddingRoad(current => !current);
+            }}
+            onSelectTool={() => {
+              setIsAddingPlot(false);
+              setIsAddingRoad(false);
+            }}
+            mapOverlay={
+              <div
+                className={styles.mapSearchOverlay}
+                data-map-control="true"
+                onPointerDown={event => event.stopPropagation()}
+              >
+                <form
+                  className={`${styles.mapSearch} ${isSearchOpen ? styles.mapSearchOpen : ''}`}
+                  onSubmit={findGrave}
+                  onKeyDown={event => {
+                    if (event.key === 'Escape') {
+                      setIsSearchOpen(false);
+                      setSearchError('');
+                    }
+                  }}
+                >
+                  {isSearchOpen && (
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      value={search}
+                      onChange={event => {
+                        setSearch(event.target.value);
+                        setSearchError('');
+                      }}
+                      placeholder="Search grave number or name"
+                      aria-label="Search grave number or name"
+                    />
+                  )}
+                  {isSearchOpen && search && (
+                    <button
+                      type="button"
+                      className={styles.clearSearch}
+                      onClick={() => {
+                        setSearch('');
+                        setSearchError('');
+                        searchInputRef.current?.focus();
+                      }}
+                      aria-label="Clear search"
+                    >
+                      ×
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.findButton}
+                    onClick={() => {
+                      setIsSearchOpen(open => !open);
+                      setSearchError('');
+                    }}
+                    aria-label={isSearchOpen ? 'Close grave search' : 'Open grave search'}
+                    aria-expanded={isSearchOpen}
+                    title={isSearchOpen ? 'Close grave search' : 'Search graves'}
+                  >
+                    <svg
+                      className={styles.searchIcon}
+                      aria-hidden="true"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                    >
+                      <circle cx="8.75" cy="8.75" r="5.75" />
+                      <path d="m13 13 4 4" />
+                    </svg>
+                  </button>
+                </form>
+                {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
+              </div>
+            }
+          />
+          <div className={styles.mapFooter}>
+            <span><i className={`${styles.statusLegendDot} ${styles.statusLegendAvailable}`} /> Available</span>
+            <span><i className={`${styles.statusLegendDot} ${styles.statusLegendOccupied}`} /> Occupied</span>
+            <span><i className={`${styles.statusLegendDot} ${styles.statusLegendReserved}`} /> Reserved</span>
+            <span><i className={`${styles.statusLegendDot} ${styles.statusLegendMaintenance}`} /> Maintenance</span>
+            <span><i className={styles.selectedLegendDot} /> Selected location</span>
+            <span>Select a grave to manage its resident records.</span>
+          </div>
+        </div>
+
+        <aside className={styles.plotPanel}>
+          <section className={styles.selectedGrave} aria-live="polite">
+            {selectedPlot ? (
+              <>
+                <div className={styles.selectedGraveHeader}>
+                  <label className={styles.plotStatusControl}>
+                    <span>Status</span>
+                    <select
+                      className={styles.plotStatusSelect}
+                      value={selectedPlot.status}
+                      disabled={selectedPlot.status === 'occupied'}
+                      onChange={event => {
+                        const status = event.target.value;
+                        if (isGravePlotStatus(status)) {
+                          updatePlotStatus(selectedPlot.id, status);
+                        }
+                      }}
+                      aria-label={`Status of Grave ${selectedPlot.label}`}
+                    >
+                      {PLOT_STATUS_OPTIONS.filter(status =>
+                        selectedPlot.status === 'occupied'
+                          ? status === 'occupied'
+                          : status !== 'occupied',
+                      ).map(status => (
+                        <option key={status} value={status}>
+                          {PLOT_STATUS_LABELS[status]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className={styles.addPersonButton}
+                    onClick={() => openPersonEditor(selectedPlot)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                      <path d="M10 4v12M4 10h12" />
+                    </svg>
+                    Add person
+                  </button>
+                </div>
+                {selectedPlot.people.length ? (
+                  <div className={styles.peopleList}>
+                    {selectedPlot.people.map((person, index) => (
+                      <article className={styles.personCard} key={person.id}>
+                        <button
+                          type="button"
+                          className={styles.personPhotoButton}
+                          onClick={event => {
+                            photoTriggerRef.current = event.currentTarget;
+                            setPhotoPreview({
+                              src: person.photoDataUrl || DEFAULT_GRAVE_IMAGE,
+                              alt: person.photoDataUrl
+                                ? `Photo of ${person.name || 'resident'}`
+                                : `Default grave image for ${person.name || 'resident'}`,
+                            });
+                          }}
+                          aria-label={`View image for ${person.name || 'resident'}`}
+                          title="View full-size image"
+                        >
+                          <Image
+                            className={`${styles.personPhoto} ${person.photoDataUrl ? '' : styles.defaultPersonPhoto}`}
+                            src={person.photoDataUrl || DEFAULT_GRAVE_IMAGE}
+                            alt=""
+                            fill
+                            sizes="(max-width: 800px) 40vw, 18vw"
+                            unoptimized
+                          />
+                          <span className={styles.personPhotoLabel}>
+                            {person.photoDataUrl ? 'Resident photo' : 'Memorial image'}
+                          </span>
+                          <span className={styles.photoViewHint}>View photo</span>
+                        </button>
+                        <div className={styles.personInfo}>
+                          <div className={styles.personDataHeading}>
+                            <span className={styles.personGraveLabel}>
+                              {selectedPlot.label}{index ? `.${index}` : ''}
+                            </span>
+                            <strong>{person.name || 'Name not entered'}</strong>
+                          </div>
+                          <div className={styles.personData}>
+                            <span>
+                              <small>Born</small>
+                              <strong>{formatPersonDate(person.birthDate)}</strong>
+                            </span>
+                            <span>
+                              <small>Died</small>
+                              <strong>{formatPersonDate(person.deathDate)}</strong>
+                            </span>
+                          </div>
+                          <div className={styles.personActions}>
+                            <button
+                              type="button"
+                              className={`${styles.personAction} ${styles.editAction}`}
+                              onClick={() => openPersonEditor(selectedPlot, person)}
+                            >
+                              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                                <path d="m12.8 4.2 3 3M5 15l.7-3.4L13.5 3.8a1.8 1.8 0 0 1 2.6 2.6l-7.7 7.8L5 15Z" />
+                                <path d="M11 15h5" />
+                              </svg>
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.personAction} ${styles.deleteAction}`}
+                              onClick={() => deletePerson(selectedPlot, person)}
+                            >
+                              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                                <path d="M4.5 6h11M8 6V4h4v2m2.5 0-.7 10H6.2L5.5 6m3 3v4m3-4v4" />
+                              </svg>
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className={styles.emptyPeople}>No resident records yet. Add a person to this grave.</p>
+                )}
+              </>
+            ) : (
+              <p className={styles.emptyPeople}>Select a grave on the map to view its residents.</p>
+            )}
+          </section>
+        </aside>
+      </section>
+
+      <section className={styles.historyPanel} aria-labelledby="map-history-title">
+        <button
+          type="button"
+          className={styles.historyToggle}
+          onClick={() => setIsHistoryExpanded(expanded => !expanded)}
+          aria-expanded={isHistoryExpanded}
+          aria-controls="map-history-list"
+        >
+          <span>
+            <strong id="map-history-title">Map change history</strong>
+            <small>{history.length} saved revisions · up to 30 retained</small>
+          </span>
+          <span aria-hidden="true">{isHistoryExpanded ? '−' : '+'}</span>
+        </button>
+        {historyError && <p className={styles.historyError} role="status">{historyError}</p>}
+        {isHistoryExpanded && (
+          <ol className={styles.historyList} id="map-history-list">
+            {history.length ? history.map((revision, index) => (
+              <li className={styles.historyItem} key={revision.id}>
+                <div>
+                  <strong>{index === 0 ? 'Current map' : 'Saved revision'}</strong>
+                  <time dateTime={revision.changedAt}>
+                    {new Date(revision.changedAt).toLocaleString()}
+                  </time>
+                  <span>Changed by {revision.changedBy}</span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={index === 0 || restoringRevisionId !== null || isMapEditing}
+                  onClick={() => void restoreMapRevision(revision)}
+                >
+                  {restoringRevisionId === revision.id
+                    ? 'Restoring…'
+                    : index === 0
+                      ? 'Current'
+                      : 'Restore'}
+                </button>
+              </li>
+            )) : (
+              <li className={styles.historyEmpty}>No saved revisions yet.</li>
+            )}
+          </ol>
+        )}
+      </section>
+
+      {(personDraft && selectedPlot || isAddingMap) && (
+        <div
+          className={styles.modalBackdrop}
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) {
+              setPersonDraft(null);
+              setIsAddingMap(false);
+              setFormError('');
+              setPhotoError('');
+            }
+          }}
+        >
+          <section
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-modal-title"
+          >
+            {personDraft && selectedPlot ? (
+              <form onSubmit={savePerson}>
+                <div className={styles.modalHeader}>
+                  <div>
+                    <span className={styles.modalEyebrow}>{activeMap.name}</span>
+                    <h2 id="map-modal-title">{selectedPlot.people.some(person => person.id === personDraft.id) ? 'Edit resident' : 'Add resident'}</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.closeButton}
+                    onClick={() => setPersonDraft(null)}
+                    aria-label="Close"
+                  >
+                    ×
+                  </button>
+                </div>
+                <p className={styles.fieldHint}>Grave {selectedPlot.label} · Person {selectedPlot.people.findIndex(person => person.id === personDraft.id) + 1 || 'new'}</p>
+                <label className={styles.fieldLabel} htmlFor="resident-name">
+                  Full name
+                </label>
+                <input
+                  id="resident-name"
+                  className={styles.textInput}
+                  value={personDraft.name}
+                  onChange={event => setPersonDraft({ ...personDraft, name: event.target.value })}
+                  placeholder="Enter full name"
+                  maxLength={160}
+                  required
+                />
+                <div className={styles.dateFields}>
+                  <div>
+                    <label className={styles.fieldLabel} htmlFor="resident-birth-date">Birth date</label>
+                    <input
+                      id="resident-birth-date"
+                      className={styles.textInput}
+                      type="date"
+                      value={personDraft.birthDate}
+                      onChange={event => setPersonDraft({ ...personDraft, birthDate: event.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className={styles.fieldLabel} htmlFor="resident-death-date">Death date</label>
+                    <input
+                      id="resident-death-date"
+                      className={styles.textInput}
+                      type="date"
+                      value={personDraft.deathDate}
+                      onChange={event => setPersonDraft({ ...personDraft, deathDate: event.target.value })}
+                    />
+                  </div>
+                </div>
+                <label className={styles.fieldLabel} htmlFor="resident-photo">
+                  Photo
+                </label>
+                <input
+                  id="resident-photo"
+                  className={styles.textInput}
+                  type="file"
+                  accept="image/*"
+                  onChange={uploadPersonPhoto}
+                />
+                {personDraft.photoDataUrl && (
+                  <div className={styles.photoPreview}>
+                    <Image
+                      src={personDraft.photoDataUrl}
+                      alt="Resident preview"
+                      width={72}
+                      height={82}
+                      unoptimized
+                    />
+                    <button
+                      type="button"
+                      className={styles.personAction}
+                      onClick={() => setPersonDraft({ ...personDraft, photoDataUrl: '' })}
+                    >
+                      Remove photo
+                    </button>
+                  </div>
+                )}
+                {photoError && <p className={styles.formError}>{photoError}</p>}
+                <p className={styles.fieldHint}>Images up to 1 MB are saved with the shared grave record.</p>
+                {formError && <p className={styles.formError}>{formError}</p>}
+                <div className={styles.modalActions}>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    onClick={() => setPersonDraft(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className={styles.primaryButton}>Save resident</button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={addMap}>
+                <div className={styles.modalHeader}>
+                  <div>
+                    <span className={styles.modalEyebrow}>CEMETERY MAPS</span>
+                    <h2 id="map-modal-title">Add a cemetery</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.closeButton}
+                    onClick={() => setIsAddingMap(false)}
+                    aria-label="Close"
+                  >
+                    ×
+                  </button>
+                </div>
+                <label className={styles.fieldLabel} htmlFor="new-map-name">
+                  Cemetery name
+                </label>
+                <input
+                  id="new-map-name"
+                  className={styles.textInput}
+                  value={newMapName}
+                  onChange={event => setNewMapName(event.target.value)}
+                  placeholder="e.g. Upper Cemetery"
+                  maxLength={80}
+                  required
+                />
+                <p className={styles.fieldHint}>
+                  A new code-drawn map will be created. Add grave labels as you confirm the layout.
+                </p>
+                {formError && <p className={styles.formError}>{formError}</p>}
+                <div className={styles.modalActions}>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setIsAddingMap(false);
+                      setNewMapName('');
+                      setFormError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className={styles.primaryButton}>Create map</button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
+      {photoPreview && (
+        <div
+          className={styles.photoPreviewBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full-size resident photo"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) closePhotoPreview();
+          }}
+        >
+          <button
+            type="button"
+            className={styles.photoPreviewClose}
+            ref={photoPreviewCloseRef}
+            onClick={closePhotoPreview}
+            aria-label="Close full-size photo"
+            autoFocus
+          >
+            ×
+          </button>
+          <div className={styles.photoPreviewImage}>
+            <Image
+              src={photoPreview.src}
+              alt={photoPreview.alt}
+              fill
+              sizes="90vw"
+              unoptimized
+              priority
+            />
+          </div>
+          <p className={styles.photoPreviewCaption}>{photoPreview.alt}</p>
+        </div>
+      )}
+    </main>
+  );
+}

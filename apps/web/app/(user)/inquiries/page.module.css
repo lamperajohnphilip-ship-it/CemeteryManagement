@@ -1,0 +1,1833 @@
+.pageWrapper {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr 700px;
+  padding-top: 60px;
+}
+
+.infoPanel {
+  background: rgba(44, 41, 37, 0.4);
+  border-right: 1px solid rgba(201, 168, 76, 0.1);
+  padding: 2.5rem 2.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: calc(100vh - 60px);
+  position: sticky;
+  top: 60px;
+  height: calc(100vh - 60px);
+  overflow-y: auto;
+}
+
+.infoEyebrow {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 1rem;
+}
+
+.infoTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 2rem;
+  color: var(--cream);
+  line-height: 1.2;
+  margin-bottom: 1.2rem;
+}
+
+.infoTitle em {
+  color: var(--gold);
+  font-style: normal;
+}
+
+.infoDesc {
+  font-size: 1rem;
+  font-style: italic;
+  color: rgba(232, 224, 208, 0.45);
+  line-height: 1.6;
+  margin-bottom: 2.2rem;
+}
+
+.infoDivider {
+  width: 50px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold), transparent);
+  margin-bottom: 2rem;
+}
+
+.stepsLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgba(232, 224, 208, 0.3);
+  margin-bottom: 1rem;
+}
+
+.stepItem {
+  display: flex;
+  gap: 0.9rem;
+  margin-bottom: 1.2rem;
+}
+
+.stepNum {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Cinzel', serif;
+  font-size: 0.7rem;
+  color: var(--gold);
+  margin-top: 2px;
+}
+
+.stepTitle {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cream);
+  margin-bottom: 0.15rem;
+}
+
+.stepDesc {
+  font-size: 0.85rem;
+  color: rgba(232, 224, 208, 0.4);
+  line-height: 1.5;
+}
+
+.infoFooter {
+  margin-top: auto;
+  padding-top: 1.5rem;
+  border-top: 1px solid rgba(201, 168, 76, 0.08);
+}
+
+.infoFooterLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.52rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(232, 224, 208, 0.25);
+  margin-bottom: 0.5rem;
+}
+
+.infoFooterText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.58rem;
+  color: rgba(201, 168, 76, 0.5);
+  line-height: 1.8;
+}
+
+.formPanel {
+  background: rgba(44, 41, 37, 0.6);
+  backdrop-filter: blur(10px);
+  padding: 3rem 4rem;
+  border-left: 1px solid rgba(201, 168, 76, 0.15);
+  overflow-y: auto;
+  box-shadow: -5px 0 30px rgba(0, 0, 0, 0.3);
+}
+
+.progressWrap {
+  margin-bottom: 2.5rem;
+  background: rgba(26, 24, 20, 0.4);
+  padding: 1.2rem 1.5rem;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 168, 76, 0.1);
+}
+
+.progressHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.8rem;
+}
+
+.progressLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.progressCount {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  color: var(--gold);
+  background: rgba(201, 168, 76, 0.1);
+  padding: 4px 10px;
+  border-radius: 20px;
+  border: 1px solid rgba(201, 168, 76, 0.2);
+}
+
+.progressTrack {
+  height: 4px;
+  background: rgba(201, 168, 76, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-dim), var(--gold));
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: 2px;
+}
+
+.sectionBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 0.8rem;
+  background: rgba(201, 168, 76, 0.08);
+  padding: 0.4rem 1rem 0.4rem 0.4rem;
+  border-radius: 30px;
+  border: 1px solid rgba(201, 168, 76, 0.2);
+}
+
+.sectionBadgeNum {
+  width: 24px;
+  height: 24px;
+  background: rgba(201, 168, 76, 0.2);
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  color: var(--gold);
+}
+
+.sectionHeading {
+  font-family: 'Cinzel', serif;
+  font-size: 1.6rem;
+  color: var(--cream);
+  margin-bottom: 0.3rem;
+}
+
+.sectionSubheading {
+  font-size: 0.95rem;
+  font-style: italic;
+  color: rgba(232, 224, 208, 0.45);
+  margin-bottom: 2rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.15);
+}
+
+.formCard {
+  background: rgba(26, 24, 20, 0.5);
+  border: 1px solid rgba(201, 168, 76, 0.15);
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+  backdrop-filter: blur(5px);
+}
+
+.formGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.formRow2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.formGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.formLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(232, 224, 208, 0.6);
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.req {
+  color: var(--gold);
+  font-size: 0.7rem;
+}
+
+.formInput,
+.formSelect,
+.formTextarea {
+  background: rgba(26, 24, 20, 0.8);
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1rem;
+  color: var(--cream);
+  outline: none;
+  transition: all 0.25s;
+  width: 100%;
+}
+
+/* ─── Email Verification Security Styles ──────────────────── */
+
+.emailInputWrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.btnSendOtp {
+  background: rgba(201, 168, 76, 0.15);
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  padding: 0.85rem 1.1rem;
+  color: var(--gold);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btnSendOtp:hover:not(:disabled) {
+  background: var(--gold);
+  color: #1a1814;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(201, 168, 76, 0.3);
+}
+
+.btnSendOtp:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ─── Google Sign-In & Email Security Styles ──────────────────── */
+
+.googleAuthBox {
+  margin-bottom: 1.2rem;
+}
+
+.googleSignInWrap {
+  background: rgba(30, 26, 20, 0.7);
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 10px;
+  padding: 1.2rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  backdrop-filter: blur(8px);
+  transition: border-color 0.25s;
+}
+
+.googleSignInWrap:hover {
+  border-color: rgba(201, 168, 76, 0.45);
+}
+
+.googleBadge {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.72rem;
+  color: #f5eedc;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.googleAuthDesc {
+  font-size: 0.82rem;
+  color: rgba(232, 224, 208, 0.65);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.btnGoogleMain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #ffffff;
+  color: #3c4043;
+  border: 1px solid #dadce0;
+  border-radius: 8px;
+  padding: 0.75rem 1.4rem;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  align-self: flex-start;
+}
+
+.btnGoogleMain:hover:not(:disabled) {
+  background: #f8f9fa;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transform: translateY(-1px);
+}
+
+.btnGoogleMain:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btnGoogleField {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ffffff;
+  color: #3c4043;
+  border: 1px solid #dadce0;
+  border-radius: 6px;
+  padding: 0.85rem 1.1rem;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.btnGoogleField:hover:not(:disabled) {
+  background: #f8f9fa;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+}
+
+.btnGoogleField:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.googleVerifiedCard {
+  background: rgba(22, 34, 24, 0.85);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  border-radius: 10px;
+  padding: 1rem 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  animation: slideDown 0.3s ease;
+}
+
+.googleVerifiedLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.googleVerifiedStatus {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #86efac;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.googleVerifiedEmail {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 0.88rem;
+  color: #f5eedc;
+  margin-top: 2px;
+}
+
+.btnChangeGoogleAccount {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(232, 224, 208, 0.25);
+  border-radius: 6px;
+  padding: 0.45rem 0.85rem;
+  color: rgba(232, 224, 208, 0.8);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.68rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.btnChangeGoogleAccount:hover {
+  background: rgba(201, 168, 76, 0.15);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+/* Google Sign In Modal */
+.googleModalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 1rem;
+  animation: fadeIn 0.2s ease;
+}
+
+.googleModal {
+  background: #1f1d19;
+  border: 1px solid rgba(201, 168, 76, 0.4);
+  border-radius: 14px;
+  max-width: 440px;
+  width: 100%;
+  padding: 1.8rem;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes scaleUp {
+  from { opacity: 0; transform: scale(0.95); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.googleModalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.15);
+  padding-bottom: 0.8rem;
+}
+
+.googleModalTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.2rem;
+  color: var(--cream);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.googleModalClose {
+  background: transparent;
+  border: none;
+  color: rgba(232, 224, 208, 0.5);
+  font-size: 1.4rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.googleModalClose:hover {
+  color: #ffffff;
+}
+
+.googleAccountCard {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.googleAccountCard:hover {
+  background: rgba(201, 168, 76, 0.1);
+  border-color: var(--gold);
+}
+
+.googleAccountAvatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #4285F4;
+  color: #ffffff;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+}
+
+.googleAccountInfo {
+  flex: 1;
+  text-align: left;
+}
+
+.googleAccountName {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #f5eedc;
+}
+
+.googleAccountEmail {
+  font-size: 0.76rem;
+  color: rgba(232, 224, 208, 0.6);
+}
+
+.btnSubmitGoogleModal {
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 6px;
+  padding: 0.85rem 1rem;
+  color: #1a1814;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: all 0.2s;
+  width: 100%;
+}
+
+.btnSubmitGoogleModal:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 15px rgba(201, 168, 76, 0.35);
+}
+
+.emailVerifiedBadge {
+  background: rgba(46, 125, 50, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  border-radius: 6px;
+  padding: 0.85rem 1rem;
+  color: #86efac;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btnChangeEmail {
+  background: transparent;
+  border: none;
+  color: rgba(232, 224, 208, 0.5);
+  font-size: 0.7rem;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0;
+  margin-top: 4px;
+  align-self: flex-start;
+  transition: color 0.2s;
+}
+
+.btnChangeEmail:hover {
+  color: var(--gold);
+}
+
+.otpVerificationBox {
+  background: rgba(36, 32, 26, 0.85);
+  border: 1px solid rgba(201, 168, 76, 0.35);
+  border-radius: 8px;
+  padding: 1rem 1.2rem;
+  margin-top: 0.6rem;
+  animation: slideDown 0.3s ease;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.otpBoxHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 0.6rem;
+}
+
+.otpInputsRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.otpInput {
+  flex: 1;
+  background: rgba(20, 18, 16, 0.9);
+  border: 1px solid rgba(201, 168, 76, 0.4);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  font-family: monospace, Consolas, sans-serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: 6px;
+  color: var(--cream);
+  text-align: center;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.otpInput:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 10px rgba(201, 168, 76, 0.3);
+}
+
+.btnVerifyOtp {
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 6px;
+  padding: 0.75rem 1.2rem;
+  color: #1a1814;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.btnVerifyOtp:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(201, 168, 76, 0.4);
+}
+
+.btnVerifyOtp:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.otpStatusMsg {
+  font-size: 0.75rem;
+  margin-top: 0.5rem;
+  line-height: 1.4;
+}
+
+.otpStatusSuccess {
+  color: #86efac;
+}
+
+.otpStatusError {
+  color: #f87171;
+}
+
+.otpStatusInfo {
+  color: rgba(232, 224, 208, 0.7);
+}
+
+.otpResendText {
+  font-size: 0.7rem;
+  color: rgba(232, 224, 208, 0.5);
+  margin-top: 0.4rem;
+  display: flex;
+  justify-content: space-between;
+}
+
+.btnResendCode {
+  background: none;
+  border: none;
+  color: var(--gold);
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  font-size: 0.7rem;
+}
+
+.formInput:hover,
+.formSelect:hover,
+.formTextarea:hover {
+  border-color: rgba(201, 168, 76, 0.4);
+  background: rgba(26, 24, 20, 0.9);
+}
+
+.formInput:focus,
+.formSelect:focus,
+.formTextarea:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(201, 168, 76, 0.15);
+  background: rgba(26, 24, 20, 0.95);
+}
+
+.formInput::placeholder,
+.formTextarea::placeholder {
+  color: rgba(232, 224, 208, 0.2);
+  font-style: italic;
+  font-size: 0.95rem;
+}
+
+.formInputErr,
+.formSelectErr,
+.formTextareaErr {
+  border-color: rgba(210, 100, 100, 0.7);
+  background: rgba(210, 100, 100, 0.05);
+}
+
+.errMsg {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.55rem;
+  color: rgba(210, 100, 100, 0.9);
+  letter-spacing: 0.05em;
+  padding-left: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+.formHint {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.55rem;
+  color: rgba(232, 224, 208, 0.3);
+  letter-spacing: 0.05em;
+  padding-left: 0.5rem;
+}
+
+.formSelect {
+  appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='8' viewBox='0 0 14 8'%3E%3Cpath d='M1 1l6 6 6-6' stroke='%23c9a84c' stroke-width='1.8' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  padding-right: 2.5rem;
+}
+
+.formSelect option {
+  background: var(--ash);
+  color: var(--cream);
+  padding: 0.5rem;
+}
+
+.formTextarea {
+  resize: vertical;
+  min-height: 100px;
+  line-height: 1.6;
+}
+
+.reasonGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+  margin-top: 0.5rem;
+}
+
+.reasonCard {
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 8px;
+  padding: 1rem;
+  cursor: pointer;
+  transition: all 0.25s;
+  background: rgba(26, 24, 20, 0.5);
+  position: relative;
+  backdrop-filter: blur(5px);
+}
+
+.reasonCard:hover {
+  border-color: rgba(201, 168, 76, 0.5);
+  background: rgba(201, 168, 76, 0.08);
+  transform: translateY(-2px);
+}
+
+.reasonCardSelected {
+  border-color: var(--gold);
+  background: rgba(201, 168, 76, 0.12);
+  box-shadow: 0 4px 12px rgba(201, 168, 76, 0.15);
+}
+
+.reasonCardSelected::after {
+  content: '✓';
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--gold);
+  background: rgba(26, 24, 20, 0.5);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--gold);
+}
+
+.reasonIcon {
+  font-size: 1.4rem;
+  margin-bottom: 0.5rem;
+  color: var(--gold);
+}
+
+.reasonTitle {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cream);
+  line-height: 1.3;
+  margin-bottom: 0.2rem;
+}
+
+.reasonDesc {
+  font-size: 0.7rem;
+  color: rgba(232, 224, 208, 0.45);
+  line-height: 1.4;
+}
+
+.reasonErr {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.55rem;
+  color: rgba(210, 100, 100, 0.9);
+  margin-top: 0.3rem;
+}
+
+.consentBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  padding: 1rem 1.2rem;
+  background: rgba(201, 168, 76, 0.06);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 8px;
+  cursor: pointer;
+  margin: 1rem 0;
+  transition: all 0.25s;
+}
+
+.consentBox:hover {
+  background: rgba(201, 168, 76, 0.1);
+  border-color: rgba(201, 168, 76, 0.35);
+}
+
+.consentBox input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--gold);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.consentText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  color: rgba(232, 224, 208, 0.55);
+  line-height: 1.6;
+}
+
+.reviewGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.reviewBlock {
+  background: rgba(26, 24, 20, 0.6);
+  border: 1px solid rgba(201, 168, 76, 0.15);
+  border-radius: 10px;
+  padding: 1.5rem;
+  backdrop-filter: blur(5px);
+}
+
+.reviewBlockTitle {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.15);
+}
+
+.reviewRow {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.9rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px dashed rgba(201, 168, 76, 0.1);
+}
+
+.reviewRow:last-child {
+  border-bottom: none;
+}
+
+.reviewKey {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  color: rgba(232, 224, 208, 0.45);
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+
+.reviewVal {
+  color: rgba(232, 224, 208, 0.9);
+  font-size: 0.95rem;
+}
+
+.formNav {
+  display: flex;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+
+.btnNext,
+.btnSubmit {
+  flex: 1;
+  padding: 1rem 1.2rem;
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 6px;
+  color: var(--stone);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.25s;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.btnNext:hover,
+.btnSubmit:hover {
+  background: linear-gradient(135deg, var(--gold-dim), var(--gold));
+  color: var(--cream);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 15px rgba(201, 168, 76, 0.3);
+}
+
+.btnPrev {
+  padding: 1rem 1.5rem;
+  background: transparent;
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  border-radius: 6px;
+  color: rgba(232, 224, 208, 0.6);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.25s;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.btnPrev:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: rgba(201, 168, 76, 0.05);
+}
+
+/* Success Page */
+.successPage {
+  position: relative;
+  z-index: 1;
+  min-height: calc(100vh - 60px);
+  padding-top: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-direction: column;
+  text-align: center;
+  padding: 4rem 2rem;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.successRing {
+  width: 70px;
+  height: 70px;
+  border: 2px solid rgba(201, 168, 76, 0.3);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 1.2rem;
+  position: relative;
+  background: rgba(201, 168, 76, 0.03);
+}
+
+.successRing svg {
+  width: 32px;
+  height: 32px;
+  color: var(--gold);
+  stroke-width: 2;
+}
+
+.successTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 2rem;
+  color: var(--cream);
+  margin-bottom: 0.3rem;
+  letter-spacing: 1px;
+}
+
+.successSub {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 1.8rem;
+  opacity: 0.9;
+}
+
+.waitingMessage {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0 0 1.8rem 0;
+  max-width: 100%;
+}
+
+.waitingMessage p {
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--bone);
+  opacity: 0.9;
+}
+
+.waitingMessage .highlight {
+  color: var(--gold);
+  font-weight: 500;
+}
+
+.successRef {
+  font-family: 'DM Mono', monospace;
+  font-size: 1.1rem;
+  color: var(--gold);
+  letter-spacing: 1px;
+  padding: 0.6rem 2rem;
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  display: inline-block;
+  margin-bottom: 2rem;
+  background: rgba(26, 24, 20, 0.3);
+  border-radius: 4px;
+}
+
+.successDetails {
+  background: transparent;
+  border: none;
+  padding: 0;
+  max-width: 380px;
+  margin: 0 auto 1.5rem;
+  text-align: left;
+  width: 100%;
+}
+
+.successDetRow {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(201, 168, 76, 0.15);
+  font-size: 0.95rem;
+}
+
+.successDetRow:last-child {
+  border-bottom: none;
+}
+
+.successDetKey {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  color: rgba(232, 224, 208, 0.5);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.successDetVal {
+  color: var(--cream);
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+
+.statusPending {
+  color: var(--gold);
+  font-size: 0.9rem;
+}
+
+.successInfo {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.05em;
+  color: rgba(232, 224, 208, 0.4);
+  line-height: 1.6;
+  margin-bottom: 2rem;
+  max-width: 450px;
+}
+
+.btnHome {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.9rem 2.2rem;
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 4px;
+  color: var(--stone);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.25s;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btnHome:hover {
+  background: linear-gradient(135deg, var(--gold-dim), var(--gold));
+  color: var(--cream);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 15px rgba(201, 168, 76, 0.3);
+}
+
+.spin {
+  animation: spinning 1s linear infinite;
+}
+
+@keyframes spinning {
+  from {
+    transform: rotate(0deg)
+  }
+
+  to {
+    transform: rotate(360deg)
+  }
+}
+
+/* ─── Feedback Modal & Cards ─────────────────────────────── */
+
+.feedbackModalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 1.5rem;
+  animation: modalFadeIn 0.3s ease;
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.feedbackModal {
+  background: rgba(30, 27, 24, 0.95);
+  border: 1px solid rgba(201, 168, 76, 0.35);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 480px;
+  padding: 2.2rem;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), 0 0 30px rgba(201, 168, 76, 0.15);
+  position: relative;
+  animation: modalScaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  text-align: center;
+}
+
+@keyframes modalScaleUp {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.feedbackClose {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  background: transparent;
+  border: none;
+  font-size: 1.5rem;
+  color: rgba(232, 224, 208, 0.4);
+  cursor: pointer;
+  line-height: 1;
+  transition: color 0.2s;
+}
+
+.feedbackClose:hover {
+  color: var(--gold);
+}
+
+.feedbackHeaderIcon {
+  font-size: 2.2rem;
+  margin-bottom: 0.6rem;
+  display: inline-block;
+  animation: bounce 1.5s infinite;
+}
+
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+.feedbackTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.5rem;
+  color: var(--cream);
+  margin-bottom: 0.4rem;
+  letter-spacing: 0.5px;
+}
+
+.feedbackSubtitle {
+  font-size: 0.85rem;
+  color: rgba(232, 224, 208, 0.6);
+  margin-bottom: 1.6rem;
+  line-height: 1.5;
+}
+
+.starRatingWrap {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.starButton {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.starButton:hover {
+  transform: scale(1.25);
+}
+
+.starButton svg {
+  width: 38px;
+  height: 38px;
+  stroke: var(--gold);
+  stroke-width: 1.5;
+  fill: none;
+  transition: all 0.2s;
+}
+
+.starFilled svg {
+  fill: var(--gold);
+  filter: drop-shadow(0 0 8px rgba(201, 168, 76, 0.6));
+}
+
+.starRatingLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  min-height: 22px;
+  margin-bottom: 1.2rem;
+  font-weight: 500;
+}
+
+.quickTagsWrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-bottom: 1.2rem;
+}
+
+.quickTag {
+  background: rgba(26, 24, 20, 0.6);
+  border: 1px solid rgba(201, 168, 76, 0.2);
+  border-radius: 20px;
+  padding: 5px 12px;
+  color: rgba(232, 224, 208, 0.7);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.quickTag:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: rgba(201, 168, 76, 0.08);
+}
+
+.quickTagSelected {
+  background: rgba(201, 168, 76, 0.2) !important;
+  border-color: var(--gold) !important;
+  color: var(--gold) !important;
+  font-weight: 500;
+}
+
+.feedbackCommentArea {
+  width: 100%;
+  min-height: 85px;
+  background: rgba(20, 18, 16, 0.7);
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--cream);
+  font-size: 0.85rem;
+  font-family: inherit;
+  resize: vertical;
+  margin-bottom: 1.4rem;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.feedbackCommentArea:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 12px rgba(201, 168, 76, 0.2);
+}
+
+.feedbackModalActions {
+  display: flex;
+  gap: 0.8rem;
+  justify-content: center;
+}
+
+.btnSubmitFeedback {
+  flex: 1;
+  padding: 0.85rem 1.4rem;
+  background: linear-gradient(135deg, var(--gold), var(--gold-dim));
+  border: none;
+  border-radius: 8px;
+  color: #1a1814;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.btnSubmitFeedback:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(201, 168, 76, 0.4);
+}
+
+.btnSubmitFeedback:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnSkipFeedback {
+  padding: 0.85rem 1.2rem;
+  background: transparent;
+  border: 1px solid rgba(232, 224, 208, 0.2);
+  border-radius: 8px;
+  color: rgba(232, 224, 208, 0.6);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btnSkipFeedback:hover {
+  border-color: rgba(232, 224, 208, 0.5);
+  color: var(--cream);
+}
+
+/* Success Screen Feedback Card */
+.feedbackCard {
+  background: rgba(30, 27, 24, 0.7);
+  border: 1px solid rgba(201, 168, 76, 0.25);
+  border-radius: 12px;
+  padding: 1.4rem 1.8rem;
+  max-width: 480px;
+  width: 100%;
+  margin: 0 auto 2rem;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.feedbackCard::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+}
+
+.feedbackCardTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.1rem;
+  color: var(--cream);
+  margin-bottom: 0.3rem;
+}
+
+.feedbackCardSub {
+  font-size: 0.82rem;
+  color: rgba(232, 224, 208, 0.55);
+  margin-bottom: 1rem;
+}
+
+.feedbackCardSubmitted {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.feedbackStarsDisplay {
+  color: var(--gold);
+  font-size: 1.3rem;
+  letter-spacing: 2px;
+}
+
+.feedbackSubmittedText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.75rem;
+  color: var(--gold);
+  letter-spacing: 0.05em;
+}
+
+.btnOpenFeedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1.4rem;
+  background: rgba(201, 168, 76, 0.12);
+  border: 1px solid rgba(201, 168, 76, 0.35);
+  border-radius: 6px;
+  color: var(--gold);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btnOpenFeedback:hover {
+  background: rgba(201, 168, 76, 0.22);
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
+
+@media (max-width: 900px) {
+  .pageWrapper {
+    grid-template-columns: 1fr;
+  }
+
+  .infoPanel {
+    position: relative;
+    top: 0;
+    height: auto;
+    min-height: unset;
+    padding: 2rem 1.5rem;
+    border-right: none;
+    border-bottom: 1px solid rgba(201, 168, 76, 0.1);
+  }
+
+  .formPanel {
+    padding: 2rem 1.5rem;
+  }
+
+  .reasonGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .formRow2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .reviewRow {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .successDetRow {
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .emailInputWrap {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .btnSendOtp {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .otpInputsRow {
+    flex-direction: column;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .btnVerifyOtp {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+
+/* ========================================================
+   Time Slot Grid — Schedule Availability
+   ======================================================== */
+.slotHint {
+  font-size: 0.82rem;
+  color: rgba(232, 224, 208, 0.45);
+  font-style: italic;
+  padding: 14px 16px;
+  background: rgba(0, 0, 0, 0.15);
+  border: 1px dashed rgba(201, 168, 76, 0.15);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.timeSlotGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.timeSlotBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(201, 168, 76, 0.15);
+  background: rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+.timeSlotBtn:hover:not(:disabled) {
+  border-color: rgba(201, 168, 76, 0.4);
+  background: rgba(201, 168, 76, 0.06);
+}
+
+.timeSlotSelected {
+  border-color: var(--gold, #C9A84C) !important;
+  background: rgba(201, 168, 76, 0.12) !important;
+  box-shadow: 0 0 0 2px rgba(201, 168, 76, 0.2);
+}
+
+.timeSlotBooked {
+  border-color: rgba(248, 113, 113, 0.25) !important;
+  background: rgba(248, 113, 113, 0.06) !important;
+  cursor: not-allowed !important;
+  opacity: 0.7;
+}
+
+.timeSlotBooked .timeSlotLabel {
+  text-decoration: line-through;
+  color: rgba(232, 224, 208, 0.3);
+}
+
+.timeSlotBooked .timeSlotStatus {
+  color: #f87171;
+}
+
+.timeSlotPending {
+  border-color: rgba(230, 176, 100, 0.25);
+  background: rgba(230, 176, 100, 0.04);
+}
+
+.timeSlotPending .timeSlotStatus {
+  color: #e6b064;
+}
+
+.timeSlotLabel {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--cream, #E8E0D0);
+  letter-spacing: 0.01em;
+}
+
+.timeSlotStatus {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #4ade80;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 500px) {
+  .timeSlotGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ========================================================
+   LIGHT MODE OVERRIDES FOR USER INQUIRIES
+   ======================================================== */
+:global(html[data-theme="light"]) .infoPanel {
+  background: #ffffff !important;
+  border-right: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .infoTitle {
+  color: var(--admin-header-text) !important;
+}
+
+:global(html[data-theme="light"]) .infoDesc {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .stepsLabel {
+  color: var(--admin-text-dark) !important;
+}
+
+:global(html[data-theme="light"]) .stepTitle {
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .stepDesc {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .infoFooter {
+  border-top-color: var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .infoFooterLabel {
+  color: var(--admin-text-dark) !important;
+}
+
+:global(html[data-theme="light"]) .infoFooterText {
+  color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .formPanel {
+  background: var(--admin-bg) !important;
+  border-left: 1px solid var(--admin-border) !important;
+  box-shadow: none !important;
+}
+
+:global(html[data-theme="light"]) .progressWrap {
+  background: #ffffff !important;
+  border: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .sectionHeading {
+  color: var(--admin-header-text) !important;
+}
+
+:global(html[data-theme="light"]) .sectionSubheading {
+  color: var(--admin-text-muted) !important;
+  border-bottom-color: var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .formCard {
+  background: #ffffff !important;
+  border: 1px solid var(--admin-border) !important;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05) !important;
+}
+
+:global(html[data-theme="light"]) .reviewBlock {
+  background: var(--admin-input-bg) !important;
+  border: 1px solid var(--admin-border) !important;
+}
+
+:global(html[data-theme="light"]) .reviewRow {
+  border-bottom-color: var(--admin-border-subtle) !important;
+}
+
+:global(html[data-theme="light"]) .reviewKey {
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .reviewVal {
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .slotHint {
+  background: var(--admin-input-bg) !important;
+  border-color: var(--admin-input-border) !important;
+  color: var(--admin-text-muted) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotBtn {
+  background: var(--admin-input-bg) !important;
+  border-color: var(--admin-input-border) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotBtn:hover:not(:disabled) {
+  background: var(--admin-gold-hover) !important;
+  border-color: var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotLabel {
+  color: var(--admin-text-main) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotSelected {
+  background: var(--admin-gold-hover) !important;
+  border-color: var(--admin-gold) !important;
+  box-shadow: 0 0 0 2px var(--admin-gold) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotBooked {
+  background: rgba(239, 68, 68, 0.06) !important;
+  border-color: rgba(239, 68, 68, 0.25) !important;
+  opacity: 0.75 !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotBooked .timeSlotLabel {
+  color: var(--admin-text-muted) !important;
+  text-decoration: line-through !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotBooked .timeSlotStatus {
+  color: #dc2626 !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotPending {
+  background: rgba(245, 158, 11, 0.08) !important;
+  border-color: rgba(245, 158, 11, 0.3) !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotPending .timeSlotStatus {
+  color: #d97706 !important;
+}
+
+:global(html[data-theme="light"]) .timeSlotStatus {
+  color: #16a34a !important;
+}

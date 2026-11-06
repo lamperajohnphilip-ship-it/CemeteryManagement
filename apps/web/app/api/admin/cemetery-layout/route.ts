@@ -1,0 +1,407 @@
+import { NextResponse } from 'next/server';
+import { Prisma } from '../../../../lib/generated/prisma-client';
+import { requireAdmin } from '../../../../lib/auth';
+import {
+  isCemeteryMapPayload,
+  isCemeteryMaps,
+  getDefaultCemeteryRoads,
+  type CemeteryMap,
+} from '../../../../lib/cemetery-map';
+import { prisma } from '../../../../lib/prisma';
+
+const CEMETERY_KEY = 'grave-mapping';
+const MAX_HISTORY_ITEMS = 30;
+
+function getNextUpdatedAt(current: Date): Date {
+  return new Date(Math.max(Date.now(), current.getTime() + 1));
+}
+
+function isSaveRequest(
+  value: unknown,
+): value is { maps: unknown; expectedUpdatedAt: string | null } {
+  if (!value || typeof value !== 'object') return false;
+  const request = value as Record<string, unknown>;
+  return (
+    'maps' in request &&
+    (request.expectedUpdatedAt === null ||
+      typeof request.expectedUpdatedAt === 'string')
+  );
+}
+
+function isRestoreRequest(
+  value: unknown,
+): value is { revisionId: string; expectedUpdatedAt: string } {
+  if (!value || typeof value !== 'object') return false;
+  const request = value as Record<string, unknown>;
+  return (
+    typeof request.revisionId === 'string' &&
+    request.revisionId.length > 0 &&
+    request.revisionId.length <= 120 &&
+    typeof request.expectedUpdatedAt === 'string' &&
+    Number.isFinite(Date.parse(request.expectedUpdatedAt))
+  );
+}
+
+function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
+  const mapsSnapshot: Prisma.InputJsonArray = maps.map(
+    (map): Prisma.InputJsonValue => ({
+      id: map.id,
+      name: map.name,
+      roads: (map.roads ?? []).map(road => ({
+        id: road.id,
+        points: road.points.map(point => ({ x: point.x, y: point.y })),
+        style: road.style,
+        width: road.width,
+      })),
+      plots: map.plots.map(
+        (plot): Prisma.InputJsonValue => ({
+        id: plot.id,
+        label: plot.label,
+        name: plot.name,
+        restingCount: plot.restingCount,
+        status: plot.status,
+        referenceBlue: plot.referenceBlue ?? false,
+        ...(plot.position
+          ? {
+              position: {
+                x: plot.position.x,
+                y: plot.position.y,
+                width: plot.position.width,
+                height: plot.position.height,
+              },
+            }
+          : {}),
+        people: plot.people.map(
+          (person): Prisma.InputJsonValue => ({
+            id: person.id,
+            name: person.name,
+            birthDate: person.birthDate,
+            deathDate: person.deathDate,
+            photoDataUrl: person.photoDataUrl,
+          }),
+        ),
+      }),
+    ),
+    }),
+  );
+  return mapsSnapshot;
+}
+
+function normalizeRevisionMaps(maps: CemeteryMap[]): CemeteryMap[] {
+  return maps.map(map => ({
+    ...map,
+    roads: map.roads ?? getDefaultCemeteryRoads(),
+    plots: map.plots.map(plot => ({
+      ...plot,
+      status: plot.people.length
+        ? 'occupied'
+        : plot.status === 'reserved' || plot.status === 'maintenance'
+          ? plot.status
+          : 'available',
+    })),
+  }));
+}
+
+function unauthorizedResponse(error: unknown) {
+  if (error instanceof Error && error.message.includes('Unauthorized')) {
+    return NextResponse.json(
+      { success: false, error: 'Administrator authentication required.' },
+      { status: 401 },
+    );
+  }
+  return null;
+}
+
+async function trimRevisionHistory(transaction: Prisma.TransactionClient) {
+  const staleRevisions = await transaction.cemeteryMapRevision.findMany({
+    where: { cemetery: CEMETERY_KEY },
+    orderBy: { createdAt: 'desc' },
+    skip: MAX_HISTORY_ITEMS,
+    select: { id: true },
+  });
+  if (staleRevisions.length) {
+    await transaction.cemeteryMapRevision.deleteMany({
+      where: { id: { in: staleRevisions.map(revision => revision.id) } },
+    });
+  }
+}
+
+export async function GET() {
+  try {
+    await requireAdmin();
+    const [state, revisions] = await Promise.all([
+      prisma.cemeteryMapState.findUnique({ where: { cemetery: CEMETERY_KEY } }),
+      prisma.cemeteryMapRevision.findMany({
+        where: { cemetery: CEMETERY_KEY },
+        orderBy: { createdAt: 'desc' },
+        take: MAX_HISTORY_ITEMS,
+        select: { id: true, changedBy: true, createdAt: true },
+      }),
+    ]);
+    const admins = await prisma.admin.findMany({
+      where: { id: { in: [...new Set(revisions.map(revision => revision.changedBy))] } },
+      select: { id: true, name: true, email: true },
+    });
+    const adminById = new Map(admins.map(admin => [admin.id, admin]));
+
+    return NextResponse.json({
+      success: true,
+      maps: state?.draftData ?? null,
+      updatedAt: state?.updatedAt.toISOString() ?? null,
+      history: revisions.map(revision => ({
+        id: revision.id,
+        changedAt: revision.createdAt.toISOString(),
+        changedBy:
+          adminById.get(revision.changedBy)?.name ||
+          adminById.get(revision.changedBy)?.email ||
+          'Administrator',
+      })),
+    });
+  } catch (error) {
+    const response = unauthorizedResponse(error);
+    if (response) return response;
+    console.error('API Error loading shared cemetery maps:', error);
+    return NextResponse.json(
+      { success: false, error: 'Could not load shared cemetery maps.' },
+      { status: 500 },
+    );
+  }
+}
+
+export async function PUT(request: Request) {
+  let session;
+  try {
+    session = await requireAdmin();
+  } catch (error) {
+    const response = unauthorizedResponse(error);
+    if (response) return response;
+    console.error('API Error authenticating shared cemetery map update:', error);
+    return NextResponse.json(
+      { success: false, error: 'Could not authenticate cemetery map update.' },
+      { status: 500 },
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'Request body must be valid JSON.' },
+      { status: 400 },
+    );
+  }
+
+  if (isRestoreRequest(body)) {
+    try {
+      const result = await prisma.$transaction(async transaction => {
+        const current = await transaction.cemeteryMapState.findUnique({
+          where: { cemetery: CEMETERY_KEY },
+        });
+        if (
+          !current ||
+          current.updatedAt.getTime() !== Date.parse(body.expectedUpdatedAt)
+        ) {
+          return {
+            kind: 'conflict' as const,
+            updatedAt: current?.updatedAt ?? null,
+          };
+        }
+
+        const revision = await transaction.cemeteryMapRevision.findFirst({
+          where: {
+            id: body.revisionId,
+            cemetery: CEMETERY_KEY,
+            stateId: current.id,
+          },
+        });
+        if (!revision) return { kind: 'not-found' as const };
+        if (!isCemeteryMaps(revision.snapshot)) {
+          throw new Error('Stored cemetery revision has an invalid format.');
+        }
+
+        const snapshot = toMapSnapshot(normalizeRevisionMaps(revision.snapshot));
+        const updated = await transaction.cemeteryMapState.updateMany({
+          where: { id: current.id, updatedAt: current.updatedAt },
+          data: {
+            draftData: snapshot,
+            updatedBy: session.adminId,
+            updatedAt: getNextUpdatedAt(current.updatedAt),
+          },
+        });
+        if (updated.count !== 1) {
+          const latest = await transaction.cemeteryMapState.findUnique({
+            where: { cemetery: CEMETERY_KEY },
+            select: { updatedAt: true },
+          });
+          return {
+            kind: 'conflict' as const,
+            updatedAt: latest?.updatedAt ?? null,
+          };
+        }
+
+        const state = await transaction.cemeteryMapState.findUniqueOrThrow({
+          where: { cemetery: CEMETERY_KEY },
+        });
+        await transaction.cemeteryMapRevision.create({
+          data: {
+            cemetery: CEMETERY_KEY,
+            stateId: state.id,
+            snapshot,
+            changedBy: session.adminId,
+          },
+        });
+        await trimRevisionHistory(transaction);
+        return { kind: 'saved' as const, updatedAt: state.updatedAt };
+      });
+
+      if (result.kind === 'conflict') {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Shared maps changed in another session. Reload the latest data before restoring.',
+            updatedAt: result.updatedAt?.toISOString() ?? null,
+          },
+          { status: 409 },
+        );
+      }
+      if (result.kind === 'not-found') {
+        return NextResponse.json(
+          { success: false, error: 'That map revision is no longer available.' },
+          { status: 404 },
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        updatedAt: result.updatedAt.toISOString(),
+      });
+    } catch (error) {
+      console.error('API Error restoring shared cemetery maps:', error);
+      return NextResponse.json(
+        { success: false, error: 'Could not restore the selected cemetery map revision.' },
+        { status: 500 },
+      );
+    }
+  }
+
+  if (
+    !isSaveRequest(body) ||
+    !isCemeteryMapPayload(body.maps) ||
+    (body.expectedUpdatedAt !== null && !Number.isFinite(Date.parse(body.expectedUpdatedAt)))
+  ) {
+    return NextResponse.json(
+      { success: false, error: 'Cemetery map data has an invalid format.' },
+      { status: 400 },
+    );
+  }
+
+  const snapshot = toMapSnapshot(body.maps);
+  try {
+    const result = await prisma.$transaction(async transaction => {
+      const current = await transaction.cemeteryMapState.findUnique({
+        where: { cemetery: CEMETERY_KEY },
+      });
+
+      if (body.expectedUpdatedAt === null) {
+        if (current) return { conflict: true, updatedAt: current.updatedAt };
+        const state = await transaction.cemeteryMapState.create({
+          data: {
+            cemetery: CEMETERY_KEY,
+            draftData: snapshot,
+            updatedBy: session.adminId,
+          },
+        });
+        await transaction.cemeteryMapRevision.create({
+          data: {
+            cemetery: CEMETERY_KEY,
+            stateId: state.id,
+            snapshot,
+            changedBy: session.adminId,
+          },
+        });
+        await trimRevisionHistory(transaction);
+        return { conflict: false, state };
+      }
+
+      if (
+        !current ||
+        current.updatedAt.getTime() !== Date.parse(body.expectedUpdatedAt)
+      ) {
+        return { conflict: true, updatedAt: current?.updatedAt ?? null };
+      }
+
+      const updated = await transaction.cemeteryMapState.updateMany({
+        where: {
+          id: current.id,
+          updatedAt: current.updatedAt,
+        },
+        data: {
+          draftData: snapshot,
+          updatedBy: session.adminId,
+          updatedAt: getNextUpdatedAt(current.updatedAt),
+        },
+      });
+      if (updated.count !== 1) {
+        const latest = await transaction.cemeteryMapState.findUnique({
+          where: { cemetery: CEMETERY_KEY },
+          select: { updatedAt: true },
+        });
+        return { conflict: true, updatedAt: latest?.updatedAt ?? null };
+      }
+
+      const state = await transaction.cemeteryMapState.findUniqueOrThrow({
+        where: { cemetery: CEMETERY_KEY },
+      });
+      await transaction.cemeteryMapRevision.create({
+        data: {
+          cemetery: CEMETERY_KEY,
+          stateId: state.id,
+          snapshot,
+          changedBy: session.adminId,
+        },
+      });
+      await trimRevisionHistory(transaction);
+      return { conflict: false, state };
+    });
+
+    if (result.conflict) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Shared maps changed in another session. Reload the latest data before saving.',
+          updatedAt: result.updatedAt?.toISOString() ?? null,
+        },
+        { status: 409 },
+      );
+    }
+
+    if (!result.state) {
+      throw new Error('Shared cemetery map update did not return the saved state.');
+    }
+
+    return NextResponse.json({
+      success: true,
+      updatedAt: result.state.updatedAt.toISOString(),
+    });
+  } catch (error) {
+    if (
+      body.expectedUpdatedAt === null &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Shared maps were initialized by another session. Load the latest data.',
+          updatedAt: null,
+        },
+        { status: 409 },
+      );
+    }
+    console.error('API Error saving shared cemetery maps:', error);
+    return NextResponse.json(
+      { success: false, error: 'Could not save shared cemetery maps.' },
+      { status: 500 },
+    );
+  }
+}

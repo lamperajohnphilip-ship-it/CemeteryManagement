@@ -1,0 +1,1571 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from 'react';
+import styles from './CemeteryVectorMap.module.css';
+import {
+  getDefaultPlotPosition,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  roadPath,
+  type PlotPosition,
+} from './mapGeometry';
+import type { CemeteryRoad, GravePlotStatus } from '../../../../lib/cemetery-map';
+
+export interface VectorPlot {
+  id: string;
+  label: string;
+  name: string;
+  restingCount: number | null;
+  status: GravePlotStatus;
+  position?: PlotPosition;
+  referenceBlue?: boolean;
+}
+
+interface MapViewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface DragStart {
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+  viewBox: MapViewBox;
+  moved: boolean;
+}
+
+interface PlotEditStart {
+  pointerId: number;
+  plotId: string;
+  mode: 'move' | 'resize' | 'rotate';
+  resizeCorner?: 'nw' | 'ne' | 'sw' | 'se';
+  startPoint: { x: number; y: number };
+  position: PlotPosition;
+  latestPosition: PlotPosition;
+  selectedPlotIds: string[];
+  initialPositions: Record<string, PlotPosition>;
+  latestPositions: Record<string, PlotPosition>;
+  moved: boolean;
+}
+
+interface RoadPointEditStart {
+  pointerId: number;
+  roadId: string;
+  pointIndex: number;
+  latestRoads: CemeteryRoad[];
+}
+
+interface CemeteryVectorMapProps {
+  cemeteryName: string;
+  plots: VectorPlot[];
+  roads: CemeteryRoad[];
+  visiblePlotIds: Set<string>;
+  selectedPlotId: string | null;
+  selectedPlotLabel: string | null;
+  selectedPlotCanDelete: boolean;
+  isLowerCemetery: boolean;
+  isEditing: boolean;
+  hasDraftChanges: boolean;
+  isSaveDecisionOpen: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  isAddingPlot: boolean;
+  isAddingRoad: boolean;
+  onSelectPlot: (plot: VectorPlot) => void;
+  onRenamePlot: (plotId: string, label: string) => void;
+  onPlotPositionChange: (plotId: string, position: PlotPosition) => void;
+  onPlotPositionsChange: (positions: Record<string, PlotPosition>) => void;
+  onReorderPlot: (plotId: string, direction: 'front' | 'back') => void;
+  onAddPlot: (position: PlotPosition) => void;
+  onRoadsChange: (roads: CemeteryRoad[]) => void;
+  onReorderRoad: (roadId: string, direction: 'front' | 'back') => void;
+  onAddRoad: (start: { x: number; y: number }, end: { x: number; y: number }) => void;
+  onDeleteSelectedPlot: () => void;
+  onToggleEditing: () => void;
+  onSaveChanges: () => void;
+  onDiscardChanges: () => void;
+  onContinueEditing: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onToggleAddingPlot: () => void;
+  onToggleAddingRoad: () => void;
+  onSelectTool: () => void;
+  mapOverlay?: ReactNode;
+}
+
+const MIN_VIEW_WIDTH = MAP_WIDTH / 5;
+const MIN_PLOT_WIDTH = 8;
+const MIN_PLOT_HEIGHT = 8;
+const DEFAULT_NEW_PLOT_SIZE = { width: 24, height: 48 };
+
+function getDisplayPlotLabel(label: string): string {
+  const trimmedLabel = label.trim();
+  return /^\d+$/.test(trimmedLabel) ? `GRAVE ${trimmedLabel}` : trimmedLabel;
+}
+
+function clampViewBox(viewBox: MapViewBox): MapViewBox {
+  return {
+    ...viewBox,
+    x: Math.max(0, Math.min(MAP_WIDTH - viewBox.width, viewBox.x)),
+    y: Math.max(0, Math.min(MAP_HEIGHT - viewBox.height, viewBox.y)),
+  };
+}
+
+export default function CemeteryVectorMap({
+  cemeteryName,
+  plots,
+  roads,
+  visiblePlotIds,
+  selectedPlotId,
+  selectedPlotLabel,
+  selectedPlotCanDelete,
+  isLowerCemetery,
+  isEditing,
+  hasDraftChanges,
+  isSaveDecisionOpen,
+  canUndo,
+  canRedo,
+  isAddingPlot,
+  isAddingRoad,
+  onSelectPlot,
+  onRenamePlot,
+  onPlotPositionChange,
+  onPlotPositionsChange,
+  onReorderPlot,
+  onAddPlot,
+  onRoadsChange,
+  onReorderRoad,
+  onAddRoad,
+  onDeleteSelectedPlot,
+  onToggleEditing,
+  onSaveChanges,
+  onDiscardChanges,
+  onContinueEditing,
+  onUndo,
+  onRedo,
+  onToggleAddingPlot,
+  onToggleAddingRoad,
+  onSelectTool,
+  mapOverlay,
+}: CemeteryVectorMapProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const plotLabelInputRef = useRef<HTMLInputElement>(null);
+  const skipPlotLabelBlurRef = useRef(false);
+  const dragStartRef = useRef<DragStart | null>(null);
+  const plotEditStartRef = useRef<PlotEditStart | null>(null);
+  const roadPointEditRef = useRef<RoadPointEditStart | null>(null);
+  const lastCenteredPlotIdRef = useRef<string | null>(null);
+  const [previewPositions, setPreviewPositions] = useState<Record<string, PlotPosition>>({});
+  const [selectedPlotIds, setSelectedPlotIds] = useState<Set<string>>(new Set());
+  const [editingPlotLabelId, setEditingPlotLabelId] = useState<string | null>(null);
+  const [plotLabelDraft, setPlotLabelDraft] = useState(selectedPlotLabel ?? '');
+  const [plotLabelError, setPlotLabelError] = useState('');
+  const [previewRoads, setPreviewRoads] = useState<CemeteryRoad[] | null>(null);
+  const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
+  const [roadPlacementStart, setRoadPlacementStart] = useState<{ x: number; y: number } | null>(null);
+  const [isResizingPlot, setIsResizingPlot] = useState(false);
+  const [viewBox, setViewBox] = useState<MapViewBox>({
+    x: 0,
+    y: 0,
+    width: MAP_WIDTH,
+    height: MAP_HEIGHT,
+  });
+  const [isDragging, setIsDragging] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState('');
+  const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
+  const [layerMenuPosition, setLayerMenuPosition] = useState({ x: 0, y: 0 });
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    kind: 'grave' | 'road';
+    id: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (editingPlotLabelId) plotLabelInputRef.current?.focus();
+  }, [editingPlotLabelId]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const closeContextMenu = () => setContextMenu(null);
+    const closeOnPointerDown = (event: globalThis.PointerEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.closest('[role="menu"]')) {
+        setContextMenu(null);
+      }
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('resize', closeContextMenu);
+    window.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('pointerdown', closeOnPointerDown);
+    return () => {
+      window.removeEventListener('resize', closeContextMenu);
+      window.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('pointerdown', closeOnPointerDown);
+    };
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!isLayerMenuOpen) return;
+    const closeLayerMenu = (event: globalThis.PointerEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.closest('[data-layer-menu]')) {
+        setIsLayerMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setIsLayerMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', closeLayerMenu);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeLayerMenu);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isLayerMenuOpen]);
+
+  const getMapPoint = useCallback((clientX: number, clientY: number) => {
+    const map = mapRef.current;
+    if (!map) return null;
+
+    const rect = map.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    return {
+      x: viewBox.x + ((clientX - rect.left) / rect.width) * viewBox.width,
+      y: viewBox.y + ((clientY - rect.top) / rect.height) * viewBox.height,
+    };
+  }, [viewBox]);
+
+  useEffect(() => {
+    setPreviewPositions({});
+  }, [plots]);
+
+  useEffect(() => {
+    setPreviewRoads(null);
+    if (!isAddingRoad) setRoadPlacementStart(null);
+  }, [roads, isAddingRoad]);
+
+  const handleRoadPointPointerDown = (
+    event: PointerEvent<SVGCircleElement>,
+    road: CemeteryRoad,
+    pointIndex: number,
+  ) => {
+    if (
+      !isEditing ||
+      isSaveDecisionOpen ||
+      isAddingPlot ||
+      isAddingRoad ||
+      isResizingPlot ||
+      event.button !== 0
+    ) return;
+    event.preventDefault();
+    event.stopPropagation();
+    roadPointEditRef.current = {
+      pointerId: event.pointerId,
+      roadId: road.id,
+      pointIndex,
+      latestRoads: roads,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleRoadPointPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    const edit = roadPointEditRef.current;
+    if (!edit || edit.pointerId !== event.pointerId) return;
+    const point = getMapPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const latestRoads = roads.map(road =>
+      road.id === edit.roadId
+        ? {
+            ...road,
+            points: road.points.map((current, index) =>
+              index === edit.pointIndex
+                ? {
+                    x: Math.max(0, Math.min(MAP_WIDTH, point.x)),
+                    y: Math.max(0, Math.min(MAP_HEIGHT, point.y)),
+                  }
+                : current,
+            ),
+          }
+        : road,
+    );
+    edit.latestRoads = latestRoads;
+    setPreviewRoads(latestRoads);
+  };
+
+  const handleRoadPointPointerUp = (event: PointerEvent<SVGSVGElement>) => {
+    const edit = roadPointEditRef.current;
+    if (!edit || edit.pointerId !== event.pointerId) return;
+    roadPointEditRef.current = null;
+    onRoadsChange(edit.latestRoads);
+    setPreviewRoads(null);
+  };
+
+  const handleRoadPlacement = (event: PointerEvent<HTMLDivElement>, drag: DragStart) => {
+    if (!isAddingRoad || drag.moved) return;
+    const point = getMapPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const nextPoint = {
+      x: Math.max(0, Math.min(MAP_WIDTH, point.x)),
+      y: Math.max(0, Math.min(MAP_HEIGHT, point.y)),
+    };
+    if (!roadPlacementStart) {
+      setRoadPlacementStart(nextPoint);
+    } else {
+      onAddRoad(roadPlacementStart, nextPoint);
+      setRoadPlacementStart(null);
+    }
+  };
+
+  const updateSelectedRoad = (updater: (road: CemeteryRoad) => CemeteryRoad) => {
+    if (!selectedRoadId) return;
+    onRoadsChange(roads.map(road => road.id === selectedRoadId ? updater(road) : road));
+  };
+
+  const addRoadBend = () => {
+    if (!selectedRoadId) return;
+    updateSelectedRoad(road => {
+      const points = [...road.points];
+      const last = points[points.length - 1];
+      const previous = points[points.length - 2];
+      if (!last || !previous) return road;
+      points.splice(points.length - 1, 0, {
+        x: (previous.x + last.x) / 2,
+        y: (previous.y + last.y) / 2,
+      });
+      return { ...road, points };
+    });
+  };
+
+  const displayedRoads = previewRoads ?? roads;
+  const selectedRoad = roads.find(road => road.id === selectedRoadId);
+  const selectedRoadIndex = selectedRoad
+    ? roads.findIndex(road => road.id === selectedRoad.id)
+    : -1;
+  const selectedRoadCount = roads.length;
+  const selectedPlotIndex = plots.findIndex(plot => plot.id === selectedPlotId);
+  const contextMenuRoad = contextMenu?.kind === 'road'
+    ? roads.find(road => road.id === contextMenu.id)
+    : undefined;
+  const contextMenuRoadIndex = contextMenuRoad
+    ? roads.findIndex(road => road.id === contextMenuRoad.id)
+    : -1;
+  const contextMenuRoadCount = roads.length;
+  const contextMenuPlotIndex = contextMenu?.kind === 'grave'
+    ? plots.findIndex(plot => plot.id === contextMenu.id)
+    : -1;
+  const contextMenuPlot = contextMenu?.kind === 'grave'
+    ? plots[contextMenuPlotIndex]
+    : undefined;
+
+  const cancelPlotLabelEdit = () => {
+    skipPlotLabelBlurRef.current = true;
+    setEditingPlotLabelId(null);
+    setPlotLabelError('');
+  };
+
+  const handlePlotLabelBlur = (event: ReactFocusEvent<HTMLInputElement>) => {
+    const nextFocus = event.relatedTarget;
+    if (nextFocus instanceof Node && event.currentTarget.parentElement?.contains(nextFocus)) return;
+    commitPlotLabel();
+  };
+
+  const commitPlotLabel = () => {
+    if (skipPlotLabelBlurRef.current) {
+      skipPlotLabelBlurRef.current = false;
+      return;
+    }
+    const plotId = editingPlotLabelId;
+    if (!plotId) return;
+    const label = plotLabelDraft.trim();
+    if (!label) {
+      setPlotLabelError('Grave name cannot be empty.');
+      return;
+    }
+    if (plots.some(
+      plot => plot.id !== plotId && getDisplayPlotLabel(plot.label).toLowerCase() === label.toLowerCase(),
+    )) {
+      setPlotLabelError('This grave name is already in use.');
+      return;
+    }
+    const currentPlot = plots.find(plot => plot.id === plotId);
+    setPlotLabelError('');
+    setEditingPlotLabelId(null);
+    if (label !== (currentPlot ? getDisplayPlotLabel(currentPlot.label) : undefined)) {
+      onRenamePlot(plotId, label);
+    }
+  };
+
+  const handlePlotPointerDown = (
+    event: PointerEvent<HTMLDivElement>,
+    plot: VectorPlot,
+    position: PlotPosition,
+  ) => {
+    if (event.ctrlKey || event.metaKey) {
+      if (!isEditing || isAddingPlot || isAddingRoad || isResizingPlot || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSelectedPlotIds(current => {
+        const next = new Set(current);
+        if (next.has(plot.id)) next.delete(plot.id);
+        else next.add(plot.id);
+        if (next.size === 0) next.add(plot.id);
+        return next;
+      });
+      setSelectedRoadId(null);
+      onSelectPlot(plot);
+      mapRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    const isResizeHandle =
+      event.target instanceof Element && Boolean(event.target.closest('[data-resize-handle]'));
+    const isRotateHandle =
+      event.target instanceof Element && Boolean(event.target.closest('[data-rotate-handle]'));
+    if (
+      !isEditing ||
+      isAddingPlot ||
+      isAddingRoad ||
+      (event.target instanceof Element && event.target.closest('[data-grave-label-control]')) ||
+      (isResizeHandle && !isResizingPlot) ||
+      event.button !== 0
+    ) return;
+    const startPoint = getMapPoint(event.clientX, event.clientY);
+    if (!startPoint) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.target;
+    const resizeCornerElement =
+      target instanceof Element
+        ? target.closest<HTMLElement>('[data-resize-corner]')
+        : null;
+    const resizeCorner = resizeCornerElement?.dataset.resizeCorner as
+      | 'nw'
+      | 'ne'
+      | 'sw'
+      | 'se'
+      | undefined;
+    const mode =
+      target instanceof Element && target.closest('[data-resize-handle]')
+        ? 'resize'
+        : target instanceof Element && target.closest('[data-rotate-handle]')
+          ? 'rotate'
+        : 'move';
+    const movingPlotIds = selectedPlotIds.has(plot.id)
+      ? Array.from(selectedPlotIds)
+      : [plot.id];
+    if (!selectedPlotIds.has(plot.id)) {
+      setSelectedPlotIds(new Set([plot.id]));
+    }
+    const initialPositions: Record<string, PlotPosition> = {};
+    movingPlotIds.forEach(plotId => {
+      const selectedPlot = plots.find(item => item.id === plotId);
+      if (!selectedPlot) return;
+      const selectedIndex = plots.findIndex(item => item.id === plotId);
+      initialPositions[plotId] =
+        previewPositions[plotId] ??
+        selectedPlot.position ??
+        getDefaultPlotPosition(selectedIndex, isLowerCemetery);
+    });
+    plotEditStartRef.current = {
+      pointerId: event.pointerId,
+      plotId: plot.id,
+      mode,
+      resizeCorner,
+      startPoint,
+      position,
+      latestPosition: position,
+      selectedPlotIds: movingPlotIds,
+      initialPositions,
+      latestPositions: initialPositions,
+      moved: false,
+    };
+    setSelectedRoadId(null);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    onSelectPlot(plot);
+    mapRef.current?.focus({ preventScroll: true });
+  };
+
+  const handlePlotPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const edit = plotEditStartRef.current;
+    if (!edit || edit.pointerId !== event.pointerId) return;
+    const point = getMapPoint(event.clientX, event.clientY);
+    if (!point) return;
+
+    const dx = point.x - edit.startPoint.x;
+    const dy = point.y - edit.startPoint.y;
+    const moved = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+    let position: PlotPosition;
+    if (edit.mode === 'move') {
+      let allowedDx = dx;
+      let allowedDy = dy;
+      edit.selectedPlotIds.forEach(plotId => {
+        const initial = edit.initialPositions[plotId];
+        if (!initial) return;
+        allowedDx = Math.max(-initial.x, Math.min(MAP_WIDTH - initial.width - initial.x, allowedDx));
+        allowedDy = Math.max(-initial.y, Math.min(MAP_HEIGHT - initial.height - initial.y, allowedDy));
+      });
+      const nextPositions: Record<string, PlotPosition> = {};
+      edit.selectedPlotIds.forEach(plotId => {
+        const initial = edit.initialPositions[plotId];
+        if (!initial) return;
+        nextPositions[plotId] = {
+          ...initial,
+          x: Math.max(0, Math.min(MAP_WIDTH - initial.width, initial.x + allowedDx)),
+          y: Math.max(0, Math.min(MAP_HEIGHT - initial.height, initial.y + allowedDy)),
+        };
+      });
+      position = nextPositions[edit.plotId] ?? edit.position;
+      edit.latestPositions = nextPositions;
+      setPreviewPositions(current => ({ ...current, ...nextPositions }));
+      edit.moved ||= moved;
+      edit.latestPosition = position;
+      return;
+    } else if (edit.mode === 'rotate') {
+      const centerX = edit.position.x + edit.position.width / 2;
+      const centerY = edit.position.y + edit.position.height / 2;
+      const startAngle = Math.atan2(edit.startPoint.y - centerY, edit.startPoint.x - centerX);
+      const currentAngle = Math.atan2(point.y - centerY, point.x - centerX);
+      const deltaDegrees = (currentAngle - startAngle) * 180 / Math.PI;
+      const currentRotation = edit.position.rotation ?? 0;
+      const rotation = (currentRotation + deltaDegrees + 360) % 360;
+      position = {
+        ...edit.position,
+        rotation: Math.round(rotation / 90) * 90 % 360,
+      };
+    } else {
+      const corner = edit.resizeCorner ?? 'se';
+      const rotationDegrees = edit.position.rotation ?? 0;
+      const radians = rotationDegrees * Math.PI / 180;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+
+      const localDx = dx * cos + dy * sin;
+      const localDy = -dx * sin + dy * cos;
+      const west = corner.includes('w');
+      const north = corner.includes('n');
+      const signX = west ? -1 : 1;
+      const signY = north ? -1 : 1;
+
+      const originalWidth = edit.position.width;
+      const originalHeight = edit.position.height;
+      const oppositeLocal = {
+        x: -signX * originalWidth / 2,
+        y: -signY * originalHeight / 2,
+      };
+      const originalCornerLocal = {
+        x: signX * originalWidth / 2,
+        y: signY * originalHeight / 2,
+      };
+      const newCornerLocal = {
+        x: originalCornerLocal.x + localDx,
+        y: originalCornerLocal.y + localDy,
+      };
+
+      const width = Math.max(
+        MIN_PLOT_WIDTH,
+        Math.min(MAP_WIDTH, Math.abs(signX * (newCornerLocal.x - oppositeLocal.x))),
+      );
+      const height = Math.max(
+        MIN_PLOT_HEIGHT,
+        Math.min(MAP_HEIGHT, Math.abs(signY * (newCornerLocal.y - oppositeLocal.y))),
+      );
+
+      const centerLocal = {
+        x: oppositeLocal.x + signX * width / 2,
+        y: oppositeLocal.y + signY * height / 2,
+      };
+      const initialCenter = {
+        x: edit.position.x + originalWidth / 2,
+        y: edit.position.y + originalHeight / 2,
+      };
+      const newCenterWorld = {
+        x: initialCenter.x + centerLocal.x * cos - centerLocal.y * sin,
+        y: initialCenter.y + centerLocal.x * sin + centerLocal.y * cos,
+      };
+
+      const x = Math.max(
+        0,
+        Math.min(MAP_WIDTH - width, newCenterWorld.x - width / 2),
+      );
+      const y = Math.max(
+        0,
+        Math.min(MAP_HEIGHT - height, newCenterWorld.y - height / 2),
+      );
+
+      position = {
+        ...edit.position,
+        x,
+        y,
+        width,
+        height,
+      };
+    }
+
+    edit.moved ||= moved;
+    edit.latestPosition = position;
+    setPreviewPositions(current => ({ ...current, [edit.plotId]: position }));
+  };
+
+  const handlePlotPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const edit = plotEditStartRef.current;
+    if (!edit || edit.pointerId !== event.pointerId) return;
+    plotEditStartRef.current = null;
+    if (edit.moved && edit.latestPosition) {
+      if (edit.mode === 'move' && edit.selectedPlotIds.length > 1) {
+        onPlotPositionsChange(edit.latestPositions);
+      } else {
+        onPlotPositionChange(edit.plotId, edit.latestPosition);
+      }
+    }
+    setPreviewPositions(current => {
+      const next = { ...current };
+      delete next[edit.plotId];
+      return next;
+    });
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const openPlotContextMenu = (event: ReactMouseEvent<HTMLDivElement>, plot: VectorPlot) => {
+    event.preventDefault();
+    if (!isEditing || isSaveDecisionOpen || isAddingPlot || isAddingRoad || isResizingPlot) return;
+    setSelectedRoadId(null);
+    onSelectPlot(plot);
+    setContextMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 188)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)),
+      kind: 'grave',
+      id: plot.id,
+    });
+  };
+
+  const openRoadContextMenu = (event: ReactMouseEvent<SVGPathElement>, road: CemeteryRoad) => {
+    event.preventDefault();
+    if (!isEditing || isSaveDecisionOpen || isAddingPlot || isAddingRoad || isResizingPlot) return;
+    setSelectedRoadId(road.id);
+    setContextMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 188)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)),
+      kind: 'road',
+      id: road.id,
+    });
+  };
+
+  const closeContextMenu = () => setContextMenu(null);
+
+  const handleMapKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      !isEditing ||
+      isSaveDecisionOpen ||
+      isAddingPlot ||
+      isAddingRoad ||
+      isResizingPlot ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    ) return;
+
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.closest('[data-grave-label-control]')) return;
+
+    const plotElement = target.closest<HTMLElement>('[data-map-plot]');
+    if (target !== mapRef.current && !plotElement) return;
+
+    const plotId = plotElement?.dataset.mapPlot ?? selectedPlotId;
+    if (!plotId) return;
+
+    const plotIndex = plots.findIndex(plot => plot.id === plotId);
+    const plot = plots[plotIndex];
+    if (!plot) return;
+
+    event.preventDefault();
+    onSelectPlot(plot);
+
+    if (event.key === '[' || event.key === ']') {
+      const step = 90;
+      const delta = event.key === '[' ? -step : step;
+      const position =
+        previewPositions[plotId] ??
+        plot.position ??
+        getDefaultPlotPosition(plotIndex, isLowerCemetery);
+      onPlotPositionChange(plotId, {
+        ...position,
+        rotation: ((position.rotation ?? 0) + delta + 360) % 360,
+      });
+      return;
+    }
+
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+
+    const step = event.shiftKey ? 10 : 1;
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+    const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+    const movingPlotIds = selectedPlotIds.has(plotId)
+      ? Array.from(selectedPlotIds)
+      : [plotId];
+
+    const positions: Record<string, PlotPosition> = {};
+    movingPlotIds.forEach(movingPlotId => {
+      const movingIndex = plots.findIndex(item => item.id === movingPlotId);
+      const movingPlot = plots[movingIndex];
+      if (!movingPlot) return;
+      positions[movingPlotId] =
+        previewPositions[movingPlotId] ??
+        movingPlot.position ??
+        getDefaultPlotPosition(movingIndex, isLowerCemetery);
+    });
+
+    let allowedDx = dx;
+    let allowedDy = dy;
+    Object.values(positions).forEach(position => {
+      allowedDx = Math.max(-position.x, Math.min(MAP_WIDTH - position.width - position.x, allowedDx));
+      allowedDy = Math.max(-position.y, Math.min(MAP_HEIGHT - position.height - position.y, allowedDy));
+    });
+
+    const nextPositions: Record<string, PlotPosition> = {};
+    Object.entries(positions).forEach(([movingPlotId, position]) => {
+      const nextPosition = {
+        ...position,
+        x: Math.max(0, Math.min(MAP_WIDTH - position.width, position.x + allowedDx)),
+        y: Math.max(0, Math.min(MAP_HEIGHT - position.height, position.y + allowedDy)),
+      };
+      if (nextPosition.x !== position.x || nextPosition.y !== position.y) {
+        nextPositions[movingPlotId] = nextPosition;
+      }
+    });
+
+    if (Object.keys(nextPositions).length > 1) {
+      onPlotPositionsChange(nextPositions);
+    } else {
+      const [movingPlotId, nextPosition] = Object.entries(nextPositions)[0] ?? [];
+      if (movingPlotId && nextPosition) onPlotPositionChange(movingPlotId, nextPosition);
+    }
+  };
+
+  const zoomAt = useCallback((factor: number, anchor?: { x: number; y: number }) => {
+    setViewBox(current => {
+      const currentAnchor = anchor ?? {
+        x: current.x + current.width / 2,
+        y: current.y + current.height / 2,
+      };
+      const width = Math.min(MAP_WIDTH, Math.max(MIN_VIEW_WIDTH, current.width / factor));
+      const height = width * (MAP_HEIGHT / MAP_WIDTH);
+      const relativeX = (currentAnchor.x - current.x) / current.width;
+      const relativeY = (currentAnchor.y - current.y) / current.height;
+      return clampViewBox({
+        x: currentAnchor.x - relativeX * width,
+        y: currentAnchor.y - relativeY * height,
+        width,
+        height,
+      });
+    });
+  }, []);
+
+  const resetView = useCallback(() => {
+    setViewBox({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
+  }, []);
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (
+      !isAddingRoad &&
+      target instanceof Element &&
+      target.closest('[data-map-plot]')
+    ) return;
+
+    dragStartRef.current = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      viewBox,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragStartRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (
+      Math.abs(event.clientX - drag.clientX) > 4 ||
+      Math.abs(event.clientY - drag.clientY) > 4
+    ) {
+      drag.moved = true;
+    }
+
+    const rect = mapRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return;
+    setViewBox(
+      clampViewBox({
+        ...drag.viewBox,
+        x: drag.viewBox.x - ((event.clientX - drag.clientX) * drag.viewBox.width) / rect.width,
+        y: drag.viewBox.y - ((event.clientY - drag.clientY) * drag.viewBox.height) / rect.height,
+      }),
+    );
+  };
+
+  const stopDragging = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragStartRef.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    dragStartRef.current = null;
+    setIsDragging(false);
+    if (isAddingPlot && !drag.moved) {
+      const point = getMapPoint(event.clientX, event.clientY);
+      if (point) {
+        const { width, height } = DEFAULT_NEW_PLOT_SIZE;
+        onAddPlot({
+          x: Math.max(0, Math.min(MAP_WIDTH - width, point.x - width / 2)),
+          y: Math.max(0, Math.min(MAP_HEIGHT - height, point.y - height / 2)),
+          width,
+          height,
+        });
+      }
+    }
+    handleRoadPlacement(event, drag);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+
+    try {
+      if (document.fullscreenElement === viewport) {
+        await document.exitFullscreen();
+      } else {
+        await viewport.requestFullscreen();
+      }
+      setFullscreenError('');
+    } catch (error) {
+      setFullscreenError(
+        error instanceof Error ? `Could not change fullscreen mode: ${error.message}` : 'Could not change fullscreen mode.',
+      );
+    }
+  };
+
+  useEffect(() => {
+    const updateFullscreen = () => {
+      setIsFullscreen(document.fullscreenElement === viewportRef.current);
+    };
+    document.addEventListener('fullscreenchange', updateFullscreen);
+    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPlotId) {
+      lastCenteredPlotIdRef.current = null;
+      return;
+    }
+    if (lastCenteredPlotIdRef.current === selectedPlotId) return;
+
+    const selectedIndex = plots.findIndex(plot => plot.id === selectedPlotId);
+    if (selectedIndex < 0) return;
+
+    const position =
+      plots[selectedIndex]?.position ??
+      getDefaultPlotPosition(selectedIndex, isLowerCemetery);
+
+    lastCenteredPlotIdRef.current = selectedPlotId;
+    setViewBox(current =>
+      clampViewBox({
+        ...current,
+        x: position.x + position.width / 2 - current.width / 2,
+        y: position.y + position.height / 2 - current.height / 2,
+      }),
+    );
+  }, [isLowerCemetery, plots, selectedPlotId]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const point = getMapPoint(event.clientX, event.clientY);
+      zoomAt(event.deltaY < 0 ? 1.18 : 1 / 1.18, point ?? undefined);
+    };
+
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [getMapPoint, zoomAt]);
+
+  useEffect(() => {
+    const handleMapShortcut = (event: globalThis.KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+      ) {
+        return;
+      }
+
+      const hasCommandModifier = event.ctrlKey || event.metaKey;
+      if (isEditing && !isSaveDecisionOpen && hasCommandModifier && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey ? canRedo : canUndo) {
+          if (event.shiftKey) onRedo();
+          else onUndo();
+        }
+      } else if (isEditing && !isSaveDecisionOpen && hasCommandModifier && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        if (canRedo) onRedo();
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        zoomAt(1.25);
+      } else if (event.key === '-') {
+        event.preventDefault();
+        zoomAt(0.8);
+      } else if (event.key === '0') {
+        event.preventDefault();
+        resetView();
+      }
+    };
+
+    window.addEventListener('keydown', handleMapShortcut);
+    return () => window.removeEventListener('keydown', handleMapShortcut);
+  }, [canRedo, canUndo, isEditing, isSaveDecisionOpen, onRedo, onUndo, resetView, zoomAt]);
+
+  const zoomPercent = Math.round((MAP_WIDTH / viewBox.width) * 100);
+  const zoomScale = MAP_WIDTH / viewBox.width;
+  const mapContentStyle: CSSProperties = {
+    left: `${(-viewBox.x / MAP_WIDTH) * zoomScale * 100}%`,
+    top: `${(-viewBox.y / MAP_HEIGHT) * zoomScale * 100}%`,
+    transform: `scale(${zoomScale})`,
+  };
+
+  return (
+    <div className={styles.viewportShell}>
+      <div
+        ref={viewportRef}
+        className={`${styles.viewport} ${isDragging ? styles.dragging : ''} ${isFullscreen ? styles.fullscreen : ''}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={stopDragging}
+        onPointerCancel={stopDragging}
+      >
+        <div
+          ref={mapRef}
+          className={`${styles.map} ${isAddingPlot ? styles.placingPlot : ''}`}
+          role="group"
+          aria-label={`${cemeteryName} cemetery map`}
+          tabIndex={-1}
+          onKeyDown={handleMapKeyDown}
+        >
+          <div className={styles.mapContent} style={mapContentStyle}>
+            <div className={styles.mapGround} aria-hidden="true">
+              <svg
+                className={styles.terrainDetails}
+                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                preserveAspectRatio="none"
+              >
+                <g className={styles.sectionMarkings}>
+                  <path d="M30 112 V730 M884 112 V730" />
+                  <path d="M46 96 H868 M46 748 H868" />
+                </g>
+                <g className={styles.hillShade}>
+                  <ellipse cx="164" cy="126" rx="116" ry="34" />
+                  <ellipse cx="760" cy="168" rx="92" ry="28" />
+                  <ellipse cx="680" cy="720" rx="128" ry="38" />
+                </g>
+              </svg>
+              <svg
+                className={styles.roadNetwork}
+                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                preserveAspectRatio="none"
+              >
+                {displayedRoads.map(road => {
+                  const first = road.points[0];
+                  const last = road.points[road.points.length - 1];
+                  return (
+                    <g key={road.id}>
+                      {road.style === 'marked' ? (
+                        <>
+                          <path className={styles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} />
+                          <path className={styles.roadMarkings} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.3)} />
+                        </>
+                      ) : (
+                        <>
+                          <path className={styles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} />
+                          <path className={styles.roadEdges} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.56)} />
+                          {first && last && (
+                            <text
+                              className={styles.roadLabel}
+                              x={(first.x + last.x) / 2}
+                              y={Math.min(MAP_HEIGHT - 4, (first.y + last.y) / 2 + 21)}
+                            >
+                              ROAD
+                            </text>
+                          )}
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isResizingPlot && (
+              <svg
+                className={styles.roadEditOverlay}
+                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                preserveAspectRatio="none"
+                aria-label="Road editor"
+                onPointerMove={handleRoadPointPointerMove}
+                onPointerUp={handleRoadPointPointerUp}
+                onPointerCancel={handleRoadPointPointerUp}
+              >
+                {displayedRoads.map(road => (
+                  <g key={road.id}>
+                    {selectedRoadId === road.id && (
+                      <path className={styles.selectedRoadPath} d={roadPath(road.points)} />
+                    )}
+                    <path
+                      className={styles.roadSelectPath}
+                      d={roadPath(road.points)}
+                      strokeWidth={Math.max(road.width, 16)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Select road ${road.id}`}
+                      onContextMenu={event => openRoadContextMenu(event, road)}
+                      onPointerDown={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setSelectedRoadId(road.id);
+                      }}
+                      onClick={() => setSelectedRoadId(road.id)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedRoadId(road.id);
+                        }
+                      }}
+                    />
+                    {selectedRoadId === road.id && road.points.map((point, index) => (
+                      <circle
+                        key={`${road.id}-${index}`}
+                        className={styles.roadVertex}
+                        cx={point.x}
+                        cy={point.y}
+                        r={6}
+                        aria-label={`Road point ${index + 1}`}
+                        onPointerDown={event => handleRoadPointPointerDown(event, road, index)}
+                      />
+                    ))}
+                  </g>
+                ))}
+              </svg>
+            )}
+
+            {plots.map((plot, index) => {
+              const position =
+                previewPositions[plot.id] ??
+                plot.position ??
+                getDefaultPlotPosition(index, isLowerCemetery);
+              const selected = selectedPlotId === plot.id;
+              const multiSelected = selectedPlotIds.has(plot.id);
+              const isVisible = visiblePlotIds.has(plot.id);
+              const plotFrameStyle: CSSProperties = {
+                left: `${(position.x / MAP_WIDTH) * 100}%`,
+                top: `${(position.y / MAP_HEIGHT) * 100}%`,
+                width: `${(position.width / MAP_WIDTH) * 100}%`,
+                height: `${(position.height / MAP_HEIGHT) * 100}%`,
+                opacity: isVisible ? 1 : 0.18,
+                zIndex: index + 1,
+                transform: `rotate(${position.rotation ?? 0}deg)`,
+                transformOrigin: 'center',
+              };
+              const labelStyle: CSSProperties = {
+                left: `${((position.x + position.width / 2) / MAP_WIDTH) * 100}%`,
+                top: `${(Math.max(0, position.y - 7) / MAP_HEIGHT) * 100}%`,
+                bottom: 'auto',
+                transform: 'translate(-50%, -100%)',
+                zIndex: 1000,
+              };
+              const plotClassName = [
+                styles.plot,
+                plot.referenceBlue ? styles.bluePlot : '',
+                styles[`plot_${plot.status}`],
+                selected ? styles.selectedPlot : '',
+                multiSelected ? styles.multiSelectedPlot : '',
+              ].filter(Boolean).join(' ');
+
+              return (
+                <>
+                <div
+                  key={plot.id}
+                  className={`${styles.plotFrame} ${isEditing ? styles.editablePlot : ''}`}
+                  data-map-plot={plot.id}
+                  style={plotFrameStyle}
+                  onPointerDown={event => handlePlotPointerDown(event, plot, position)}
+                  onPointerMove={handlePlotPointerMove}
+                  onPointerUp={handlePlotPointerUp}
+                  onPointerCancel={handlePlotPointerUp}
+                  onContextMenu={event => openPlotContextMenu(event, plot)}
+                >
+                  <button
+                    type="button"
+                    className={plotClassName}
+                    aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.name ? `, ${plot.name}` : ''}${plot.restingCount ? `, ${plot.restingCount} resting` : ''}`}
+                    title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
+                    aria-pressed={multiSelected || selected}
+                    onClick={event => {
+                      if (event.ctrlKey || event.metaKey) return;
+                      setSelectedPlotIds(new Set([plot.id]));
+                      onSelectPlot(plot);
+                    }}
+                  />
+                  {isEditing && !isResizingPlot && selected && (
+                    <button
+                      type="button"
+                      className={styles.rotateHandle}
+                      data-rotate-handle="true"
+                      aria-label={`Rotate ${getDisplayPlotLabel(plot.label)}`}
+                      title="Drag or use [ and ] to rotate by 90 degrees"
+                    />
+                  )}
+                  {isEditing && isResizingPlot && (selected || multiSelected) && (
+                    <>
+                      {(['nw', 'ne', 'sw', 'se'] as const).map(corner => (
+                        <button
+                          key={corner}
+                          type="button"
+                          className={`${styles.resizeHandle} ${styles[`resizeHandle_${corner}`]}`}
+                          data-resize-handle="true"
+                          data-resize-corner={corner}
+                          aria-label={`Resize ${getDisplayPlotLabel(plot.label)} from ${corner}`}
+                          title={`Drag ${corner.toUpperCase()} corner to resize`}
+                        />
+                      ))}
+                    </>
+                  )}
+                </div>
+                {selected && (
+                  editingPlotLabelId === plot.id ? (
+                    <>
+                      <input
+                        ref={plotLabelInputRef}
+                        className={styles.inlinePlotLabelInput}
+                        style={labelStyle}
+                        value={plotLabelDraft}
+                        maxLength={120}
+                        aria-label={`Grave name for ${getDisplayPlotLabel(plot.label)}`}
+                        aria-invalid={Boolean(plotLabelError)}
+                        aria-describedby={plotLabelError ? `grave-label-error-${plot.id}` : undefined}
+                        data-grave-label-control="true"
+                        onPointerDown={event => event.stopPropagation()}
+                        onClick={event => event.stopPropagation()}
+                        onChange={event => {
+                          setPlotLabelDraft(event.target.value);
+                          setPlotLabelError('');
+                        }}
+                        onBlur={handlePlotLabelBlur}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            commitPlotLabel();
+                          } else if (event.key === 'Escape') {
+                            cancelPlotLabelEdit();
+                          }
+                        }}
+                        placeholder="Grave name or number"
+                      />
+                      {plotLabelError && (
+                        <span
+                          className={styles.inlinePlotLabelError}
+                          id={`grave-label-error-${plot.id}`}
+                          role="alert"
+                          style={{ ...labelStyle, top: `${(Math.max(0, position.y - 39) / MAP_HEIGHT) * 100}%` }}
+                        >
+                          {plotLabelError}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.selectedPlotLabel}
+                      style={labelStyle}
+                      data-grave-label-control="true"
+                      aria-label={`${getDisplayPlotLabel(plot.label)}; double-click to edit name`}
+                      title="Double-click to edit grave name"
+                      onPointerDown={event => event.stopPropagation()}
+                      onClick={event => event.stopPropagation()}
+                      onDoubleClick={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (isSaveDecisionOpen || isAddingPlot || isAddingRoad) return;
+                        if (!isEditing) onToggleEditing();
+                        setPlotLabelDraft(getDisplayPlotLabel(plot.label));
+                        setPlotLabelError('');
+                        setEditingPlotLabelId(plot.id);
+                      }}
+                    >
+                      {getDisplayPlotLabel(plot.label)}
+                    </button>
+                  )
+                )}
+                </>
+              );
+            })}
+          </div>
+        </div>
+
+        {mapOverlay}
+
+        <div
+          className={`${styles.editToolbar} ${isEditing ? styles.editToolbarEditing : ''} ${
+            isSaveDecisionOpen ? styles.editToolbarDecision : ''
+          }`}
+          role={isEditing ? 'toolbar' : undefined}
+          aria-label={isEditing ? 'Cemetery layout editing tools' : undefined}
+          data-map-control="true"
+          onPointerDown={event => event.stopPropagation()}
+        >
+          {!isEditing ? (
+            <button
+              type="button"
+              className={`${styles.editModeButton} ${styles.openEditorButton}`}
+              onClick={onToggleEditing}
+              aria-pressed={false}
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                <path d="M4 13.8 13.9 3.9a1.5 1.5 0 0 1 2.2 0l.1.1a1.5 1.5 0 0 1 0 2.1l-9.9 10L3 17l.6-3.2Z" />
+                <path d="m11.9 5.9 2.2 2.2M3.5 17h13" />
+              </svg>
+              Edit layout
+            </button>
+          ) : isSaveDecisionOpen ? (
+            <div className={styles.decisionWorkspace}>
+              <div className={`${styles.editorIdentity} ${styles.decisionIdentity}`}>
+                <span
+                  className={`${styles.decisionMark} ${!hasDraftChanges ? styles.decisionMarkReady : ''}`}
+                  aria-hidden="true"
+                />
+                <div className={styles.decisionCopy}>
+                  <span className={styles.editorEyebrow}>
+                    {hasDraftChanges ? 'UNSAVED CHANGES' : 'NO PENDING CHANGES'}
+                  </span>
+                  <span className={styles.saveDecisionMessage}>
+                    {hasDraftChanges ? 'Review this draft before leaving.' : 'Your layout is up to date.'}
+                  </span>
+                </div>
+              </div>
+              <div className={styles.saveDecision} role="group" aria-label="Unsaved map changes">
+                <button
+                  type="button"
+                  className={`${styles.editModeButton} ${styles.discardChangesButton}`}
+                  disabled={!hasDraftChanges}
+                  onClick={onDiscardChanges}
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.editModeButton} ${styles.saveChangesButton}`}
+                  disabled={!hasDraftChanges}
+                  onClick={onSaveChanges}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                    <path d="m3.25 8.25 3 3 6.5-6.5" />
+                  </svg>
+                  Save changes
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.editModeButton} ${styles.continueEditingButton}`}
+                  onClick={onContinueEditing}
+                >
+                  Keep editing
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.editorWorkspace}>
+              <div className={styles.editorHeader}>
+                <div className={styles.editorIdentity}>
+                  <span className={styles.editorEyebrow}>LAYOUT EDITOR</span>
+                  <span
+                    className={`${styles.draftStatus} ${hasDraftChanges ? styles.draftStatusChanged : ''}`}
+                    aria-label={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                    title={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                  >
+                    <i aria-hidden="true" />
+                    {hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles.editModeButton} ${styles.finishEditingButton}`}
+                  onClick={onToggleEditing}
+                  aria-pressed
+                  aria-label="Finish editing"
+                  title={hasDraftChanges ? 'Review save or discard options' : 'Finish editing'}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <path d="m4 10.5 4 4 8-9" />
+                  </svg>
+                </button>
+              </div>
+              <div className={styles.editorTools}>
+                <div className={styles.toolPalette} role="group" aria-label="Layout tools">
+                  <button
+                    type="button"
+                    className={styles.iconTool}
+                    onClick={onUndo}
+                    disabled={!canUndo}
+                    aria-label="Undo map edit"
+                    title="Undo (Ctrl/Cmd+Z)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h9a7 7 0 0 1 0 14h-2" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.iconTool}
+                    onClick={onRedo}
+                    disabled={!canRedo}
+                    aria-label="Redo map edit"
+                    title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9h-9a7 7 0 0 0 0 14h2" /></svg>
+                  </button>
+                  <span className={styles.paletteDivider} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${!isAddingPlot && !isAddingRoad && !isResizingPlot ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setIsResizingPlot(false);
+                      onSelectTool();
+                    }}
+                    aria-label="Select and move"
+                    aria-pressed={!isAddingPlot && !isAddingRoad && !isResizingPlot}
+                    title="Select and move (V); use arrow keys to nudge the selected grave, Shift+Arrow for 10px"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 3 12 11-5 .6 2.4 5.2-2.4 1.1-2.5-5.2L6 19 5 3Z" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${styles.eraseTool} ${selectedRoad || selectedPlotId ? styles.iconToolReady : ''}`}
+                    onClick={() => {
+                      if (selectedRoad && window.confirm('Delete this road segment? You can restore it with Undo while editing.')) {
+                        onRoadsChange(roads.filter(road => road.id !== selectedRoad.id));
+                        setSelectedRoadId(null);
+                      } else if (selectedPlotId && selectedPlotCanDelete) {
+                        onDeleteSelectedPlot();
+                      }
+                    }}
+                    disabled={(!selectedRoad && !selectedPlotId) || Boolean(selectedPlotId && !selectedRoad && !selectedPlotCanDelete)}
+                    aria-label="Erase selected item"
+                    title={selectedRoad ? 'Delete selected road' : selectedPlotId ? `Delete Grave ${selectedPlotLabel}` : 'Select a grave or road to delete'}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3.7 14.2 9.9-10a1.8 1.8 0 0 1 2.6 0l4.1 4.1a1.8 1.8 0 0 1 0 2.6l-7.9 8H7.2l-3.5-3.5a.9.9 0 0 1 0-1.2Z" /><path d="m9.2 8.7 6.1 6.1M3.5 20.5h17" /></svg>
+                  </button>
+                  <span className={styles.paletteDivider} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${isAddingRoad ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setIsResizingPlot(false);
+                      setSelectedRoadId(null);
+                      setRoadPlacementStart(null);
+                      onToggleAddingRoad();
+                    }}
+                    aria-pressed={isAddingRoad}
+                    aria-label={isAddingRoad ? 'Cancel drawing road' : 'Draw road'}
+                    title="Draw road (L)"
+                    disabled={!isAddingRoad && roads.length >= 200}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 17 12-12 3 3L7 20l-4 1 1-4Z" /><path d="m14.5 6.5 3 3M3 22h18" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${isAddingPlot ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setIsResizingPlot(false);
+                      onToggleAddingPlot();
+                    }}
+                    aria-pressed={isAddingPlot}
+                    aria-label={isAddingPlot ? 'Cancel adding grave' : 'Add grave'}
+                    title="Add grave (R)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" /><path d="M8 9h8M8 12h8" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${isResizingPlot ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setSelectedRoadId(null);
+                      setIsResizingPlot(true);
+                      onSelectTool();
+                    }}
+                    aria-pressed={isResizingPlot}
+                    aria-label="Resize grave"
+                    title="Resize grave"
+                    disabled={!selectedPlotId}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19V5h9M10 5l4-4 4 4M19 5v14H5m14-5 4 5-4 5" /></svg>
+                  </button>
+                  <span className={styles.paletteDivider} aria-hidden="true" />
+                  <div className={styles.layerToolWrap} data-layer-menu>
+                    <button
+                      type="button"
+                      className={`${styles.iconTool} ${isLayerMenuOpen ? styles.iconToolActive : ''}`}
+                      onClick={event => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setLayerMenuPosition({
+                          x: Math.max(8, Math.min(rect.right + 8, window.innerWidth - 188)),
+                          y: Math.max(8, Math.min(rect.top, window.innerHeight - 210)),
+                        });
+                        setIsLayerMenuOpen(current => !current);
+                      }}
+                      aria-expanded={isLayerMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label="Layer options"
+                      title="Layer options"
+                      disabled={!selectedRoad && selectedPlotIndex < 0}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>
+                    </button>
+                  </div>
+                </div>
+                {selectedRoad && !isAddingRoad && !isAddingPlot && !isResizingPlot && (
+                  <div className={styles.toolInspector}>
+                    <button
+                      type="button"
+                      className={styles.inspectorButton}
+                      onClick={addRoadBend}
+                      disabled={selectedRoad.points.length >= 100}
+                      title="Add a control point to the selected road"
+                    >
+                      + Bend
+                    </button>
+                    <div className={styles.widthControl} role="group" aria-label="Selected road width">
+                      <button
+                        type="button"
+                        className={styles.widthButton}
+                        onClick={() => updateSelectedRoad(road => ({ ...road, width: Math.max(4, road.width - 2) }))}
+                        aria-label="Narrow selected road"
+                      >−</button>
+                      <span>{selectedRoad.width} px</span>
+                      <button
+                        type="button"
+                        className={styles.widthButton}
+                        onClick={() => updateSelectedRoad(road => ({ ...road, width: Math.min(60, road.width + 2) }))}
+                        aria-label="Widen selected road"
+                      >+</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
+          <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in">
+            +
+          </button>
+          <span className={styles.zoomLevel} aria-live="polite">{zoomPercent}%</span>
+          <button type="button" className={styles.controlButton} onClick={() => zoomAt(0.8)} aria-label="Zoom out" title="Zoom out">
+            −
+          </button>
+          <span className={styles.controlDivider} />
+          <button type="button" className={styles.controlButton} onClick={resetView} aria-label="Show entire map" title="Show entire map">
+            <span className={styles.fitIcon} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={styles.controlButton}
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          >
+            <span className={`${styles.fullscreenIcon} ${isFullscreen ? styles.fullscreenIconExit : ''}`} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className={styles.mapAttribution}>Lower Cemetery · map based on site reference</div>
+      </div>
+      {isLayerMenuOpen && (
+        <div
+          className={styles.objectContextMenu}
+          data-layer-menu
+          role="menu"
+          aria-label="Arrange selected object"
+          style={{ left: layerMenuPosition.x, top: layerMenuPosition.y }}
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <span className={styles.contextMenuLabel}>ARRANGE</span>
+          {selectedRoad ? (
+            <>
+              <button type="button" role="menuitem" onClick={() => { onReorderRoad(selectedRoad.id, 'back'); setIsLayerMenuOpen(false); }} disabled={selectedRoadIndex === 0}>Send to back</button>
+              <button type="button" role="menuitem" onClick={() => { onReorderRoad(selectedRoad.id, 'front'); setIsLayerMenuOpen(false); }} disabled={selectedRoadIndex === selectedRoadCount - 1}>Bring to front</button>
+            </>
+          ) : (
+            <>
+              <button type="button" role="menuitem" onClick={() => { if (selectedPlotId) onReorderPlot(selectedPlotId, 'back'); setIsLayerMenuOpen(false); }} disabled={selectedPlotIndex === 0}>Send to back</button>
+              <button type="button" role="menuitem" onClick={() => { if (selectedPlotId) onReorderPlot(selectedPlotId, 'front'); setIsLayerMenuOpen(false); }} disabled={selectedPlotIndex === plots.length - 1}>Bring to front</button>
+            </>
+          )}
+        </div>
+      )}
+      {contextMenu && (
+        <div
+          className={styles.objectContextMenu}
+          role="menu"
+          aria-label="Arrange selected object"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <span className={styles.contextMenuLabel}>ARRANGE</span>
+          {contextMenu.kind === 'grave' ? (
+            <>
+              <button type="button" role="menuitem" onClick={() => { onReorderPlot(contextMenu.id, 'back'); closeContextMenu(); }} disabled={contextMenuPlotIndex === 0}>Send to back</button>
+              <button type="button" role="menuitem" onClick={() => { onReorderPlot(contextMenu.id, 'front'); closeContextMenu(); }} disabled={contextMenuPlotIndex === plots.length - 1}>Bring to front</button>
+              <span className={styles.contextMenuLabel}>ROTATE</span>
+              <button type="button" role="menuitem" onClick={() => {
+                const position = contextMenuPlot?.position ?? (contextMenuPlotIndex >= 0 ? getDefaultPlotPosition(contextMenuPlotIndex, isLowerCemetery) : null);
+                if (contextMenuPlot && position) {
+                  onPlotPositionChange(contextMenuPlot.id, { ...position, rotation: ((position.rotation ?? 0) - 90 + 360) % 360 });
+                }
+                closeContextMenu();
+              }}>Rotate left 90°</button>
+              <button type="button" role="menuitem" onClick={() => {
+                const position = contextMenuPlot?.position ?? (contextMenuPlotIndex >= 0 ? getDefaultPlotPosition(contextMenuPlotIndex, isLowerCemetery) : null);
+                if (contextMenuPlot && position) {
+                  onPlotPositionChange(contextMenuPlot.id, { ...position, rotation: ((position.rotation ?? 0) + 90) % 360 });
+                }
+                closeContextMenu();
+              }}>Rotate right 90°</button>
+              <button type="button" role="menuitem" onClick={() => {
+                const position = contextMenuPlot?.position ?? (contextMenuPlotIndex >= 0 ? getDefaultPlotPosition(contextMenuPlotIndex, isLowerCemetery) : null);
+                if (contextMenuPlot && position) {
+                  onPlotPositionChange(contextMenuPlot.id, { ...position, rotation: 0 });
+                }
+                closeContextMenu();
+              }}>Reset rotation</button>
+            </>
+          ) : (
+            <>
+              <button type="button" role="menuitem" onClick={() => { onReorderRoad(contextMenu.id, 'back'); closeContextMenu(); }} disabled={contextMenuRoadIndex === 0}>Send to back</button>
+              <button type="button" role="menuitem" onClick={() => { onReorderRoad(contextMenu.id, 'front'); closeContextMenu(); }} disabled={contextMenuRoadIndex === contextMenuRoadCount - 1}>Bring to front</button>
+            </>
+          )}
+        </div>
+      )}
+      {fullscreenError && <p className={styles.mapError} role="alert">{fullscreenError}</p>}
+    </div>
+  );
+}
