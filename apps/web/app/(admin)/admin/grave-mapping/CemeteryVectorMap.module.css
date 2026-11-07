@@ -5,7 +5,7 @@
 .viewport {
   position: relative;
   display: grid;
-  height: clamp(520px, calc(100vh - 130px), 920px);
+  height: clamp(600px, calc(100vh - 70px), 1100px);
   place-items: center;
   overflow: hidden;
   background: #cececc;
@@ -23,7 +23,8 @@
 }
 
 .viewport:fullscreen .map {
-  width: min(100%, calc(100vh * 914 / 844));
+  width: 100%;
+  height: 100%;
 }
 
 .dragging {
@@ -33,8 +34,8 @@
 .map {
   position: relative;
   display: block;
-  width: min(100%, calc(clamp(520px, calc(100vh - 130px), 920px) * 914 / 844));
-  aspect-ratio: 914 / 844;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background-color: #cececc;
   touch-action: none;
@@ -294,6 +295,13 @@
   cursor: move;
 }
 
+.editablePlot .plot:hover,
+.editablePlot .plot:focus-visible {
+  border-color: transparent;
+  filter: none;
+  box-shadow: none;
+}
+
 .plot {
   transform-origin: center;
   transition: opacity 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease, transform 0.08s ease;
@@ -335,38 +343,38 @@
 .resizeHandle {
   position: absolute;
   z-index: 6;
-  width: 14px;
-  height: 14px;
-  border: 2px solid #fff;
-  border-radius: 3px;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #fff;
+  border-radius: 2px;
   background: #c8a84b;
-  box-shadow: 0 0 0 1px #342a13;
+  box-shadow: none;
   cursor: nwse-resize;
   padding: 0;
   touch-action: none;
 }
 
 .resizeHandle_nw {
-  top: -5px;
-  left: -5px;
+  top: -4px;
+  left: -4px;
   cursor: nwse-resize;
 }
 
 .resizeHandle_ne {
-  top: -5px;
-  right: -5px;
+  top: -4px;
+  right: -4px;
   cursor: nesw-resize;
 }
 
 .resizeHandle_sw {
-  bottom: -5px;
-  left: -5px;
+  bottom: -4px;
+  left: -4px;
   cursor: nesw-resize;
 }
 
 .resizeHandle_se {
-  right: -5px;
-  bottom: -5px;
+  right: -4px;
+  bottom: -4px;
   cursor: nwse-resize;
 }
 
@@ -576,6 +584,136 @@
   background: rgba(252, 251, 245, 0.96);
   box-shadow: 0 3px 12px rgba(31, 41, 25, 0.24);
 }
+
+.groundAdjuster {
+  position: absolute;
+  z-index: 7;
+  right: 64px;
+  bottom: 14px;
+  width: 192px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid rgba(73, 82, 65, 0.22);
+  border-radius: 12px;
+  background: rgba(255, 255, 252, 0.98);
+  box-shadow: 0 10px 28px rgba(31, 41, 25, 0.22);
+}
+
+.groundAdjusterHeader {
+  display: flex;
+  height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(73, 82, 65, 0.12);
+  color: #4a5542;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.groundAdjusterHeader strong {
+  color: #87917f;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.groundAdjusterCompass {
+  position: relative;
+  height: 150px;
+  margin: 7px;
+}
+
+.groundPreview {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  width: 82px;
+  height: 50px;
+  transform: translate(-50%, -50%);
+  border: 1px dashed rgba(82, 94, 72, 0.42);
+  border-radius: 5px;
+  background:
+    linear-gradient(90deg, rgba(104, 118, 91, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(104, 118, 91, 0.05) 1px, transparent 1px),
+    rgba(247, 248, 242, 0.9);
+  background-size: 12px 12px;
+  box-shadow: 0 0 0 7px rgba(116, 128, 104, 0.035);
+}
+
+.groundPreview span {
+  position: absolute;
+  inset: 17px;
+  border-radius: 50%;
+  background: rgba(75, 85, 67, 0.18);
+}
+
+.groundAdjusterCompass button {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgba(73, 82, 65, 0.16);
+  border-radius: 50%;
+  background: #ffffff;
+  color: #4a5542;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(31, 41, 25, 0.12);
+}
+
+.groundAdjusterCompass button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.groundAdjusterCompass button:hover:not(:disabled) {
+  border-color: rgba(67, 86, 57, 0.42);
+  background: #eef2e8;
+  color: #26321f;
+  transform: translateY(-1px);
+}
+
+.groundAdjusterCompass button:disabled {
+  cursor: not-allowed;
+  opacity: 0.28;
+  box-shadow: none;
+}
+
+.groundAdjustUp { top: 0; left: calc(50% - 19px); }
+.groundAdjustRight { top: 56px; right: 0; }
+.groundAdjustDown { bottom: 0; left: calc(50% - 19px); }
+.groundAdjustLeft { top: 56px; left: 0; }
+
+.groundShrinkUp,
+.groundShrinkDown {
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 7px !important;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.groundShrinkRight,
+.groundShrinkLeft {
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 7px !important;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.groundShrinkUp { top: 39px; left: calc(50% - 11px); }
+.groundShrinkRight { top: 64px; right: 39px; }
+.groundShrinkDown { bottom: 39px; left: calc(50% - 11px); }
+.groundShrinkLeft { top: 64px; left: 39px; }
 
 .editToolbar {
   position: absolute;
@@ -1242,6 +1380,12 @@
   .viewport {
     height: auto;
     min-height: 0;
+  }
+
+  .viewport .map {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 914 / 844;
   }
 
   .editToolbar {

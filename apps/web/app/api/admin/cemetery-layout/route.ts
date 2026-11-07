@@ -47,6 +47,9 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
     (map): Prisma.InputJsonValue => ({
       id: map.id,
       name: map.name,
+      ...(map.ground
+        ? { ground: { width: map.ground.width, height: map.ground.height } }
+        : {}),
       roads: (map.roads ?? []).map(road => ({
         id: road.id,
         points: road.points.map(point => ({ x: point.x, y: point.y })),
@@ -68,6 +71,9 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
                 y: plot.position.y,
                 width: plot.position.width,
                 height: plot.position.height,
+                ...(plot.position.rotation === undefined
+                  ? {}
+                  : { rotation: plot.position.rotation }),
               },
             }
           : {}),
@@ -78,6 +84,7 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
             birthDate: person.birthDate,
             deathDate: person.deathDate,
             photoDataUrl: person.photoDataUrl,
+            memorialText: person.memorialText ?? '',
           }),
         ),
       }),

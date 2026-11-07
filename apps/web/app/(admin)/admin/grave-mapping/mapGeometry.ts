@@ -12,6 +12,9 @@ export interface PlotPosition {
   width: number;
   height: number;
   rotation?: number;
+  thickness?: number;
+  layer?: number;
+  elevation?: number;
 }
 
 export function roadPath(points: CemeteryRoadPoint[]): string {

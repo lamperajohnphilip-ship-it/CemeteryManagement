@@ -4,6 +4,7 @@ export interface GravePerson {
   birthDate: string;
   deathDate: string;
   photoDataUrl: string;
+  memorialText?: string;
 }
 
 export type GravePlotStatus = 'available' | 'occupied' | 'reserved' | 'maintenance';
@@ -14,6 +15,9 @@ export interface GravePlotPosition {
   width: number;
   height: number;
   rotation?: number;
+  thickness?: number;
+  layer?: number;
+  elevation?: number;
 }
 
 export interface GravePlot {
@@ -67,6 +71,36 @@ export interface CemeteryMap {
   name: string;
   plots: GravePlot[];
   roads?: CemeteryRoad[];
+  ground?: {
+    width: number;
+    height: number;
+  };
+}
+
+export interface PublicGravePlot {
+  id: string;
+  label: string;
+  status: GravePlotStatus;
+  position?: GravePlotPosition;
+  referenceBlue?: boolean;
+  people: PublicGravePerson[];
+}
+
+export interface PublicGravePerson {
+  id: string;
+  name: string;
+  birthDate: string;
+  deathDate: string;
+  photoDataUrl: string;
+  memorialText?: string;
+}
+
+export interface PublicCemeteryMap {
+  id: string;
+  name: string;
+  plots: PublicGravePlot[];
+  roads: CemeteryRoad[];
+  ground?: CemeteryMap['ground'];
 }
 
 function isGravePerson(value: unknown): value is GravePerson {
@@ -78,6 +112,8 @@ function isGravePerson(value: unknown): value is GravePerson {
     typeof person.birthDate === 'string' &&
     typeof person.deathDate === 'string' &&
     typeof person.photoDataUrl === 'string' &&
+    (person.memorialText === undefined ||
+      (typeof person.memorialText === 'string' && person.memorialText.length <= 240)) &&
     (person.photoDataUrl === '' ||
       /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl))
   );
@@ -99,10 +135,16 @@ function isGravePlotPosition(value: unknown): value is GravePlotPosition {
     position.height > 0 &&
     (position.rotation === undefined ||
       (typeof position.rotation === 'number' && Number.isFinite(position.rotation))) &&
+    (position.thickness === undefined ||
+      (typeof position.thickness === 'number' && Number.isFinite(position.thickness) && position.thickness >= 0.1 && position.thickness <= 10)) &&
+    (position.layer === undefined ||
+      (typeof position.layer === 'number' && Number.isFinite(position.layer) && position.layer >= 1 && position.layer <= 10)) &&
+    (position.elevation === undefined ||
+      (typeof position.elevation === 'number' && Number.isFinite(position.elevation) && position.elevation >= 0)) &&
     position.x >= 0 &&
     position.y >= 0 &&
-    position.x + position.width <= 914 &&
-    position.y + position.height <= 844
+    position.x + position.width <= 4000 &&
+    position.y + position.height <= 4000
   );
 }
 
@@ -128,11 +170,11 @@ function isCemeteryRoad(value: unknown): value is CemeteryRoad {
         typeof coordinates.x === 'number' &&
         Number.isFinite(coordinates.x) &&
         coordinates.x >= 0 &&
-        coordinates.x <= 914 &&
+        coordinates.x <= 4000 &&
         typeof coordinates.y === 'number' &&
         Number.isFinite(coordinates.y) &&
         coordinates.y >= 0 &&
-        coordinates.y <= 844
+        coordinates.y <= 4000
       );
     })
   );
@@ -146,6 +188,17 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
         map &&
         typeof map.id === 'string' &&
         typeof map.name === 'string' &&
+        (map.ground === undefined ||
+          (typeof map.ground === 'object' &&
+            map.ground !== null &&
+            typeof map.ground.width === 'number' &&
+            Number.isFinite(map.ground.width) &&
+            map.ground.width >= 914 &&
+            map.ground.width <= 4000 &&
+            typeof map.ground.height === 'number' &&
+            Number.isFinite(map.ground.height) &&
+            map.ground.height >= 844 &&
+            map.ground.height <= 4000)) &&
         (map.roads === undefined ||
           (Array.isArray(map.roads) &&
             map.roads.length <= 200 &&
@@ -168,6 +221,75 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
             (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
             (plot.people === undefined ||
               (Array.isArray(plot.people) && plot.people.every(isGravePerson))),
+        ),
+    )
+  );
+}
+
+export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every(
+      map =>
+        map &&
+        typeof map.id === 'string' &&
+        map.id.length > 0 &&
+        map.id.length <= 120 &&
+        typeof map.name === 'string' &&
+        map.name.length > 0 &&
+        map.name.length <= 120 &&
+        (map.ground === undefined ||
+          (typeof map.ground === 'object' &&
+            map.ground !== null &&
+            typeof map.ground.width === 'number' &&
+            Number.isFinite(map.ground.width) &&
+            map.ground.width >= 914 &&
+            map.ground.width <= 4000 &&
+            typeof map.ground.height === 'number' &&
+            Number.isFinite(map.ground.height) &&
+            map.ground.height >= 844 &&
+            map.ground.height <= 4000)) &&
+        Array.isArray(map.roads) &&
+        map.roads.length <= 200 &&
+        map.roads.every(isCemeteryRoad) &&
+        Array.isArray(map.plots) &&
+        map.plots.length <= 10000 &&
+        map.plots.every(
+          (plot: PublicGravePlot) =>
+            plot &&
+            typeof plot.id === 'string' &&
+            plot.id.length > 0 &&
+            plot.id.length <= 120 &&
+            typeof plot.label === 'string' &&
+            plot.label.length <= 120 &&
+            (plot.status === 'available' ||
+              plot.status === 'occupied' ||
+              plot.status === 'reserved' ||
+              plot.status === 'maintenance') &&
+            (plot.position === undefined || isGravePlotPosition(plot.position)) &&
+            (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
+            Array.isArray(plot.people) &&
+            plot.people.length <= 100 &&
+            plot.people.every(
+              person =>
+                person &&
+                typeof person.id === 'string' &&
+                person.id.length > 0 &&
+                person.id.length <= 120 &&
+                typeof person.name === 'string' &&
+                person.name.length <= 160 &&
+                typeof person.birthDate === 'string' &&
+                person.birthDate.length <= 32 &&
+                typeof person.deathDate === 'string' &&
+                person.deathDate.length <= 32 &&
+                typeof person.photoDataUrl === 'string' &&
+                person.photoDataUrl.length <= 1_400_000 &&
+                (person.photoDataUrl === '' ||
+                  /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl)) &&
+                (person.memorialText === undefined ||
+                  (typeof person.memorialText === 'string' && person.memorialText.length <= 240)),
+            ),
         ),
     )
   );

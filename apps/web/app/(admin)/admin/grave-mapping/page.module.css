@@ -705,15 +705,45 @@
 }
 
 .personCard {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--admin-border);
-  border-radius: 14px;
+  border: 1px solid rgba(218, 178, 86, 0.78);
+  border-radius: 0;
   background: var(--admin-card-bg);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.personCard::before {
+  position: absolute;
+  z-index: 4;
+  inset: 6px;
+  border: 1px solid rgba(218, 178, 86, 0.6);
+  content: '';
+  pointer-events: none;
+}
+
+.personCard::after {
+  position: absolute;
+  z-index: 5;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(218, 178, 86, 0.9) 0,
+    rgba(218, 178, 86, 0.9) 18%,
+    transparent 18%,
+    transparent 82%,
+    rgba(218, 178, 86, 0.9) 82%,
+    rgba(218, 178, 86, 0.9) 100%
+  );
+  content: '';
+  pointer-events: none;
 }
 
 .personCard:hover {
@@ -727,6 +757,7 @@
   width: 100%;
   height: clamp(150px, 19vw, 210px);
   overflow: hidden;
+  border-radius: 0;
   border-top: 0;
   border-bottom: 1px solid var(--admin-border);
   border-left: 0;
@@ -798,6 +829,41 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  align-items: center;
+  text-align: center;
+}
+
+.memorialText {
+  margin: -3px 0 0;
+  color: var(--admin-text-main);
+  font-family: Georgia, serif;
+  font-size: 0.78rem;
+  font-style: italic;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.memorialHeading {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+}
+
+.memorialFixedText {
+  color: var(--admin-text-main);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.63rem;
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.personInfo .memorialPersonName {
+  color: var(--admin-header-text);
+  font-family: Georgia, serif;
+  font-style: italic;
+  letter-spacing: 0.04em;
 }
 
 .personGraveLabel {
@@ -820,15 +886,16 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  border-top: 1px solid var(--admin-border);
   color: var(--admin-text-muted);
   padding-top: 13px;
+  text-align: center;
 }
 
 .personData span {
   display: flex;
   min-width: 0;
   flex-direction: column;
+  align-items: center;
   gap: 5px;
 }
 
@@ -843,7 +910,9 @@
 .personData strong {
   color: var(--admin-text-main);
   font-size: 0.82rem;
-  font-weight: 500;
+  font-family: 'DM Mono', monospace;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .personActions {
@@ -974,12 +1043,12 @@
 .modal {
   max-height: min(90vh, 760px);
   overflow-y: auto;
-  width: min(100%, 440px);
+  width: min(100%, 520px);
   border: 1px solid var(--admin-modal-border);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--admin-modal-bg);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
-  padding: 23px;
+  padding: 28px;
 }
 
 .modalHeader {
@@ -1010,11 +1079,24 @@
 }
 
 .fieldLabel {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin: 15px 0 7px;
   color: var(--admin-text-main);
   font-size: 0.78rem;
   font-weight: 500;
+}
+
+.optionalLabel {
+  border: 1px solid var(--admin-border);
+  border-radius: 999px;
+  color: var(--admin-text-muted);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 3px 7px;
+  text-transform: uppercase;
 }
 
 .textInput {

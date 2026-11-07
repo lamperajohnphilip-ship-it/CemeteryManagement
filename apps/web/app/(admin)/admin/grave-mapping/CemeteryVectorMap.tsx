@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from 'react';
 import styles from './CemeteryVectorMap.module.css';
 import {
   getDefaultPlotPosition,
@@ -93,6 +93,9 @@ interface CemeteryVectorMapProps {
   onToggleAddingRoad: () => void;
   onSelectTool: () => void;
   mapOverlay?: ReactNode;
+  groundWidth?: number;
+  groundHeight?: number;
+  onResizeGround?: (direction: 'top' | 'right' | 'bottom' | 'left', amount: number) => void;
 }
 
 const MIN_VIEW_WIDTH = MAP_WIDTH / 5;
@@ -105,11 +108,15 @@ function getDisplayPlotLabel(label: string): string {
   return /^\d+$/.test(trimmedLabel) ? `GRAVE ${trimmedLabel}` : trimmedLabel;
 }
 
-function clampViewBox(viewBox: MapViewBox): MapViewBox {
+function clampViewBox(
+  viewBox: MapViewBox,
+  maxWidth = MAP_WIDTH,
+  maxHeight = MAP_HEIGHT,
+): MapViewBox {
   return {
     ...viewBox,
-    x: Math.max(0, Math.min(MAP_WIDTH - viewBox.width, viewBox.x)),
-    y: Math.max(0, Math.min(MAP_HEIGHT - viewBox.height, viewBox.y)),
+    x: Math.max(0, Math.min(maxWidth - viewBox.width, viewBox.x)),
+    y: Math.max(0, Math.min(maxHeight - viewBox.height, viewBox.y)),
   };
 }
 
@@ -149,7 +156,36 @@ export default function CemeteryVectorMap({
   onToggleAddingRoad,
   onSelectTool,
   mapOverlay,
+  groundWidth = MAP_WIDTH,
+  groundHeight = MAP_HEIGHT,
+  onResizeGround,
 }: CemeteryVectorMapProps) {
+  const mapWidth = Math.max(MAP_WIDTH, groundWidth);
+  const mapHeight = Math.max(MAP_HEIGHT, groundHeight);
+  const canShrinkGround = (direction: 'top' | 'right' | 'bottom' | 'left') => {
+    const shrink = 200;
+    if (direction === 'right' && mapWidth <= MAP_WIDTH) return false;
+    if (direction === 'bottom' && mapHeight <= MAP_HEIGHT) return false;
+    if (direction === 'left' && mapWidth <= MAP_WIDTH) return false;
+    if (direction === 'top' && mapHeight <= MAP_HEIGHT) return false;
+
+    if (direction === 'right') {
+      const nextWidth = Math.max(MAP_WIDTH, mapWidth - shrink);
+      return plots.every(plot => !plot.position || plot.position.x + plot.position.width <= nextWidth)
+        && roads.every(road => road.points.every(point => point.x <= nextWidth));
+    }
+    if (direction === 'bottom') {
+      const nextHeight = Math.max(MAP_HEIGHT, mapHeight - shrink);
+      return plots.every(plot => !plot.position || plot.position.y + plot.position.height <= nextHeight)
+        && roads.every(road => road.points.every(point => point.y <= nextHeight));
+    }
+    if (direction === 'left') {
+      return plots.every(plot => !plot.position || plot.position.x >= shrink)
+        && roads.every(road => road.points.every(point => point.x >= shrink));
+    }
+    return plots.every(plot => !plot.position || plot.position.y >= shrink)
+      && roads.every(road => road.points.every(point => point.y >= shrink));
+  };
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const plotLabelInputRef = useRef<HTMLInputElement>(null);
@@ -157,7 +193,6 @@ export default function CemeteryVectorMap({
   const dragStartRef = useRef<DragStart | null>(null);
   const plotEditStartRef = useRef<PlotEditStart | null>(null);
   const roadPointEditRef = useRef<RoadPointEditStart | null>(null);
-  const lastCenteredPlotIdRef = useRef<string | null>(null);
   const [previewPositions, setPreviewPositions] = useState<Record<string, PlotPosition>>({});
   const [selectedPlotIds, setSelectedPlotIds] = useState<Set<string>>(new Set());
   const [editingPlotLabelId, setEditingPlotLabelId] = useState<string | null>(null);
@@ -167,11 +202,12 @@ export default function CemeteryVectorMap({
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
   const [roadPlacementStart, setRoadPlacementStart] = useState<{ x: number; y: number } | null>(null);
   const [isResizingPlot, setIsResizingPlot] = useState(false);
+  const [isGroundAdjusterOpen, setIsGroundAdjusterOpen] = useState(false);
   const [viewBox, setViewBox] = useState<MapViewBox>({
     x: 0,
     y: 0,
-    width: MAP_WIDTH,
-    height: MAP_HEIGHT,
+    width: mapWidth,
+    height: mapHeight,
   });
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -184,6 +220,40 @@ export default function CemeteryVectorMap({
     kind: 'grave' | 'road';
     id: string;
   } | null>(null);
+
+  const resizeGround = (direction: 'top' | 'right' | 'bottom' | 'left', amount: number) => {
+    if (!onResizeGround) return;
+    const horizontal = direction === 'left' || direction === 'right';
+    const currentSize = horizontal ? mapWidth : mapHeight;
+    const minimumSize = horizontal ? MAP_WIDTH : MAP_HEIGHT;
+    const nextSize = Math.max(minimumSize, Math.min(4000, currentSize + amount));
+    const actualChange = nextSize - currentSize;
+    if (!actualChange) return;
+
+    if (direction === 'left') {
+      setViewBox(current => clampViewBox({
+        ...current,
+        x: current.x + actualChange,
+      }, nextSize, mapHeight));
+    } else if (direction === 'top') {
+      setViewBox(current => clampViewBox({
+        ...current,
+        y: current.y + actualChange,
+      }, mapWidth, nextSize));
+    }
+
+    onResizeGround(direction, actualChange);
+  };
+
+  useEffect(() => {
+    setViewBox(current =>
+      clampViewBox(current, mapWidth, mapHeight),
+    );
+  }, [mapHeight, mapWidth]);
+
+  useEffect(() => {
+    if (!isEditing) setIsGroundAdjusterOpen(false);
+  }, [isEditing]);
 
   useEffect(() => {
     if (editingPlotLabelId) plotLabelInputRef.current?.focus();
@@ -286,8 +356,8 @@ export default function CemeteryVectorMap({
             points: road.points.map((current, index) =>
               index === edit.pointIndex
                 ? {
-                    x: Math.max(0, Math.min(MAP_WIDTH, point.x)),
-                    y: Math.max(0, Math.min(MAP_HEIGHT, point.y)),
+                    x: Math.max(0, Math.min(mapWidth, point.x)),
+                    y: Math.max(0, Math.min(mapHeight, point.y)),
                   }
                 : current,
             ),
@@ -311,8 +381,8 @@ export default function CemeteryVectorMap({
     const point = getMapPoint(event.clientX, event.clientY);
     if (!point) return;
     const nextPoint = {
-      x: Math.max(0, Math.min(MAP_WIDTH, point.x)),
-      y: Math.max(0, Math.min(MAP_HEIGHT, point.y)),
+      x: Math.max(0, Math.min(mapWidth, point.x)),
+      y: Math.max(0, Math.min(mapHeight, point.y)),
     };
     if (!roadPlacementStart) {
       setRoadPlacementStart(nextPoint);
@@ -419,7 +489,6 @@ export default function CemeteryVectorMap({
       });
       setSelectedRoadId(null);
       onSelectPlot(plot);
-      mapRef.current?.focus({ preventScroll: true });
       return;
     }
 
@@ -489,7 +558,6 @@ export default function CemeteryVectorMap({
     setSelectedRoadId(null);
     event.currentTarget.setPointerCapture(event.pointerId);
     onSelectPlot(plot);
-    mapRef.current?.focus({ preventScroll: true });
   };
 
   const handlePlotPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -508,8 +576,8 @@ export default function CemeteryVectorMap({
       edit.selectedPlotIds.forEach(plotId => {
         const initial = edit.initialPositions[plotId];
         if (!initial) return;
-        allowedDx = Math.max(-initial.x, Math.min(MAP_WIDTH - initial.width - initial.x, allowedDx));
-        allowedDy = Math.max(-initial.y, Math.min(MAP_HEIGHT - initial.height - initial.y, allowedDy));
+        allowedDx = Math.max(-initial.x, Math.min(mapWidth - initial.width - initial.x, allowedDx));
+        allowedDy = Math.max(-initial.y, Math.min(mapHeight - initial.height - initial.y, allowedDy));
       });
       const nextPositions: Record<string, PlotPosition> = {};
       edit.selectedPlotIds.forEach(plotId => {
@@ -517,8 +585,8 @@ export default function CemeteryVectorMap({
         if (!initial) return;
         nextPositions[plotId] = {
           ...initial,
-          x: Math.max(0, Math.min(MAP_WIDTH - initial.width, initial.x + allowedDx)),
-          y: Math.max(0, Math.min(MAP_HEIGHT - initial.height, initial.y + allowedDy)),
+          x: Math.max(0, Math.min(mapWidth - initial.width, initial.x + allowedDx)),
+          y: Math.max(0, Math.min(mapHeight - initial.height, initial.y + allowedDy)),
         };
       });
       position = nextPositions[edit.plotId] ?? edit.position;
@@ -570,11 +638,11 @@ export default function CemeteryVectorMap({
 
       const width = Math.max(
         MIN_PLOT_WIDTH,
-        Math.min(MAP_WIDTH, Math.abs(signX * (newCornerLocal.x - oppositeLocal.x))),
+        Math.min(mapWidth, Math.abs(signX * (newCornerLocal.x - oppositeLocal.x))),
       );
       const height = Math.max(
         MIN_PLOT_HEIGHT,
-        Math.min(MAP_HEIGHT, Math.abs(signY * (newCornerLocal.y - oppositeLocal.y))),
+        Math.min(mapHeight, Math.abs(signY * (newCornerLocal.y - oppositeLocal.y))),
       );
 
       const centerLocal = {
@@ -592,11 +660,11 @@ export default function CemeteryVectorMap({
 
       const x = Math.max(
         0,
-        Math.min(MAP_WIDTH - width, newCenterWorld.x - width / 2),
+        Math.min(mapWidth - width, newCenterWorld.x - width / 2),
       );
       const y = Math.max(
         0,
-        Math.min(MAP_HEIGHT - height, newCenterWorld.y - height / 2),
+        Math.min(mapHeight - height, newCenterWorld.y - height / 2),
       );
 
       position = {
@@ -661,7 +729,8 @@ export default function CemeteryVectorMap({
 
   const closeContextMenu = () => setContextMenu(null);
 
-  const handleMapKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const handleMapKeyDown = (event: globalThis.KeyboardEvent | ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
     if (
       !isEditing ||
       isSaveDecisionOpen ||
@@ -675,11 +744,10 @@ export default function CemeteryVectorMap({
 
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (target.closest('[data-grave-label-control]')) return;
 
     const plotElement = target.closest<HTMLElement>('[data-map-plot]');
-    if (target !== mapRef.current && !plotElement) return;
-
     const plotId = plotElement?.dataset.mapPlot ?? selectedPlotId;
     if (!plotId) return;
 
@@ -727,16 +795,16 @@ export default function CemeteryVectorMap({
     let allowedDx = dx;
     let allowedDy = dy;
     Object.values(positions).forEach(position => {
-      allowedDx = Math.max(-position.x, Math.min(MAP_WIDTH - position.width - position.x, allowedDx));
-      allowedDy = Math.max(-position.y, Math.min(MAP_HEIGHT - position.height - position.y, allowedDy));
+      allowedDx = Math.max(-position.x, Math.min(mapWidth - position.width - position.x, allowedDx));
+      allowedDy = Math.max(-position.y, Math.min(mapHeight - position.height - position.y, allowedDy));
     });
 
     const nextPositions: Record<string, PlotPosition> = {};
     Object.entries(positions).forEach(([movingPlotId, position]) => {
       const nextPosition = {
         ...position,
-        x: Math.max(0, Math.min(MAP_WIDTH - position.width, position.x + allowedDx)),
-        y: Math.max(0, Math.min(MAP_HEIGHT - position.height, position.y + allowedDy)),
+        x: Math.max(0, Math.min(mapWidth - position.width, position.x + allowedDx)),
+        y: Math.max(0, Math.min(mapHeight - position.height, position.y + allowedDy)),
       };
       if (nextPosition.x !== position.x || nextPosition.y !== position.y) {
         nextPositions[movingPlotId] = nextPosition;
@@ -751,14 +819,19 @@ export default function CemeteryVectorMap({
     }
   };
 
+  useEffect(() => {
+    window.addEventListener('keydown', handleMapKeyDown);
+    return () => window.removeEventListener('keydown', handleMapKeyDown);
+  });
+
   const zoomAt = useCallback((factor: number, anchor?: { x: number; y: number }) => {
     setViewBox(current => {
       const currentAnchor = anchor ?? {
         x: current.x + current.width / 2,
         y: current.y + current.height / 2,
       };
-      const width = Math.min(MAP_WIDTH, Math.max(MIN_VIEW_WIDTH, current.width / factor));
-      const height = width * (MAP_HEIGHT / MAP_WIDTH);
+      const width = Math.min(mapWidth, Math.max(MIN_VIEW_WIDTH, current.width / factor));
+      const height = width * (mapHeight / mapWidth);
       const relativeX = (currentAnchor.x - current.x) / current.width;
       const relativeY = (currentAnchor.y - current.y) / current.height;
       return clampViewBox({
@@ -766,13 +839,13 @@ export default function CemeteryVectorMap({
         y: currentAnchor.y - relativeY * height,
         width,
         height,
-      });
+      }, mapWidth, mapHeight);
     });
-  }, []);
+  }, [mapHeight, mapWidth]);
 
   const resetView = useCallback(() => {
-    setViewBox({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
-  }, []);
+    setViewBox({ x: 0, y: 0, width: mapWidth, height: mapHeight });
+  }, [mapHeight, mapWidth]);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -810,7 +883,7 @@ export default function CemeteryVectorMap({
         ...drag.viewBox,
         x: drag.viewBox.x - ((event.clientX - drag.clientX) * drag.viewBox.width) / rect.width,
         y: drag.viewBox.y - ((event.clientY - drag.clientY) * drag.viewBox.height) / rect.height,
-      }),
+      }, mapWidth, mapHeight),
     );
   };
 
@@ -824,8 +897,8 @@ export default function CemeteryVectorMap({
       if (point) {
         const { width, height } = DEFAULT_NEW_PLOT_SIZE;
         onAddPlot({
-          x: Math.max(0, Math.min(MAP_WIDTH - width, point.x - width / 2)),
-          y: Math.max(0, Math.min(MAP_HEIGHT - height, point.y - height / 2)),
+          x: Math.max(0, Math.min(mapWidth - width, point.x - width / 2)),
+          y: Math.max(0, Math.min(mapHeight - height, point.y - height / 2)),
           width,
           height,
         });
@@ -862,30 +935,6 @@ export default function CemeteryVectorMap({
     document.addEventListener('fullscreenchange', updateFullscreen);
     return () => document.removeEventListener('fullscreenchange', updateFullscreen);
   }, []);
-
-  useEffect(() => {
-    if (!selectedPlotId) {
-      lastCenteredPlotIdRef.current = null;
-      return;
-    }
-    if (lastCenteredPlotIdRef.current === selectedPlotId) return;
-
-    const selectedIndex = plots.findIndex(plot => plot.id === selectedPlotId);
-    if (selectedIndex < 0) return;
-
-    const position =
-      plots[selectedIndex]?.position ??
-      getDefaultPlotPosition(selectedIndex, isLowerCemetery);
-
-    lastCenteredPlotIdRef.current = selectedPlotId;
-    setViewBox(current =>
-      clampViewBox({
-        ...current,
-        x: position.x + position.width / 2 - current.width / 2,
-        y: position.y + position.height / 2 - current.height / 2,
-      }),
-    );
-  }, [isLowerCemetery, plots, selectedPlotId]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -938,12 +987,13 @@ export default function CemeteryVectorMap({
     return () => window.removeEventListener('keydown', handleMapShortcut);
   }, [canRedo, canUndo, isEditing, isSaveDecisionOpen, onRedo, onUndo, resetView, zoomAt]);
 
-  const zoomPercent = Math.round((MAP_WIDTH / viewBox.width) * 100);
-  const zoomScale = MAP_WIDTH / viewBox.width;
+  const zoomPercent = Math.round((mapWidth / viewBox.width) * 100);
+  const zoomScaleX = mapWidth / viewBox.width;
+  const zoomScaleY = mapHeight / viewBox.height;
   const mapContentStyle: CSSProperties = {
-    left: `${(-viewBox.x / MAP_WIDTH) * zoomScale * 100}%`,
-    top: `${(-viewBox.y / MAP_HEIGHT) * zoomScale * 100}%`,
-    transform: `scale(${zoomScale})`,
+    left: `${(-viewBox.x / viewBox.width) * 100}%`,
+    top: `${(-viewBox.y / viewBox.height) * 100}%`,
+    transform: `scale(${zoomScaleX}, ${zoomScaleY})`,
   };
 
   return (
@@ -968,7 +1018,7 @@ export default function CemeteryVectorMap({
             <div className={styles.mapGround} aria-hidden="true">
               <svg
                 className={styles.terrainDetails}
-                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                viewBox={`0 0 ${mapWidth} ${mapHeight}`}
                 preserveAspectRatio="none"
               >
                 <g className={styles.sectionMarkings}>
@@ -983,7 +1033,7 @@ export default function CemeteryVectorMap({
               </svg>
               <svg
                 className={styles.roadNetwork}
-                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                viewBox={`0 0 ${mapWidth} ${mapHeight}`}
                 preserveAspectRatio="none"
               >
                 {displayedRoads.map(road => {
@@ -1004,7 +1054,7 @@ export default function CemeteryVectorMap({
                             <text
                               className={styles.roadLabel}
                               x={(first.x + last.x) / 2}
-                              y={Math.min(MAP_HEIGHT - 4, (first.y + last.y) / 2 + 21)}
+                              y={Math.min(mapHeight - 4, (first.y + last.y) / 2 + 21)}
                             >
                               ROAD
                             </text>
@@ -1020,7 +1070,7 @@ export default function CemeteryVectorMap({
             {isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isResizingPlot && (
               <svg
                 className={styles.roadEditOverlay}
-                viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+                viewBox={`0 0 ${mapWidth} ${mapHeight}`}
                 preserveAspectRatio="none"
                 aria-label="Road editor"
                 onPointerMove={handleRoadPointPointerMove}
@@ -1078,18 +1128,18 @@ export default function CemeteryVectorMap({
               const multiSelected = selectedPlotIds.has(plot.id);
               const isVisible = visiblePlotIds.has(plot.id);
               const plotFrameStyle: CSSProperties = {
-                left: `${(position.x / MAP_WIDTH) * 100}%`,
-                top: `${(position.y / MAP_HEIGHT) * 100}%`,
-                width: `${(position.width / MAP_WIDTH) * 100}%`,
-                height: `${(position.height / MAP_HEIGHT) * 100}%`,
+                left: `${(position.x / mapWidth) * 100}%`,
+                top: `${(position.y / mapHeight) * 100}%`,
+                width: `${(position.width / mapWidth) * 100}%`,
+                height: `${(position.height / mapHeight) * 100}%`,
                 opacity: isVisible ? 1 : 0.18,
                 zIndex: index + 1,
                 transform: `rotate(${position.rotation ?? 0}deg)`,
                 transformOrigin: 'center',
               };
               const labelStyle: CSSProperties = {
-                left: `${((position.x + position.width / 2) / MAP_WIDTH) * 100}%`,
-                top: `${(Math.max(0, position.y - 7) / MAP_HEIGHT) * 100}%`,
+                left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+                top: `${(Math.max(0, position.y - 7) / mapHeight) * 100}%`,
                 bottom: 'auto',
                 transform: 'translate(-50%, -100%)',
                 zIndex: 1000,
@@ -1098,14 +1148,13 @@ export default function CemeteryVectorMap({
                 styles.plot,
                 plot.referenceBlue ? styles.bluePlot : '',
                 styles[`plot_${plot.status}`],
-                selected ? styles.selectedPlot : '',
-                multiSelected ? styles.multiSelectedPlot : '',
+                selected && !isEditing ? styles.selectedPlot : '',
+                multiSelected && !isEditing ? styles.multiSelectedPlot : '',
               ].filter(Boolean).join(' ');
 
               return (
-                <>
+                <Fragment key={plot.id}>
                 <div
-                  key={plot.id}
                   className={`${styles.plotFrame} ${isEditing ? styles.editablePlot : ''}`}
                   data-map-plot={plot.id}
                   style={plotFrameStyle}
@@ -1187,7 +1236,7 @@ export default function CemeteryVectorMap({
                           className={styles.inlinePlotLabelError}
                           id={`grave-label-error-${plot.id}`}
                           role="alert"
-                          style={{ ...labelStyle, top: `${(Math.max(0, position.y - 39) / MAP_HEIGHT) * 100}%` }}
+                          style={{ ...labelStyle, top: `${(Math.max(0, position.y - 39) / mapHeight) * 100}%` }}
                         >
                           {plotLabelError}
                         </span>
@@ -1217,7 +1266,7 @@ export default function CemeteryVectorMap({
                     </button>
                   )
                 )}
-                </>
+                </Fragment>
               );
             })}
           </div>
@@ -1344,13 +1393,14 @@ export default function CemeteryVectorMap({
                   <span className={styles.paletteDivider} aria-hidden="true" />
                   <button
                     type="button"
-                    className={`${styles.iconTool} ${!isAddingPlot && !isAddingRoad && !isResizingPlot ? styles.iconToolActive : ''}`}
+                    className={`${styles.iconTool} ${!isAddingPlot && !isAddingRoad && !isResizingPlot && !isGroundAdjusterOpen ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setIsResizingPlot(false);
+                      setIsGroundAdjusterOpen(false);
                       onSelectTool();
                     }}
                     aria-label="Select and move"
-                    aria-pressed={!isAddingPlot && !isAddingRoad && !isResizingPlot}
+                    aria-pressed={!isAddingPlot && !isAddingRoad && !isResizingPlot && !isGroundAdjusterOpen}
                     title="Select and move (V); use arrow keys to nudge the selected grave, Shift+Arrow for 10px"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 3 12 11-5 .6 2.4 5.2-2.4 1.1-2.5-5.2L6 19 5 3Z" /></svg>
@@ -1378,6 +1428,7 @@ export default function CemeteryVectorMap({
                     className={`${styles.iconTool} ${isAddingRoad ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setIsResizingPlot(false);
+                      setIsGroundAdjusterOpen(false);
                       setSelectedRoadId(null);
                       setRoadPlacementStart(null);
                       onToggleAddingRoad();
@@ -1394,6 +1445,7 @@ export default function CemeteryVectorMap({
                     className={`${styles.iconTool} ${isAddingPlot ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setIsResizingPlot(false);
+                      setIsGroundAdjusterOpen(false);
                       onToggleAddingPlot();
                     }}
                     aria-pressed={isAddingPlot}
@@ -1408,6 +1460,7 @@ export default function CemeteryVectorMap({
                     onClick={() => {
                       setSelectedRoadId(null);
                       setIsResizingPlot(true);
+                      setIsGroundAdjusterOpen(false);
                       onSelectTool();
                     }}
                     aria-pressed={isResizingPlot}
@@ -1416,6 +1469,21 @@ export default function CemeteryVectorMap({
                     disabled={!selectedPlotId}
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19V5h9M10 5l4-4 4 4M19 5v14H5m14-5 4 5-4 5" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${isGroundAdjusterOpen ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setIsResizingPlot(false);
+                      setSelectedRoadId(null);
+                      setIsGroundAdjusterOpen(current => !current);
+                      onSelectTool();
+                    }}
+                    aria-pressed={isGroundAdjusterOpen}
+                    aria-label="Adjust map ground"
+                    title="Adjust map ground"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /><path d="M9 12h6M12 9v6" /><path d="M4 9V4h5M20 15v5h-5" /></svg>
                   </button>
                   <span className={styles.paletteDivider} aria-hidden="true" />
                   <div className={styles.layerToolWrap} data-layer-menu>
@@ -1472,6 +1540,44 @@ export default function CemeteryVectorMap({
             </div>
           )}
         </div>
+
+        {isEditing && !isSaveDecisionOpen && isGroundAdjusterOpen && onResizeGround && (
+          <div className={styles.groundAdjuster} data-map-control="true" aria-label="Map ground adjuster">
+            <div className={styles.groundAdjusterHeader}>
+              <span>Map ground</span>
+              <strong>{Math.round(mapWidth)} × {Math.round(mapHeight)}</strong>
+            </div>
+            <div className={styles.groundAdjusterCompass}>
+              <div className={styles.groundPreview} aria-hidden="true">
+                <span />
+              </div>
+              <button className={styles.groundAdjustUp} type="button" onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('top', 200)} aria-label="Expand ground upward" title="Expand upward">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5" /></svg>
+              </button>
+              <button className={styles.groundShrinkUp} type="button" disabled={!canShrinkGround('top')} onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('top', -200)} aria-label="Decrease ground upward" title="Decrease upward">
+                <span aria-hidden="true">−</span>
+              </button>
+              <button className={styles.groundAdjustRight} type="button" onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('right', 200)} aria-label="Expand ground right" title="Expand right">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
+              </button>
+              <button className={styles.groundShrinkRight} type="button" disabled={!canShrinkGround('right')} onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('right', -200)} aria-label="Decrease ground right" title="Decrease right">
+                <span aria-hidden="true">−</span>
+              </button>
+              <button className={styles.groundAdjustDown} type="button" onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('bottom', 200)} aria-label="Expand ground downward" title="Expand downward">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 4v12M5 11l5 5 5-5" /></svg>
+              </button>
+              <button className={styles.groundShrinkDown} type="button" disabled={!canShrinkGround('bottom')} onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('bottom', -200)} aria-label="Decrease ground downward" title="Decrease downward">
+                <span aria-hidden="true">−</span>
+              </button>
+              <button className={styles.groundAdjustLeft} type="button" onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('left', 200)} aria-label="Expand ground left" title="Expand left">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+              </button>
+              <button className={styles.groundShrinkLeft} type="button" disabled={!canShrinkGround('left')} onPointerDown={event => event.stopPropagation()} onClick={() => resizeGround('left', -200)} aria-label="Decrease ground left" title="Decrease left">
+                <span aria-hidden="true">−</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
           <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in">
