@@ -30,6 +30,45 @@
   animation: publicSelectedPlotPulse 1.8s ease-out infinite;
 }
 
+.locationMarker {
+  position: absolute;
+  z-index: 999;
+  display: block;
+  width: 22px;
+  height: 30px;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 4px rgba(30, 12, 12, 0.48));
+}
+
+.locationMarker svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.locationPin {
+  transform-origin: 24px 59px;
+  animation: locationPinFloat 1.8s ease-in-out infinite;
+}
+
+@keyframes locationPinFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .locationPin {
+    animation: none;
+  }
+}
+
 @keyframes publicSelectedPlotPulse {
   0%,
   100% {

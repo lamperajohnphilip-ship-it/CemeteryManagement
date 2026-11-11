@@ -350,10 +350,49 @@ export default function Map2DView({
               </div>
               {isSelected && (
                 <span
+                  className={styles.locationMarker}
+                  aria-hidden="true"
+                  style={{
+                    left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
+                    top: `${((raisedPlotY + position.height / 2) / mapHeight) * 100}%`,
+                    transform: `translate(-50%, -100%) scale(${1 / zoom})`,
+                  }}
+                >
+                  <svg viewBox="0 0 48 64" focusable="false">
+                    <ellipse
+                      cx="24"
+                      cy="59"
+                      rx="18"
+                      ry="3"
+                      fill="none"
+                      stroke="#a91419"
+                      strokeWidth="2.5"
+                      opacity="0.9"
+                    />
+                    <g className={styles.locationPin}>
+                      <path
+                        d="M24 2C12.4 2 3 11.4 3 23c0 14 21 36 21 36s21-22 21-36C45 11.4 35.6 2 24 2Z"
+                        fill="#ed292f"
+                        stroke="#a91419"
+                        strokeWidth="2"
+                      />
+                      <path
+                        d="M24 5C14 5 6 13 6 23c0 2.5.8 5.3 2 8.2C9 19 14 9 25 6Z"
+                        fill="#ff6868"
+                        opacity="0.55"
+                      />
+                      <circle cx="24" cy="23" r="8.5" fill="#551114" />
+                      <circle cx="24" cy="23" r="6.5" fill="#151313" />
+                    </g>
+                  </svg>
+                </span>
+              )}
+              {isSelected && (
+                <span
                   className={mapStyles.selectedPlotLabel}
                   style={{
                     left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-                    top: `${(Math.max(0, raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
+                    top: `${(Math.max(0, raisedPlotY + position.height / 2 - 37 / zoom) / mapHeight) * 100}%`,
                     bottom: 'auto',
                     transform: `translate(-50%, -100%) scale(${1 / zoom})`,
                     transformOrigin: 'bottom center',
