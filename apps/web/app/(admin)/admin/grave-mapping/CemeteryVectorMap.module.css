@@ -48,6 +48,7 @@
 }
 
 .mapContent {
+  z-index: 1;
   right: auto;
   bottom: auto;
   width: 100%;
@@ -191,6 +192,10 @@
   pointer-events: stroke;
 }
 
+.roadSelectPath:active {
+  cursor: grabbing;
+}
+
 .roadSelectPath:focus-visible {
   stroke: #225ea8;
   stroke-opacity: 0.8;
@@ -198,9 +203,11 @@
 
 .selectedRoadPath {
   fill: none;
-  stroke: #c59b32;
-  stroke-dasharray: 9 6;
-  stroke-width: 2px;
+  stroke: #ffe16b;
+  stroke-dasharray: 8 5;
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px #172116);
   pointer-events: none;
 }
 
@@ -302,9 +309,31 @@
   box-shadow: none;
 }
 
+.editablePlot .plot.multiSelectedPlot,
+.editablePlot .plot.multiSelectedPlot:hover,
+.editablePlot .plot.multiSelectedPlot:focus-visible {
+  border-color: #54b9e6;
+  outline: 2px solid #54b9e6;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(84, 185, 230, 0.3);
+  filter: brightness(1.05);
+}
+
 .plot {
   transform-origin: center;
   transition: opacity 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease, transform 0.08s ease;
+}
+
+.personStackLayer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  filter: brightness(0.62);
+  box-shadow:
+    inset -2px -2px 0 rgba(22, 22, 20, 0.52),
+    1px 2px 0 rgba(33, 33, 33, 0.65),
+    2px 4px 3px rgba(28, 28, 28, 0.38);
+  pointer-events: none;
 }
 
 .rotateHandle {
@@ -388,24 +417,6 @@
     linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 16%),
     linear-gradient(90deg, rgba(69, 92, 95, 0.18), transparent 14% 82%, rgba(61, 86, 90, 0.24)),
     linear-gradient(145deg, #e2eff0 0%, #bfd4d5 62%, #8ba9ab 100%);
-}
-
-.plot_occupied {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 16%),
-    linear-gradient(145deg, #e3f0e5 0%, #b8d2bb 62%, #829e85 100%);
-}
-
-.plot_reserved {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 16%),
-    linear-gradient(145deg, #e2eff0 0%, #bfd4d5 62%, #8ba9ab 100%);
-}
-
-.plot_maintenance {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 16%),
-    linear-gradient(145deg, #f5e8ce 0%, #dfc58e 62%, #b69a61 100%);
 }
 
 .plot:hover,
@@ -583,6 +594,11 @@
   border-radius: 11px;
   background: rgba(252, 251, 245, 0.96);
   box-shadow: 0 3px 12px rgba(31, 41, 25, 0.24);
+  pointer-events: none;
+}
+
+.mapControls button {
+  pointer-events: auto;
 }
 
 .groundAdjuster {
@@ -597,6 +613,11 @@
   border-radius: 12px;
   background: rgba(255, 255, 252, 0.98);
   box-shadow: 0 10px 28px rgba(31, 41, 25, 0.22);
+  pointer-events: none;
+}
+
+.groundAdjuster button {
+  pointer-events: auto;
 }
 
 .groundAdjusterHeader {
@@ -726,29 +747,54 @@
   align-items: stretch;
   max-width: calc(100% - 135px);
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 13px;
-  background: rgba(24, 27, 25, 0.96);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
-  backdrop-filter: blur(12px);
+  border: 1px solid rgba(205, 184, 116, 0.24);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(35, 40, 35, 0.98), rgba(19, 23, 20, 0.98));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
+  backdrop-filter: blur(16px);
+  pointer-events: none;
+}
+
+.editToolbar button,
+.editToolbar input,
+.editToolbar select,
+.editToolbar textarea {
+  pointer-events: auto;
 }
 
 .editToolbarEditing {
   width: fit-content;
   min-width: 0;
   max-width: calc(100% - 135px);
+  overflow: visible;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .editToolbarDecision {
+  z-index: 8;
   top: 50%;
   left: 50%;
-  width: min(470px, calc(100% - 24px));
+  width: min(500px, calc(100% - 32px));
   max-width: none;
   transform: translate(-50%, -50%);
-  border-color: rgba(229, 218, 180, 0.2);
-  border-radius: 11px;
-  background: #20231f;
-  box-shadow: 0 10px 28px rgba(14, 17, 14, 0.3);
+  overflow: visible;
+  border-color: rgba(225, 199, 116, 0.34);
+  border-radius: 8px;
+  background: linear-gradient(145deg, #242722, #191c19);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.035);
+}
+
+.saveDecisionBackdrop {
+  position: absolute;
+  z-index: 7;
+  inset: 0;
+  background: rgba(17, 19, 17, 0.42);
+  backdrop-filter: grayscale(0.9) brightness(0.62);
+  cursor: default;
+  touch-action: none;
 }
 
 .editorWorkspace {
@@ -761,31 +807,42 @@
 
 .editorHeader {
   display: flex;
-  width: fit-content;
+  width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  min-height: 0;
+  min-height: 38px;
   align-items: center;
-  justify-content: flex-end;
-  gap: 7px;
-  padding: 6px 6px 0;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid rgba(205, 184, 116, 0.18);
+  border-radius: 8px;
+  background: linear-gradient(155deg, rgba(35, 40, 35, 0.98), rgba(19, 23, 20, 0.98));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  padding: 6px 7px 6px 10px;
 }
 
 .editorIdentity {
   display: flex;
   min-width: 0;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
 }
 
 .editorHeader .editorEyebrow {
-  display: none;
+  display: inline;
+  color: #b7c0b4;
+  font-size: 0.55rem;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
 }
 
 .editorHeader .draftStatus {
+  display: inline-flex;
   width: 8px;
   height: 8px;
-  overflow: hidden;
+  overflow: visible;
+  align-items: center;
+  justify-content: center;
   font-size: 0;
 }
 
@@ -827,63 +884,72 @@
   max-width: 100%;
   min-width: 0;
   align-items: flex-start;
-  gap: 9px;
+  gap: 8px;
   overflow: auto;
-  padding: 9px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+  padding: 6px 0 0;
+  scrollbar-width: none;
+}
+
+.editorTools::-webkit-scrollbar {
+  display: none;
 }
 
 .toolPalette {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  gap: 3px;
+  border: 1px solid rgba(220, 207, 165, 0.2);
   border-radius: 9px;
-  background: rgba(0, 0, 0, 0.18);
-  padding: 4px;
+  background: #111713;
+  padding: 5px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
 }
 
 .iconTool {
   display: grid;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
-  color: #e2e4dd;
+  color: #e0e5dc;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.14s ease;
 }
 
 .iconTool svg {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.65;
+  stroke-width: 1.7;
 }
 
 .iconTool:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.13);
-  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
   color: #fff;
+  transform: translateY(-1px);
 }
 
 .iconTool:focus-visible {
   outline: 2px solid #e3c66e;
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .iconToolActive {
-  border-color: rgba(91, 166, 207, 0.8);
-  background: rgba(32, 126, 181, 0.26);
-  color: #9cddff;
-  box-shadow: inset 3px 0 #54b9e6;
+  border-color: rgba(92, 184, 222, 0.48);
+  background: linear-gradient(135deg, rgba(37, 125, 165, 0.34), rgba(28, 91, 119, 0.2));
+  color: #a9e3ff;
+  box-shadow: inset 3px 0 #54b9e6, 0 0 14px rgba(48, 157, 203, 0.1);
 }
 
 .iconToolReady {
@@ -896,13 +962,14 @@
 
 .iconTool:disabled {
   cursor: not-allowed;
-  opacity: 0.35;
+  color: #879087;
+  opacity: 0.72;
 }
 
 .paletteDivider {
   height: 1px;
-  margin: 2px 3px;
-  background: rgba(255, 255, 255, 0.16);
+  margin: 4px 5px;
+  background: linear-gradient(90deg, transparent, rgba(214, 196, 133, 0.32), transparent);
 }
 
 .layerToolWrap {
@@ -947,12 +1014,57 @@
 }
 
 .toolInspector {
+  box-sizing: border-box;
   display: flex;
   min-width: 110px;
   flex-direction: column;
   align-items: stretch;
   gap: 7px;
-  padding: 4px 2px;
+  border: 1px solid rgba(220, 207, 165, 0.24);
+  border-radius: 9px;
+  background: linear-gradient(155deg, rgba(28, 34, 29, 0.98), rgba(15, 20, 17, 0.98));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  padding: 9px;
+  pointer-events: auto;
+}
+
+.plotInspector {
+  display: grid;
+  width: min(226px, 100%);
+  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 9px 7px;
+  border: 1px solid rgba(205, 184, 116, 0.17);
+  border-radius: 8px;
+  background: linear-gradient(155deg, rgba(31, 36, 31, 0.97), rgba(19, 23, 20, 0.97));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+  padding: 9px;
+}
+
+.plotInspectorHeader {
+  display: flex;
+  min-width: 0;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid rgba(214, 196, 133, 0.16);
+  padding: 0 1px 7px;
+}
+
+.plotInspectorHeader span {
+  color: #aeb8ac;
+  font: 700 0.57rem/1.2 'Jost', sans-serif;
+  letter-spacing: 0.12em;
+}
+
+.plotInspectorHeader strong {
+  overflow: hidden;
+  color: #e3c66e;
+  font: 600 0.68rem/1.2 'Jost', sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .layerOrderActions {
@@ -998,6 +1110,8 @@
   z-index: 1000;
   display: grid;
   width: 180px;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   gap: 4px;
   padding: 8px;
   border: 1px solid rgba(227, 198, 110, 0.38);
@@ -1117,57 +1231,81 @@
 }
 
 .saveDecisionMessage {
-  color: #aeb5ab;
-  font: 500 0.68rem/1.35 'Jost', sans-serif;
+  color: #b7bcb3;
+  font: 500 0.76rem/1.4 'Jost', sans-serif;
 }
 
 .decisionWorkspace {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 68px;
+  min-height: 0;
   box-sizing: border-box;
-  align-items: center;
-  justify-content: space-between;
-  gap: 9px;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 18px;
+  padding: 20px;
 }
 
 .decisionIdentity {
   flex-direction: row;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
 }
 
 .decisionCopy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+}
+
+.decisionCopy .editorEyebrow {
+  font-size: 0.68rem;
 }
 
 .decisionMark {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: #d7b64f;
-  box-shadow: 0 0 0 3px rgba(215, 182, 79, 0.12);
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid rgba(215, 182, 79, 0.35);
+  border-radius: 0;
+  background: rgba(215, 182, 79, 0.11);
+  color: #e2c257;
+  font: 700 1rem/1 'Jost', sans-serif;
+}
+
+.decisionMark::before {
+  content: '!';
 }
 
 .decisionMarkReady {
-  background: #83aa78;
-  box-shadow: 0 0 0 3px rgba(131, 170, 120, 0.12);
+  border-color: rgba(131, 170, 120, 0.35);
+  background: rgba(131, 170, 120, 0.11);
+  color: #9dc290;
+}
+
+.decisionMarkReady::before {
+  content: '✓';
+}
+
+.saveDecision {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .saveChangesButton {
-  min-height: 34px;
+  min-height: 38px;
   border-color: #c9a83f !important;
-  border-radius: 7px;
+  border-radius: 0;
   background: #d2b24c !important;
   color: #211d12;
   font-weight: 700;
-  box-shadow: none;
+  box-shadow: 0 3px 10px rgba(210, 178, 76, 0.18);
 }
 
 .saveChangesButton svg {
@@ -1186,10 +1324,10 @@
 }
 
 .discardChangesButton {
-  border-color: transparent !important;
-  border-radius: 7px;
+  border-color: rgba(208, 126, 116, 0.25) !important;
+  border-radius: 0;
   background: transparent !important;
-  color: #d3a29d !important;
+  color: #dfa7a0 !important;
 }
 
 .discardChangesButton:hover:not(:disabled) {
@@ -1200,7 +1338,7 @@
 
 .continueEditingButton {
   border-color: rgba(255, 255, 255, 0.15) !important;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent !important;
   color: #d5d8d1 !important;
 }
@@ -1271,10 +1409,78 @@
 }
 
 .editToolbarEditing.editToolbarDecision {
-  max-width: min(470px, calc(100% - 24px));
+  max-width: min(500px, calc(100% - 32px));
 }
 .widthButton:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.roadOpacityControl {
+  display: flex;
+  min-width: 108px;
+  flex-direction: column;
+  gap: 4px;
+  color: #c6c7bd;
+  font: 600 0.62rem 'Jost', sans-serif;
+}
+
+.roadOpacityLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.roadOpacityValue {
+  color: #e3c66e;
+  font-variant-numeric: tabular-nums;
+}
+
+.roadOpacitySlider {
+  width: 100%;
+  margin: 0;
+  accent-color: #d2b24c;
+  cursor: pointer;
+}
+
+.plotDimensionControl {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  color: #aeb8ac;
+  font: 700 0.55rem/1 'Jost', sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.plotDimensionControl input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 33px;
+  border: 1px solid rgba(229, 229, 218, 0.13);
+  border-radius: 4px;
+  background: rgba(4, 7, 5, 0.35);
+  padding: 0 8px;
+  color: #f0eee3;
+  font: 600 0.75rem 'Jost', sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.plotDimensionControl input:hover {
+  border-color: rgba(229, 208, 139, 0.32);
+  background: rgba(4, 7, 5, 0.52);
+}
+
+.plotDimensionControl input:focus-visible {
+  border-color: #d7b64f;
+  outline: none;
+  background: rgba(4, 7, 5, 0.68);
+  box-shadow: 0 0 0 2px rgba(215, 182, 79, 0.18);
 }
 
 .controlButton {
@@ -1412,11 +1618,12 @@
   }
 
   .editorHeader {
-    padding: 5px 5px 0;
+    padding: 5px 6px;
   }
 
   .editorTools {
-    padding: 6px;
+    max-width: calc(100vw - 80px);
+    padding: 6px 0 0;
     gap: 7px;
   }
 
@@ -1429,6 +1636,20 @@
     min-width: 90px;
   }
 
+  .plotInspector {
+    width: min(210px, calc(100vw - 150px));
+    min-width: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 6px;
+    padding: 8px;
+  }
+
+  .plotDimensionControl input {
+    height: 31px;
+    padding-inline: 6px;
+    font-size: 0.7rem;
+  }
+
   .editModeButton {
     min-height: 30px;
     padding-inline: 8px;
@@ -1437,14 +1658,15 @@
   .decisionWorkspace {
     width: 100%;
     min-width: 0;
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
     gap: 10px;
-    padding: 11px;
+    padding: 15px;
   }
 
   .saveDecision {
     width: 100%;
+    flex-wrap: wrap;
     gap: 6px;
   }
 
@@ -1452,6 +1674,7 @@
     min-width: 0;
     flex: 1 1 0;
     padding-inline: 5px;
+    font-size: 0.62rem;
     white-space: nowrap;
   }
 

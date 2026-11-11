@@ -25,6 +25,7 @@ export interface GravePlot {
   label: string;
   name: string;
   restingCount: number | null;
+  layerCount?: number;
   status: GravePlotStatus;
   position?: GravePlotPosition;
   referenceBlue?: boolean;
@@ -41,6 +42,7 @@ export interface CemeteryRoad {
   points: CemeteryRoadPoint[];
   style: 'marked' | 'edge';
   width: number;
+  surfaceOpacity?: number;
 }
 
 export function getDefaultCemeteryRoads(): CemeteryRoad[] {
@@ -69,6 +71,7 @@ export function getDefaultCemeteryRoads(): CemeteryRoad[] {
 export interface CemeteryMap {
   id: string;
   name: string;
+  publicationStatus?: 'published' | 'creating';
   plots: GravePlot[];
   roads?: CemeteryRoad[];
   ground?: {
@@ -81,6 +84,7 @@ export interface PublicGravePlot {
   id: string;
   label: string;
   status: GravePlotStatus;
+  layerCount?: number;
   position?: GravePlotPosition;
   referenceBlue?: boolean;
   people: PublicGravePerson[];
@@ -98,6 +102,8 @@ export interface PublicGravePerson {
 export interface PublicCemeteryMap {
   id: string;
   name: string;
+  publicationStatus?: 'published' | 'creating';
+  occupiedPlotCount?: number;
   plots: PublicGravePlot[];
   roads: CemeteryRoad[];
   ground?: CemeteryMap['ground'];
@@ -160,6 +166,11 @@ function isCemeteryRoad(value: unknown): value is CemeteryRoad {
     Number.isFinite(road.width) &&
     road.width >= 4 &&
     road.width <= 60 &&
+    (road.surfaceOpacity === undefined ||
+      (typeof road.surfaceOpacity === 'number' &&
+        Number.isFinite(road.surfaceOpacity) &&
+        road.surfaceOpacity >= 0 &&
+        road.surfaceOpacity <= 1)) &&
     Array.isArray(road.points) &&
     road.points.length >= 2 &&
     road.points.length <= 100 &&
@@ -188,6 +199,9 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
         map &&
         typeof map.id === 'string' &&
         typeof map.name === 'string' &&
+        (map.publicationStatus === undefined ||
+          map.publicationStatus === 'published' ||
+          map.publicationStatus === 'creating') &&
         (map.ground === undefined ||
           (typeof map.ground === 'object' &&
             map.ground !== null &&
@@ -212,6 +226,8 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
             typeof plot.name === 'string' &&
             (plot.restingCount === null ||
               (Number.isInteger(plot.restingCount) && plot.restingCount >= 1)) &&
+            (plot.layerCount === undefined ||
+              (Number.isInteger(plot.layerCount) && plot.layerCount >= 1 && plot.layerCount <= 100)) &&
             (plot.status === undefined ||
               plot.status === 'available' ||
               plot.status === 'occupied' ||
@@ -239,6 +255,14 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
         typeof map.name === 'string' &&
         map.name.length > 0 &&
         map.name.length <= 120 &&
+        (map.publicationStatus === undefined ||
+          map.publicationStatus === 'published' ||
+          map.publicationStatus === 'creating') &&
+        (map.occupiedPlotCount === undefined ||
+          (Number.isInteger(map.occupiedPlotCount) &&
+            map.occupiedPlotCount >= 0 &&
+            Array.isArray(map.plots) &&
+            map.occupiedPlotCount <= map.plots.length)) &&
         (map.ground === undefined ||
           (typeof map.ground === 'object' &&
             map.ground !== null &&
@@ -267,6 +291,8 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
               plot.status === 'occupied' ||
               plot.status === 'reserved' ||
               plot.status === 'maintenance') &&
+            (plot.layerCount === undefined ||
+              (Number.isInteger(plot.layerCount) && plot.layerCount >= 1 && plot.layerCount <= 100)) &&
             (plot.position === undefined || isGravePlotPosition(plot.position)) &&
             (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
             Array.isArray(plot.people) &&

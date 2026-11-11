@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
 import Map2DView from './Map2DView';
+import { getDefaultPlotPosition, MAP_HEIGHT, MAP_WIDTH } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import { isPublicCemeteryMaps, type PublicCemeteryMap, type PublicGravePlot } from '../../../lib/cemetery-map';
 import mapStyles from '../../(admin)/admin/grave-mapping/page.module.css';
 import styles from './page.module.css';
-
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 5;
 
 interface PublicMapResponse {
   success?: boolean;
@@ -41,6 +39,10 @@ function getDefaultPlotId(map: PublicCemeteryMap | undefined): string {
   return map?.plots.find(plot => plot.people.length > 0)?.id ?? map?.plots[0]?.id ?? '';
 }
 
+function isMapPublished(map: PublicCemeteryMap | undefined): map is PublicCemeteryMap {
+  return Boolean(map && map.publicationStatus !== 'creating');
+}
+
 function formatPersonDate(value: string): string {
   if (!value) return 'Not recorded';
   const [year, month, day] = value.split('-').map(Number);
@@ -62,23 +64,27 @@ export default function MappingPage() {
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isMobileDetailsOpen, setIsMobileDetailsOpen] = useState(false);
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [fullscreenError, setFullscreenError] = useState('');
   const [photoPreview, setPhotoPreview] = useState<{ src: string; alt: string } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const mapBodyRef = useRef<HTMLDivElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
+  const mapPickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const mapPickerCloseRef = useRef<HTMLButtonElement>(null);
+  const mapPickerCurrentRef = useRef<HTMLButtonElement>(null);
+  const mapPickerDialogRef = useRef<HTMLElement>(null);
 
   const refreshMaps = useCallback(async () => {
     try {
       const result = await loadPublicMaps();
-      const nextMap = result.maps.find(map => map.id === selectedMapId) ?? result.maps[0];
+      const currentMap = result.maps.find(map => map.id === selectedMapId);
+      const nextMap = isMapPublished(currentMap)
+        ? currentMap
+        : result.maps.find(isMapPublished);
       setMaps(result.maps);
       setSelectedMapId(nextMap?.id ?? '');
       setSelectedPlotId(current =>
@@ -108,12 +114,35 @@ export default function MappingPage() {
   }, [isSearchOpen]);
 
   useEffect(() => {
-    const updateFullscreen = () => {
-      setIsFullscreen(document.fullscreenElement === mapBodyRef.current);
+    if (!isMapPickerOpen) return;
+    if (mapPickerCurrentRef.current) mapPickerCurrentRef.current.focus();
+    else mapPickerCloseRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMapPickerOpen(false);
+        mapPickerTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusableElements = mapPickerDialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled])',
+        );
+        if (!focusableElements?.length) return;
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+        if (!firstElement || !lastElement) return;
+        if (event.shiftKey && document.activeElement === firstElement) {
+          event.preventDefault();
+          lastElement.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+          event.preventDefault();
+          firstElement.focus();
+        }
+      }
     };
-    document.addEventListener('fullscreenchange', updateFullscreen);
-    return () => document.removeEventListener('fullscreenchange', updateFullscreen);
-  }, []);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isMapPickerOpen]);
 
   const selectedMap = maps.find(map => map.id === selectedMapId) ?? null;
   const selectedPlot = selectedMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
@@ -122,14 +151,11 @@ export default function MappingPage() {
     Math.max(0, (selectedPlot?.people.length ?? 1) - 1),
   );
   const visiblePlotIds = useMemo(
-    () => new Set(
-      selectedMap?.plots
-        .filter(plot => statusFilter === 'all' || plot.status === statusFilter)
-        .map(plot => plot.id) ?? [],
-    ),
-    [selectedMap, statusFilter],
+    () => new Set(selectedMap?.plots.map(plot => plot.id) ?? []),
+    [selectedMap],
   );
   const selectMap = (map: PublicCemeteryMap) => {
+    if (!isMapPublished(map)) return;
     setSelectedMapId(map.id);
     setSelectedPlotId(getDefaultPlotId(map) || null);
     setSelectedPersonIndex(0);
@@ -137,7 +163,9 @@ export default function MappingPage() {
     setFocusRevision(revision => revision + 1);
     setSearchError('');
     setZoom(1);
-    setIsMobileDetailsOpen(false);
+    setIsDetailsOpen(false);
+    setIsMapPickerOpen(false);
+    mapPickerTriggerRef.current?.focus();
   };
 
   const searchGraves = (event: FormEvent<HTMLFormElement>) => {
@@ -165,34 +193,14 @@ export default function MappingPage() {
     setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
     setFocusPlotId(match.id);
     setFocusRevision(revision => revision + 1);
-    setStatusFilter('all');
     setSearchError('');
     setZoom(1.35);
     setIsSearchOpen(false);
-    setIsMobileDetailsOpen(true);
   };
 
   const selectPlot = (plot: PublicGravePlot) => {
     setSelectedPlotId(plot.id);
     setSelectedPersonIndex(0);
-    setIsMobileDetailsOpen(true);
-  };
-
-  const toggleFullscreen = async () => {
-    setFullscreenError('');
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await mapBodyRef.current?.requestFullscreen();
-      }
-    } catch (fullscreenFailure) {
-      setFullscreenError(
-        fullscreenFailure instanceof Error
-          ? fullscreenFailure.message
-          : 'Could not change fullscreen mode.',
-      );
-    }
   };
 
   return (
@@ -205,48 +213,32 @@ export default function MappingPage() {
           <button type="button" onClick={() => void refreshMaps()}>Retry</button>
         </div>
       ) : selectedMap ? (
-        <div className={styles.workspace}>
-          <section className={styles.mapPanel} aria-label="Cemetery layout">
+        <div className={`${styles.workspace} ${!isDetailsOpen ? styles.detailsClosedWorkspace : ''}`}>
+          <section className={styles.mapPanel} aria-label={`${selectedMap.name} map`}>
             <header className={styles.panelHeader}>
               <div className={styles.panelHeading}>
                 <span className={styles.panelEyebrow}>MAP VIEW</span>
-                <h1>Cemetery layout</h1>
-                <p>{selectedMap.name} · Search a grave, then explore the floorplan.</p>
+                <h1>{selectedMap.name}</h1>
+                <p>Search a grave, then explore the floorplan.</p>
               </div>
               <div className={styles.mapHeaderActions}>
-                {maps.length > 1 && (
-                  <label className={styles.mapPicker}>
-                    <span className={styles.srOnly}>Cemetery map</span>
-                    <select
-                      value={selectedMapId}
-                      onChange={event => {
-                        const map = maps.find(item => item.id === event.target.value);
-                        if (map) selectMap(map);
-                      }}
-                    >
-                      {maps.map(map => <option key={map.id} value={map.id}>{map.name}</option>)}
-                    </select>
-                  </label>
-                )}
-                <label className={styles.statusFilter}>
-                  <span>Show</span>
-                  <select
-                    value={statusFilter}
-                    onChange={event => setStatusFilter(event.target.value)}
-                    aria-label="Filter map by grave status"
-                  >
-                    <option value="all">All statuses</option>
-                    <option value="available">Available</option>
-                    <option value="occupied">Occupied</option>
-                    <option value="reserved">Reserved</option>
-                    <option value="maintenance">Maintenance</option>
-                  </select>
-                </label>
-                <span className={styles.readOnlyBadge}>VIEW ONLY</span>
+                <button
+                  ref={mapPickerTriggerRef}
+                  type="button"
+                  className={styles.selectMapButton}
+                  onClick={() => setIsMapPickerOpen(true)}
+                  aria-haspopup="dialog"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" />
+                    <path d="M7.5 3v12m5-10v12" />
+                  </svg>
+                  SELECT MAP
+                </button>
               </div>
             </header>
 
-            <div className={styles.mapBody} ref={mapBodyRef}>
+            <div className={styles.mapBody}>
               <Map2DView
                 map={selectedMap}
                 selectedPlotId={selectedPlotId}
@@ -333,47 +325,47 @@ export default function MappingPage() {
                 {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
               </div>
 
-              <div className={styles.mapControls} aria-label="Map zoom controls">
-                <button type="button" onClick={() => setZoom(value => Math.min(MAX_ZOOM, value * 1.25))} aria-label="Zoom in" title="Zoom in">+</button>
-                <span aria-live="polite">{Math.round(zoom * 100)}%</span>
-                <button type="button" onClick={() => setZoom(value => Math.max(MIN_ZOOM, value * 0.8))} aria-label="Zoom out" title="Zoom out">−</button>
-                <i aria-hidden="true" />
-                <button type="button" onClick={() => { setZoom(1); setFocusPlotId(null); setFocusRevision(revision => revision + 1); }} aria-label="Show entire map" title="Show entire map">
-                  <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" /></svg>
-                </button>
-                <button type="button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}>
-                  {isFullscreen ? '⤢' : '⛶'}
-                </button>
-              </div>
-              {selectedPlot && !isMobileDetailsOpen && (
+              {selectedPlot && !isDetailsOpen && (
                 <button
                   type="button"
                   className={styles.openDetailsButton}
-                  onClick={() => setIsMobileDetailsOpen(true)}
+                  onClick={() => setIsDetailsOpen(true)}
+                  aria-label={`View details for ${
+                    /^\d+$/.test(selectedPlot.label.trim())
+                      ? `Grave ${selectedPlot.label.trim()}`
+                      : selectedPlot.label
+                  }`}
                 >
-                  View grave details
+                  <span className={styles.detailsButtonCopy}>
+                    <span className={styles.detailsButtonLabel}>
+                      {/^\d+$/.test(selectedPlot.label.trim())
+                        ? `GRAVE ${selectedPlot.label.trim()}`
+                        : selectedPlot.label.toLocaleUpperCase()}
+                    </span>
+                    <span className={styles.detailsButtonAction}>View grave details</span>
+                  </span>
+                  <svg className={styles.detailsButtonArrow} aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <path d="M4 10h11M10 5l5 5-5 5" />
+                  </svg>
                 </button>
               )}
-              {fullscreenError && <p className={styles.fullscreenError} role="alert">{fullscreenError}</p>}
             </div>
 
             <footer className={styles.mapFooter}>
-              <span><i className={`${styles.legendDot} ${styles.available}`} /> Available</span>
-              <span><i className={`${styles.legendDot} ${styles.occupied}`} /> Occupied</span>
-              <span><i className={`${styles.legendDot} ${styles.reserved}`} /> Reserved</span>
-              <span><i className={`${styles.legendDot} ${styles.maintenance}`} /> Maintenance</span>
               <span><i className={styles.selectedLegendDot} /> Selected location</span>
             </footer>
           </section>
 
           <aside
-            className={`${styles.plotPanel} ${isMobileDetailsOpen ? styles.mobileDetailsOpen : styles.mobileDetailsClosed}`}
+            className={`${styles.plotPanel} ${!isDetailsOpen ? styles.detailsClosed : ''} ${
+              isDetailsOpen ? styles.mobileDetailsOpen : styles.mobileDetailsClosed
+            }`}
             aria-label="Grave details"
           >
             <button
               type="button"
               className={styles.closeDetailsButton}
-              onClick={() => setIsMobileDetailsOpen(false)}
+              onClick={() => setIsDetailsOpen(false)}
               aria-label="Hide grave details"
               title="Hide grave details"
             >
@@ -433,7 +425,7 @@ export default function MappingPage() {
                       No resident details are recorded for this grave.
                     </p>
                   )}
-                  {(selectedPlot.people.length > 1 || isMobileDetailsOpen) && (
+                  {(selectedPlot.people.length > 1 || isDetailsOpen) && (
                     <nav className={styles.personPagination} aria-label="Grave resident details">
                     {selectedPlot.people.length > 1 && (
                       <>
@@ -475,7 +467,141 @@ export default function MappingPage() {
         </div>
       ) : (
         <div className={styles.statusMessage}>
-          No cemetery map has been saved by an administrator yet.
+          <span>
+            {maps.length
+              ? 'Cemetery maps are being prepared. Please check back soon.'
+              : 'No cemetery map has been saved by an administrator yet.'}
+          </span>
+          {maps.length > 0 && (
+            <button
+              ref={mapPickerTriggerRef}
+              type="button"
+              onClick={() => setIsMapPickerOpen(true)}
+              aria-haspopup="dialog"
+            >
+              Select a map
+            </button>
+          )}
+        </div>
+      )}
+      {isMapPickerOpen && (
+        <div
+          className={styles.mapPickerBackdrop}
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) {
+              setIsMapPickerOpen(false);
+              mapPickerTriggerRef.current?.focus();
+            }
+          }}
+        >
+          <section
+            ref={mapPickerDialogRef}
+            className={styles.mapPickerDialog}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-picker-title"
+          >
+            <header className={styles.mapPickerDialogHeader}>
+              <div>
+                <span className={styles.panelEyebrow}>CEMETERY MAPS</span>
+                <h2 id="map-picker-title">Select a map</h2>
+              </div>
+              <button
+                ref={mapPickerCloseRef}
+                type="button"
+                className={styles.mapPickerClose}
+                onClick={() => {
+                  setIsMapPickerOpen(false);
+                  mapPickerTriggerRef.current?.focus();
+                }}
+                aria-label="Close map selection"
+              >
+                ×
+              </button>
+            </header>
+            <div className={styles.mapPickerList}>
+              {maps.map(map => {
+                const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
+                const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+                const occupiedPlotCount = map.occupiedPlotCount ??
+                  map.plots.filter(plot => plot.status === 'occupied').length;
+                const isCurrentMap = map.id === selectedMapId;
+                const isPublished = isMapPublished(map);
+
+                return (
+                  <button
+                    key={map.id}
+                    ref={isCurrentMap && isPublished ? mapPickerCurrentRef : null}
+                    type="button"
+                    className={`${styles.mapPickerOption} ${isCurrentMap ? styles.mapPickerOptionSelected : ''} ${!isPublished ? styles.mapPickerOptionUnavailable : ''}`}
+                    aria-pressed={isCurrentMap}
+                    aria-disabled={!isPublished}
+                    disabled={!isPublished}
+                    onClick={() => selectMap(map)}
+                  >
+                    <span className={styles.mapPickerPreview} aria-hidden="true">
+                      <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} preserveAspectRatio="xMidYMid meet">
+                        {map.roads.map(road => (
+                          <polyline
+                            key={road.id}
+                            points={road.points.map(point => `${point.x},${point.y}`).join(' ')}
+                            fill="none"
+                            stroke="#d8d1b3"
+                            strokeWidth={Math.max(road.width, 5)}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        ))}
+                        {map.plots.map((plot, index) => {
+                          const position = plot.position ?? getDefaultPlotPosition(
+                            index,
+                            map.id === 'lower-cemetery',
+                          );
+
+                          return (
+                            <rect
+                              key={plot.id}
+                              x={position.x}
+                              y={position.y}
+                              width={position.width}
+                              height={position.height}
+                              rx="2"
+                              fill={plot.people.length
+                                ? '#b9c9a7'
+                                : plot.status === 'reserved'
+                                  ? '#b9d1d2'
+                                  : plot.status === 'maintenance'
+                                    ? '#d9c58f'
+                                    : '#d6d6cb'}
+                              transform={position.rotation
+                                ? `rotate(${position.rotation} ${position.x + position.width / 2} ${position.y + position.height / 2})`
+                                : undefined}
+                            />
+                          );
+                        })}
+                      </svg>
+                    </span>
+                    <span className={styles.mapPickerDetails}>
+                      <span className={styles.mapPickerName}>{map.name}</span>
+                      <small>
+                        {map.plots.length} {map.plots.length === 1 ? 'plot' : 'plots'}
+                        <span aria-hidden="true"> · </span>
+                        {occupiedPlotCount} occupied
+                      </small>
+                    </span>
+                    <span className={styles.mapPickerState}>
+                      {isCurrentMap ? (
+                        <span>CURRENT MAP</span>
+                      ) : !isPublished ? (
+                        <span className={styles.mapPickerUnavailableLabel}>AVAILABLE SOON</span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         </div>
       )}
       {photoPreview && (

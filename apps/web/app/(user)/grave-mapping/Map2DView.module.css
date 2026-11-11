@@ -26,6 +26,33 @@
   user-select: none;
 }
 
+.publicSelectedPlot {
+  animation: publicSelectedPlotPulse 1.8s ease-out infinite;
+}
+
+@keyframes publicSelectedPlotPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 var(--selection-ring-width) rgba(245, 208, 99, 0.95),
+      var(--selection-shadow-x) var(--selection-shadow-y) 0 rgba(62, 62, 49, 0.62),
+      var(--selection-shadow-x) var(--selection-shadow-y) var(--selection-shadow-blur) rgba(31, 41, 25, 0.46);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 var(--selection-pulse-width) rgba(245, 208, 99, 0.28),
+      var(--selection-shadow-x) var(--selection-shadow-y) 0 rgba(62, 62, 49, 0.62),
+      var(--selection-shadow-x) var(--selection-shadow-y) var(--selection-shadow-blur) rgba(31, 41, 25, 0.46);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .publicSelectedPlot {
+    animation: none;
+  }
+}
+
 @media (max-width: 800px) {
   .viewport {
     min-height: 0;

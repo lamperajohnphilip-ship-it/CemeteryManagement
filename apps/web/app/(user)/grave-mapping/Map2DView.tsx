@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   getDefaultPlotPosition,
   MAP_HEIGHT,
@@ -11,7 +11,7 @@ import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.modul
 import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
 import styles from './Map2DView.module.css';
 
-const MIN_ZOOM = 1;
+const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 5;
 
 interface Map2DViewProps {
@@ -71,21 +71,23 @@ export default function Map2DView({
   const centerY = focusPosition
     ? (focusPosition.y + focusPosition.height / 2) / mapHeight
     : 0.5;
+  const contentWidth = mapWidth * zoom;
+  const contentHeight = mapHeight * zoom;
+  const minLeft = Math.min(0, viewportSize.width - contentWidth);
+  const maxLeft = Math.max(0, viewportSize.width - contentWidth);
+  const minTop = Math.min(0, viewportSize.height - contentHeight);
+  const maxTop = Math.max(0, viewportSize.height - contentHeight);
   const focusOffsetX = viewportSize.width
-    ? Math.max(
-        viewportSize.width * (1 - zoom),
-        Math.min(0, viewportSize.width / 2 - centerX * viewportSize.width * zoom),
-      )
+    ? Math.max(minLeft, Math.min(maxLeft, viewportSize.width / 2 - centerX * contentWidth))
     : 0;
   const focusOffsetY = viewportSize.height
-    ? Math.max(
-        viewportSize.height * (1 - zoom),
-        Math.min(0, viewportSize.height / 2 - centerY * viewportSize.height * zoom),
-      )
+    ? Math.max(minTop, Math.min(maxTop, viewportSize.height / 2 - centerY * contentHeight))
     : 0;
   const mapContentStyle: CSSProperties = {
     left: `${focusOffsetX + pan.x}px`,
     top: `${focusOffsetY + pan.y}px`,
+    width: `${mapWidth}px`,
+    height: `${mapHeight}px`,
     transform: `scale(${zoom})`,
     transformOrigin: 'top left',
   };
@@ -132,13 +134,17 @@ export default function Map2DView({
       event.currentTarget.setPointerCapture(event.pointerId);
     }
     setIsPanning(true);
-    const minX = viewportSize.width * (1 - zoom);
-    const minY = viewportSize.height * (1 - zoom);
+    const contentWidth = mapWidth * zoom;
+    const contentHeight = mapHeight * zoom;
+    const minX = Math.min(0, viewportSize.width - contentWidth);
+    const maxX = Math.max(0, viewportSize.width - contentWidth);
+    const minY = Math.min(0, viewportSize.height - contentHeight);
+    const maxY = Math.max(0, viewportSize.height - contentHeight);
     const nextX = focusOffsetX + start.pan.x + (event.clientX - start.clientX);
     const nextY = focusOffsetY + start.pan.y + (event.clientY - start.clientY);
     setPan({
-      x: Math.max(minX, Math.min(0, nextX)) - focusOffsetX,
-      y: Math.max(minY, Math.min(0, nextY)) - focusOffsetY,
+      x: Math.max(minX, Math.min(maxX, nextX)) - focusOffsetX,
+      y: Math.max(minY, Math.min(maxY, nextY)) - focusOffsetY,
     });
   };
 
@@ -167,25 +173,29 @@ export default function Map2DView({
     const pointerY = event.clientY - bounds.top;
     const mapX = (pointerX - focusOffsetX - pan.x) / zoom;
     const mapY = (pointerY - focusOffsetY - pan.y) / zoom;
+    const nextContentWidth = mapWidth * nextZoom;
+    const nextContentHeight = mapHeight * nextZoom;
+    const minX = Math.min(0, viewportSize.width - nextContentWidth);
+    const maxX = Math.max(0, viewportSize.width - nextContentWidth);
+    const minY = Math.min(0, viewportSize.height - nextContentHeight);
+    const maxY = Math.max(0, viewportSize.height - nextContentHeight);
     const nextFocusOffsetX = Math.max(
-      viewportSize.width * (1 - nextZoom),
-      Math.min(0, viewportSize.width / 2 - centerX * viewportSize.width * nextZoom),
+      minX,
+      Math.min(maxX, viewportSize.width / 2 - centerX * nextContentWidth),
     );
     const nextFocusOffsetY = Math.max(
-      viewportSize.height * (1 - nextZoom),
-      Math.min(0, viewportSize.height / 2 - centerY * viewportSize.height * nextZoom),
+      minY,
+      Math.min(maxY, viewportSize.height / 2 - centerY * nextContentHeight),
     );
-    const minX = viewportSize.width * (1 - nextZoom);
-    const minY = viewportSize.height * (1 - nextZoom);
-    const nextLeft = Math.max(minX, Math.min(0, pointerX - mapX * nextZoom));
-    const nextTop = Math.max(minY, Math.min(0, pointerY - mapY * nextZoom));
+    const nextLeft = Math.max(minX, Math.min(maxX, pointerX - mapX * nextZoom));
+    const nextTop = Math.max(minY, Math.min(maxY, pointerY - mapY * nextZoom));
 
     setPan({
       x: nextLeft - nextFocusOffsetX,
       y: nextTop - nextFocusOffsetY,
     });
     onZoomChange(nextZoom);
-  }, [centerX, centerY, focusOffsetX, focusOffsetY, onZoomChange, pan, viewportSize, zoom]);
+  }, [centerX, centerY, focusOffsetX, focusOffsetY, mapHeight, mapWidth, onZoomChange, pan, viewportSize, zoom]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -236,12 +246,12 @@ export default function Map2DView({
                   <g key={road.id}>
                     {road.style === 'marked' ? (
                       <>
-                        <path className={mapStyles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} />
+                        <path className={mapStyles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
                         <path className={mapStyles.roadMarkings} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.3)} />
                       </>
                     ) : (
                       <>
-                        <path className={mapStyles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} />
+                        <path className={mapStyles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
                         <path className={mapStyles.roadEdges} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.56)} />
                         {first && last && (
                           <text
@@ -274,20 +284,59 @@ export default function Map2DView({
               transform: `rotate(${position.rotation ?? 0}deg)`,
               transformOrigin: 'center',
             };
+            const personStackLayers = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
+            const layerRise = personStackLayers * 4;
+            const raisedPlotX = Math.max(0, position.x - layerRise);
+            const raisedPlotY = Math.max(0, position.y - layerRise);
+            const stackLayerClassName = [
+              mapStyles.plot,
+              plot.referenceBlue ? mapStyles.bluePlot : '',
+              mapStyles.personStackLayer,
+            ].filter(Boolean).join(' ');
 
             return (
-              <div key={plot.id} className={mapStyles.plotFrame} style={plotFrameStyle}>
+              <Fragment key={plot.id}>
+              <div className={mapStyles.plotFrame} style={plotFrameStyle}>
+                {Array.from({ length: personStackLayers }, (_, layerIndex) => {
+                  const offset = layerIndex * 4;
+                  return (
+                    <span
+                      key={`${plot.id}-person-layer-${layerIndex}`}
+                      className={stackLayerClassName}
+                      aria-hidden="true"
+                      style={{
+                        zIndex: layerIndex + 1,
+                        transform: `translate(${-offset}px, ${-offset}px)`,
+                      }}
+                    />
+                  );
+                })}
                 <button
                   type="button"
                   className={[
                     mapStyles.plot,
                     plot.referenceBlue ? mapStyles.bluePlot : '',
-                    mapStyles[`plot_${plot.status}`],
-                    isSelected ? mapStyles.selectedPlot : '',
+                    isSelected ? styles.publicSelectedPlot : '',
                   ].filter(Boolean).join(' ')}
-                  aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}`}
+                  aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
                   aria-pressed={isSelected}
                   title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
+                  style={{
+                    position: 'relative',
+                    zIndex: personStackLayers + 1,
+                    transform: `translate(${-layerRise}px, ${-layerRise}px)`,
+                    ...(isSelected
+                      ? ({
+                          borderColor: '#70551b',
+                          filter: 'brightness(1.08)',
+                          '--selection-ring-width': `${2 / zoom}px`,
+                          '--selection-pulse-width': `${6 / zoom}px`,
+                          '--selection-shadow-x': `${2 / zoom}px`,
+                          '--selection-shadow-y': `${4 / zoom}px`,
+                          '--selection-shadow-blur': `${8 / zoom}px`,
+                        } as CSSProperties)
+                      : {}),
+                  }}
                   onClick={event => {
                     if (didPanRef.current) {
                       event.preventDefault();
@@ -298,20 +347,23 @@ export default function Map2DView({
                     onSelectPlot(plot);
                   }}
                 />
-                {isSelected && (
-                  <span
-                    className={mapStyles.selectedPlotLabel}
-                    style={{
-                      bottom: 'calc(100% + 7px)',
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      zIndex: 8,
-                    }}
-                  >
-                    {getDisplayPlotLabel(plot.label)}
-                  </span>
-                )}
               </div>
+              {isSelected && (
+                <span
+                  className={mapStyles.selectedPlotLabel}
+                  style={{
+                    left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
+                    top: `${(Math.max(0, raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
+                    bottom: 'auto',
+                    transform: `translate(-50%, -100%) scale(${1 / zoom})`,
+                    transformOrigin: 'bottom center',
+                    zIndex: 1000,
+                  }}
+                >
+                  {getDisplayPlotLabel(plot.label)}
+                </span>
+              )}
+              </Fragment>
             );
           })}
         </div>

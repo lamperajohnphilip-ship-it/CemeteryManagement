@@ -31,6 +31,8 @@ export async function GET() {
     const maps: PublicCemeteryMap[] = state.draftData.map(map => ({
       id: map.id,
       name: map.name,
+      publicationStatus: map.publicationStatus ?? 'published',
+      occupiedPlotCount: map.plots.filter(plot => (plot.people?.length ?? 0) > 0).length,
       ground: map.ground,
       roads: map.roads ?? getDefaultCemeteryRoads(),
       plots: map.plots.map(plot => ({
@@ -41,16 +43,19 @@ export async function GET() {
           : plot.status === 'reserved' || plot.status === 'maintenance'
             ? plot.status
             : 'available',
+        layerCount: plot.layerCount,
         position: plot.position,
         referenceBlue: plot.referenceBlue,
-        people: (plot.people ?? []).map(person => ({
-          id: person.id,
-          name: person.name,
-          birthDate: person.birthDate,
-          deathDate: person.deathDate,
-          photoDataUrl: person.photoDataUrl,
-          memorialText: person.memorialText,
-        })),
+        people: map.publicationStatus === 'creating'
+          ? []
+          : (plot.people ?? []).map(person => ({
+              id: person.id,
+              name: person.name,
+              birthDate: person.birthDate,
+              deathDate: person.deathDate,
+              photoDataUrl: person.photoDataUrl,
+              memorialText: person.memorialText,
+            })),
       })),
     }));
 
