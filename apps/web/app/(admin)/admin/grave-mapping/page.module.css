@@ -601,6 +601,11 @@
   font: 0.79rem 'Jost', sans-serif;
 }
 
+.mapSearch input::-webkit-search-cancel-button {
+  display: none;
+  appearance: none;
+}
+
 .mapSearch:not(.mapSearchOpen) input {
   display: none;
 }
