@@ -381,86 +381,161 @@
 .statsGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-content: stretch;
-  gap: 9px;
+  align-content: start;
+  gap: 10px;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--admin-border);
   border-radius: 18px;
   background:
-    radial-gradient(ellipse at 100% 0%, rgba(255, 255, 255, 0.025), transparent 45%),
+    radial-gradient(ellipse at 100% 0%, rgba(200, 168, 75, 0.1), transparent 48%),
+    radial-gradient(ellipse at 0% 100%, rgba(103, 158, 207, 0.04), transparent 50%),
     var(--admin-card-bg);
-  padding: 13px;
+  padding: 18px;
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.16);
 }
 
-.statCard {
+.summaryHeading {
   display: flex;
-  min-height: 78px;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 11px;
-  border: 1px solid var(--admin-border);
-  border-radius: 12px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.025), transparent 62%), var(--admin-input-bg);
-  padding: 11px 12px;
-  transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 1px;
+}
+
+.summaryHeading > span {
+  color: var(--admin-text-muted);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+}
+
+.summaryHeading > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid rgba(91, 174, 124, 0.22);
+  border-radius: 999px;
+  background: rgba(91, 174, 124, 0.08);
+  color: #85c89c;
+  padding: 5px 9px;
+  font-size: 0.66rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.summaryHeading i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #76c493;
+  box-shadow: 0 0 0 3px rgba(118, 196, 147, 0.1);
+}
+
+.summaryProgress {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.summaryProgress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #5ca878, #8ccf9f);
+  transition: width 0.3s ease;
+}
+
+.statCard {
+  position: relative;
+  display: flex;
+  min-height: 145px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 13px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.045), transparent 70%),
+    var(--admin-input-bg);
+  padding: 14px;
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.statCard::after {
+  position: absolute;
+  right: -24px;
+  bottom: -34px;
+  width: 88px;
+  height: 88px;
+  border: 1px solid rgba(200, 168, 75, 0.1);
+  border-radius: 50%;
+  content: '';
+  pointer-events: none;
 }
 
 .statCard:hover {
   transform: translateY(-1px);
   border-color: var(--admin-gold-border);
-  background: linear-gradient(145deg, rgba(200, 168, 75, 0.06), transparent 72%), var(--admin-input-bg);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
 }
 
 .statIcon {
   display: grid;
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
   place-items: center;
   border: 1px solid var(--admin-gold-border);
   border-radius: 11px;
   background: var(--admin-gold-hover);
   color: var(--admin-header-text);
-  font-size: 1.2rem;
+  font-size: 1.08rem;
 }
 
-.statCard:nth-child(2) .statIcon {
+.statCard:nth-of-type(2) .statIcon {
   border-color: rgba(91, 174, 124, 0.24);
   background: rgba(91, 174, 124, 0.1);
   color: #76c493;
 }
 
-.statCard:nth-child(3) .statIcon {
+.statCard:nth-of-type(3) .statIcon {
   border-color: rgba(103, 158, 207, 0.24);
   background: rgba(103, 158, 207, 0.1);
   color: #82b8e9;
 }
 
-.statCard:nth-child(4) .statIcon {
-  border-color: rgba(103, 158, 207, 0.24);
-  background: rgba(103, 158, 207, 0.1);
-  color: #82b8e9;
-}
-
-.statCard:nth-child(5) .statIcon {
-  border-color: rgba(204, 158, 77, 0.28);
-  background: rgba(204, 158, 77, 0.12);
-  color: #d7b36a;
+.statCard > div {
+  display: grid;
+  gap: 2px;
 }
 
 .statCard p {
-  margin: 0 0 3px;
+  margin: 0;
   color: var(--admin-text-muted);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   line-height: 1.3;
 }
 
 .statCard strong {
   color: var(--admin-text-main);
   font-family: 'DM Mono', monospace;
-  font-size: 1.3rem;
+  font-size: clamp(1.4rem, 1.9vw, 1.7rem);
   font-weight: 400;
+  line-height: 1.15;
+}
+
+.statCard small {
+  margin-top: 3px;
+  color: var(--admin-text-muted);
+  font-size: 0.62rem;
+  line-height: 1.25;
 }
 
 .workspace {
@@ -498,6 +573,49 @@
 
 .panelHeading {
   min-width: 0;
+}
+
+.panelTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.renameMapButton {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--admin-input-border);
+  border-radius: 6px;
+  background: var(--admin-input-bg);
+  color: var(--admin-text-muted);
+  padding: 0 8px;
+  font: 500 0.7rem 'Jost', sans-serif;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.renameMapButton:hover:not(:disabled) {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  color: var(--admin-text-main);
+}
+
+.renameMapButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.renameMapButton svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
 }
 
 .statusFilterLabel {
@@ -1397,15 +1515,18 @@
   }
 
   .statsGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    padding: 12px;
   }
 
   .statCard {
+    min-height: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
     gap: 9px;
-    min-height: 70px;
-    padding: 9px;
+    padding: 11px;
   }
 
   .statIcon {
@@ -1414,12 +1535,20 @@
     flex-basis: 34px;
   }
 
+  .statCard > div {
+    min-width: 0;
+  }
+
+  .statCard small {
+    margin-top: 1px;
+  }
+
   .statCard p {
     font-size: 0.66rem;
   }
 
   .statCard strong {
-    font-size: 1.05rem;
+    font-size: 1.2rem;
   }
 
   .panelHeader {

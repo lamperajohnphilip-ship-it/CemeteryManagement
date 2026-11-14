@@ -59,8 +59,6 @@ export default function MappingPage() {
   const [selectedMapId, setSelectedMapId] = useState('');
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [selectedPersonIndex, setSelectedPersonIndex] = useState(0);
-  const [focusPlotId, setFocusPlotId] = useState<string | null>(null);
-  const [focusRevision, setFocusRevision] = useState(0);
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -159,8 +157,6 @@ export default function MappingPage() {
     setSelectedMapId(map.id);
     setSelectedPlotId(getDefaultPlotId(map) || null);
     setSelectedPersonIndex(0);
-    setFocusPlotId(null);
-    setFocusRevision(revision => revision + 1);
     setSearchError('');
     setZoom(1);
     setIsDetailsOpen(false);
@@ -191,10 +187,7 @@ export default function MappingPage() {
     );
     setSelectedPlotId(match.id);
     setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
-    setFocusPlotId(match.id);
-    setFocusRevision(revision => revision + 1);
     setSearchError('');
-    setZoom(1.35);
     setIsSearchOpen(false);
   };
 
@@ -242,8 +235,6 @@ export default function MappingPage() {
               <Map2DView
                 map={selectedMap}
                 selectedPlotId={selectedPlotId}
-                focusPlotId={focusPlotId}
-                focusRevision={focusRevision}
                 visiblePlotIds={visiblePlotIds}
                 zoom={zoom}
                 onZoomChange={setZoom}

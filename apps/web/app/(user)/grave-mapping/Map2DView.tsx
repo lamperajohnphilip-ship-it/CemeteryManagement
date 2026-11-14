@@ -17,8 +17,6 @@ const MAX_ZOOM = 5;
 interface Map2DViewProps {
   map: PublicCemeteryMap;
   selectedPlotId: string | null;
-  focusPlotId: string | null;
-  focusRevision: number;
   visiblePlotIds: Set<string>;
   zoom: number;
   onZoomChange: (zoom: number) => void;
@@ -45,8 +43,6 @@ function getDisplayPlotLabel(label: string): string {
 export default function Map2DView({
   map,
   selectedPlotId,
-  focusPlotId,
-  focusRevision,
   visiblePlotIds,
   zoom,
   onZoomChange,
@@ -60,17 +56,8 @@ export default function Map2DView({
   const [isPanning, setIsPanning] = useState(false);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
-  const focusPlot = map.plots.find(plot => plot.id === focusPlotId);
-  const focusPosition = focusPlot?.position ??
-    (focusPlot
-      ? getDefaultPlotPosition(map.plots.indexOf(focusPlot), map.id === 'lower-cemetery')
-      : null);
-  const centerX = focusPosition
-    ? (focusPosition.x + focusPosition.width / 2) / mapWidth
-    : 0.5;
-  const centerY = focusPosition
-    ? (focusPosition.y + focusPosition.height / 2) / mapHeight
-    : 0.5;
+  const centerX = 0.5;
+  const centerY = 0.5;
   const contentWidth = mapWidth * zoom;
   const contentHeight = mapHeight * zoom;
   const minLeft = Math.min(0, viewportSize.width - contentWidth);
@@ -109,7 +96,7 @@ export default function Map2DView({
 
   useEffect(() => {
     setPan({ x: 0, y: 0 });
-  }, [focusPlotId, focusRevision, map.id]);
+  }, [map.id]);
 
   const startPanning = (event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target;

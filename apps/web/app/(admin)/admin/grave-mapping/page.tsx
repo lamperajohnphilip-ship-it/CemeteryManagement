@@ -259,6 +259,8 @@ export default function GraveMappingPage() {
   const photoPreviewCloseRef = useRef<HTMLButtonElement>(null);
   const [isAddingMap, setIsAddingMap] = useState(false);
   const [newMapName, setNewMapName] = useState('');
+  const [isRenamingMap, setIsRenamingMap] = useState(false);
+  const [renamedMapName, setRenamedMapName] = useState('');
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState('');
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
@@ -677,11 +679,14 @@ export default function GraveMappingPage() {
       total: plots.length,
       occupied: plots.filter(plot => plot.status === 'occupied').length,
       available: plots.filter(plot => plot.status === 'available').length,
-      reserved: plots.filter(plot => plot.status === 'reserved').length,
-      maintenance: plots.filter(plot => plot.status === 'maintenance').length,
-      multiple: plots.filter(plot => plot.people.length > 1).length,
     };
   }, [activeMap]);
+  const occupiedRate = mapStats.total
+    ? Math.round((mapStats.occupied / mapStats.total) * 100)
+    : 0;
+  const availableRate = mapStats.total
+    ? Math.round((mapStats.available / mapStats.total) * 100)
+    : 0;
 
   const selectPlot = (plot: Pick<GravePlot, 'id'>) => {
     setSelectedPlotId(plot.id);
@@ -1090,6 +1095,22 @@ export default function GraveMappingPage() {
     setIsAddingMap(false);
   };
 
+  const renameMap = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = renamedMapName.trim();
+    if (!name) {
+      setFormError('Enter a cemetery name.');
+      return;
+    }
+
+    setMaps(current =>
+      current.map(map => map.id === activeMap.id ? { ...map, name } : map),
+    );
+    setIsRenamingMap(false);
+    setRenamedMapName('');
+    setFormError('');
+  };
+
   const findGrave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const query = search.trim().toLowerCase();
@@ -1240,11 +1261,26 @@ export default function GraveMappingPage() {
         </div>
 
         <section className={styles.statsGrid} aria-label="Map summary">
+          <div className={styles.summaryHeading}>
+            <span>MAP SUMMARY</span>
+            <strong><i aria-hidden="true" />{occupiedRate}% occupied</strong>
+          </div>
+          <div
+            className={styles.summaryProgress}
+            role="progressbar"
+            aria-label="Occupied plots"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={occupiedRate}
+          >
+            <span style={{ width: `${occupiedRate}%` }} />
+          </div>
           <article className={styles.statCard}>
             <span className={styles.statIcon} aria-hidden="true">▦</span>
             <div>
               <p>Total plots</p>
               <strong>{mapStats.total}</strong>
+              <small>Registered spaces</small>
             </div>
           </article>
           <article className={styles.statCard}>
@@ -1252,6 +1288,7 @@ export default function GraveMappingPage() {
             <div>
               <p>Occupied</p>
               <strong>{mapStats.occupied}</strong>
+              <small>{occupiedRate}% of total plots</small>
             </div>
           </article>
           <article className={styles.statCard}>
@@ -1259,27 +1296,7 @@ export default function GraveMappingPage() {
             <div>
               <p>Available</p>
               <strong>{mapStats.available}</strong>
-            </div>
-          </article>
-          <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">◇</span>
-            <div>
-              <p>Reserved</p>
-              <strong>{mapStats.reserved}</strong>
-            </div>
-          </article>
-          <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">⚒</span>
-            <div>
-              <p>Maintenance</p>
-              <strong>{mapStats.maintenance}</strong>
-            </div>
-          </article>
-          <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">＋</span>
-            <div>
-              <p>Multiple resting</p>
-              <strong>{mapStats.multiple}</strong>
+              <small>{availableRate}% of total plots</small>
             </div>
           </article>
         </section>
@@ -1290,7 +1307,26 @@ export default function GraveMappingPage() {
           <div className={styles.panelHeader}>
             <div className={styles.panelHeading}>
               <span className={styles.panelEyebrow}>MAP VIEW</span>
-              <h2>Cemetery layout</h2>
+              <div className={styles.panelTitleRow}>
+                <h2>{activeMap.name}</h2>
+                <button
+                  type="button"
+                  className={styles.renameMapButton}
+                  disabled={isMapEditing}
+                  onClick={() => {
+                    setRenamedMapName(activeMap.name);
+                    setFormError('');
+                    setIsRenamingMap(true);
+                  }}
+                  aria-label={`Rename ${activeMap.name}`}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5 13l-3 1 1-3 8.5-8.5Z" />
+                    <path d="m10.5 3.5 2 2" />
+                  </svg>
+                  Rename
+                </button>
+              </div>
               <p>{activeMap.name} · Search a grave, then explore the floorplan.</p>
             </div>
             <button
@@ -1794,13 +1830,14 @@ export default function GraveMappingPage() {
         )}
       </section>
 
-      {(personDraft && selectedPlot || isAddingMap) && (
+      {(personDraft && selectedPlot || isAddingMap || isRenamingMap) && (
         <div
           className={styles.modalBackdrop}
           onMouseDown={event => {
             if (event.target === event.currentTarget) {
               setPersonDraft(null);
               setIsAddingMap(false);
+              setIsRenamingMap(false);
               setFormError('');
               setPhotoError('');
             }
@@ -1915,6 +1952,53 @@ export default function GraveMappingPage() {
                     Cancel
                   </button>
                   <button type="submit" className={styles.primaryButton}>Save resident</button>
+                </div>
+              </form>
+            ) : isRenamingMap ? (
+              <form onSubmit={renameMap}>
+                <div className={styles.modalHeader}>
+                  <div>
+                    <span className={styles.modalEyebrow}>CEMETERY MAPS</span>
+                    <h2 id="map-modal-title">Rename map</h2>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.closeButton}
+                    onClick={() => {
+                      setIsRenamingMap(false);
+                      setFormError('');
+                    }}
+                    aria-label="Close"
+                  >
+                    ×
+                  </button>
+                </div>
+                <label className={styles.fieldLabel} htmlFor="renamed-map-name">
+                  Cemetery name
+                </label>
+                <input
+                  id="renamed-map-name"
+                  className={styles.textInput}
+                  value={renamedMapName}
+                  onChange={event => setRenamedMapName(event.target.value)}
+                  maxLength={80}
+                  required
+                  autoFocus
+                />
+                {formError && <p className={styles.formError}>{formError}</p>}
+                <div className={styles.modalActions}>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setIsRenamingMap(false);
+                      setRenamedMapName('');
+                      setFormError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className={styles.primaryButton}>Save name</button>
                 </div>
               </form>
             ) : (
