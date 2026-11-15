@@ -483,7 +483,7 @@ export default function GraveMappingPage() {
         let shared = await readSharedMapResponse(response);
 
         if (shared.maps === null) {
-          let initialMaps = DEFAULT_MAPS;
+          let initialMaps = restoreMapsWithLowerCemeteryPlots(DEFAULT_MAPS);
           const savedMaps = localStorage.getItem(STORAGE_KEY);
           if (savedMaps) {
             const parsed: unknown = JSON.parse(savedMaps);
