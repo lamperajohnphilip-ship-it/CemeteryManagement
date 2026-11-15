@@ -379,7 +379,7 @@ export default function Map2DView({
                   className={mapStyles.selectedPlotLabel}
                   style={{
                     left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-                    top: `${(Math.max(0, raisedPlotY + position.height / 2 - 37 / zoom) / mapHeight) * 100}%`,
+                    top: `${((raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
                     bottom: 'auto',
                     transform: `translate(-50%, -100%) scale(${1 / zoom})`,
                     transformOrigin: 'bottom center',
