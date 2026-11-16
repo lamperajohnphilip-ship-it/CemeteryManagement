@@ -62,6 +62,7 @@ export default function MappingPage() {
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isRouteGuideVisible, setIsRouteGuideVisible] = useState(true);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
@@ -236,6 +237,7 @@ export default function MappingPage() {
                 map={selectedMap}
                 selectedPlotId={selectedPlotId}
                 visiblePlotIds={visiblePlotIds}
+                isRouteGuideVisible={isRouteGuideVisible}
                 zoom={zoom}
                 onZoomChange={setZoom}
                 onSelectPlot={selectPlot}
@@ -313,6 +315,20 @@ export default function MappingPage() {
                     </svg>
                   </button>
                 </form>
+                <button
+                  type="button"
+                  className={styles.routeToggleButton}
+                  aria-label={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
+                  aria-pressed={isRouteGuideVisible}
+                  title={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
+                  onClick={() => setIsRouteGuideVisible(visible => !visible)}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="6" cy="19" r="2" />
+                    <circle cx="18" cy="5" r="2" />
+                    <path d="M8 19h5a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h5" />
+                  </svg>
+                </button>
                 {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
               </div>
 

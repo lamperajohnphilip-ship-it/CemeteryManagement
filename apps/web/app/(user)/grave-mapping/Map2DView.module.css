@@ -26,24 +26,163 @@
   user-select: none;
 }
 
+.routePicking {
+  cursor: crosshair;
+}
+
+.routeOverlay {
+  position: absolute;
+  z-index: 10001;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.routePath,
+.routeConnector {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.routePath {
+  stroke: #ea580c;
+  stroke-width: 5px;
+}
+
+.routeConnector {
+  stroke: #fff;
+  stroke-width: 4px;
+  stroke-dasharray: 2 6;
+}
+
+.routeStartMarker {
+  position: absolute;
+  z-index: 10002;
+  display: block;
+  inline-size: 24px;
+  block-size: 24px;
+  min-inline-size: 24px;
+  max-inline-size: 24px;
+  min-block-size: 24px;
+  max-block-size: 24px;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 5px rgba(30, 12, 12, 0.42));
+  transform-origin: center;
+}
+
+.routeStartIcon {
+  display: block;
+  inline-size: 24px;
+  block-size: 24px;
+  overflow: visible;
+}
+
+.routeGuide {
+  position: absolute;
+  z-index: 12000;
+  top: 14px;
+  left: 14px;
+  display: grid;
+  width: min(340px, calc(100% - 28px));
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid rgba(29, 49, 39, 0.18);
+  border-radius: 12px;
+  background: rgba(250, 252, 248, 0.96);
+  box-shadow: 0 8px 24px rgba(22, 35, 27, 0.2);
+  color: #21362c;
+  backdrop-filter: blur(8px);
+}
+
+.routeGuideHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.routeEyebrow {
+  color: #5a7867;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+}
+
+.routeGuide h2 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.routeStartButton {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: #1d5e4d;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.routeStartButton:hover {
+  background: #154c3e;
+}
+
+.routeStartButton:focus-visible {
+  outline: 3px solid #e1ad32;
+  outline-offset: 2px;
+}
+
+.routeStatus {
+  margin: 0;
+  color: #45594e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.routeDirections {
+  display: grid;
+  max-height: 108px;
+  gap: 4px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: #31483b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .publicSelectedPlot {
   animation: publicSelectedPlotPulse 1.8s ease-out infinite;
 }
 
 .locationMarker {
   position: absolute;
-  z-index: 999;
+  z-index: 10003;
   display: block;
-  width: 22px;
-  height: 30px;
+  inline-size: 24px;
+  block-size: 32px;
+  min-inline-size: 24px;
+  max-inline-size: 24px;
+  min-block-size: 32px;
+  max-block-size: 32px;
   pointer-events: none;
   filter: drop-shadow(0 3px 4px rgba(30, 12, 12, 0.48));
+  transform-origin: center;
 }
 
 .locationMarker svg {
   display: block;
-  width: 100%;
-  height: 100%;
+  inline-size: 24px;
+  block-size: 32px;
   overflow: visible;
 }
 
@@ -101,5 +240,11 @@
 @media (max-width: 640px) {
   .viewport {
     min-height: 480px;
+  }
+
+  .routeGuide {
+    top: 10px;
+    left: 10px;
+    width: min(320px, calc(100% - 80px));
   }
 }

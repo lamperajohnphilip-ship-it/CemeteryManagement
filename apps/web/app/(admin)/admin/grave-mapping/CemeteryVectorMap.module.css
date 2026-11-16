@@ -226,6 +226,12 @@
   stroke: #225ea8;
 }
 
+.roadVertexSelected {
+  fill: #ffffff;
+  stroke: #225ea8;
+  stroke-width: 3px;
+}
+
 .roadBeds {
   fill: none;
   stroke: #777b77;
@@ -1103,6 +1109,78 @@
   max-width: 135px;
   color: #b7c3b9;
   font: 500 0.64rem/1.45 'Jost', sans-serif;
+}
+
+.roadBranchGroup {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+
+.roadBranchGroup .inspectorHint {
+  max-width: 150px;
+  text-align: center;
+}
+
+.roadBranchCompass {
+  display: grid;
+  width: 90px;
+  height: 82px;
+  grid-template: repeat(3, 26px) / repeat(3, 30px);
+  justify-content: center;
+  align-items: center;
+}
+
+.roadBranchCompass button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid rgba(220, 207, 165, 0.28);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e3c66e;
+  cursor: pointer;
+  font: 700 17px/1 Arial, sans-serif;
+}
+
+.roadBranchCompass button:hover:not(:disabled) {
+  border-color: #e3c66e;
+  background: rgba(227, 198, 110, 0.18);
+  color: #fff0b5;
+}
+
+.roadBranchCompass button:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.roadBranchCompass button:focus-visible {
+  outline: 2px solid #e3c66e;
+  outline-offset: 2px;
+}
+
+.roadBranchUp {
+  grid-area: 1 / 2;
+}
+
+.roadBranchRight {
+  grid-area: 2 / 3;
+}
+
+.roadBranchDown {
+  grid-area: 3 / 2;
+}
+
+.roadBranchLeft {
+  grid-area: 2 / 1;
+}
+
+.roadBranchCenter {
+  grid-area: 2 / 2;
+  color: #f3ca57;
+  font-size: 15px;
+  text-align: center;
 }
 
 .objectContextMenu {

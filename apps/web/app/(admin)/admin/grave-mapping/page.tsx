@@ -815,15 +815,17 @@ export default function GraveMappingPage() {
 
   const addRoad = (start: { x: number; y: number }, end: { x: number; y: number }) => {
     if ((activeMap.roads ?? []).length >= 200) return;
+    const id = `${activeMap.id}-road-${crypto.randomUUID()}`;
     updateRoads([
       ...(activeMap.roads ?? []),
       {
-        id: `${activeMap.id}-road-${crypto.randomUUID()}`,
+        id,
         points: [start, end],
         style: 'marked',
         width: 13,
       },
     ]);
+    return id;
   };
 
   const addGraveAtPosition = (position: PlotPosition) => {

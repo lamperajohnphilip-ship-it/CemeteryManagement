@@ -56,6 +56,7 @@ interface RoadPointEditStart {
   pointerId: number;
   roadId: string;
   pointIndex: number;
+  initialPoint: CemeteryRoad['points'][number];
   latestRoads: CemeteryRoad[];
 }
 
@@ -66,6 +67,13 @@ interface RoadMoveStart {
   initialPoints: CemeteryRoad['points'];
   latestRoads: CemeteryRoad[];
   moved: boolean;
+}
+
+type RoadDirection = 'up' | 'right' | 'down' | 'left';
+
+interface RecentRoadBranch {
+  sourceRoadId: string;
+  branchRoadId: string;
 }
 
 interface CemeteryVectorMapProps {
@@ -92,7 +100,10 @@ interface CemeteryVectorMapProps {
   onAddPlot: (position: PlotPosition) => void;
   onRoadsChange: (roads: CemeteryRoad[]) => void;
   onReorderRoad: (roadId: string, direction: 'front' | 'back') => void;
-  onAddRoad: (start: { x: number; y: number }, end: { x: number; y: number }) => void;
+  onAddRoad: (
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+  ) => string | undefined;
   onDeleteSelectedPlots: (plotIds: string[]) => void;
   onToggleEditing: () => void;
   onSaveChanges: () => void;
@@ -267,7 +278,10 @@ export default function CemeteryVectorMap({
   const [plotLabelError, setPlotLabelError] = useState('');
   const [previewRoads, setPreviewRoads] = useState<CemeteryRoad[] | null>(null);
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
+  const [selectedRoadPointIndex, setSelectedRoadPointIndex] = useState<number | null>(null);
+  const [recentRoadBranch, setRecentRoadBranch] = useState<RecentRoadBranch | null>(null);
   const [roadPlacementStart, setRoadPlacementStart] = useState<{ x: number; y: number } | null>(null);
+  const [roadPlacementDirection, setRoadPlacementDirection] = useState<RoadDirection | null>(null);
   const [isResizingPlot, setIsResizingPlot] = useState(false);
   const [isGroundAdjusterOpen, setIsGroundAdjusterOpen] = useState(false);
   const [viewBox, setViewBox] = useState<MapViewBox>({
@@ -409,8 +423,21 @@ export default function CemeteryVectorMap({
 
   useEffect(() => {
     setPreviewRoads(null);
-    if (!isAddingRoad) setRoadPlacementStart(null);
+    if (!isAddingRoad) {
+      setRoadPlacementStart(null);
+      setRoadPlacementDirection(null);
+    }
   }, [roads, isAddingRoad]);
+
+  const selectRoad = (roadId: string, pointIndex: number | null = null) => {
+    setSelectedRoadId(roadId);
+    setSelectedRoadPointIndex(pointIndex);
+    setRecentRoadBranch(current =>
+      current && roadId !== current.sourceRoadId && roadId !== current.branchRoadId
+        ? null
+        : current,
+    );
+  };
 
   const handleRoadPointPointerDown = (
     event: PointerEvent<SVGCircleElement>,
@@ -425,12 +452,16 @@ export default function CemeteryVectorMap({
       isResizingPlot ||
       event.button !== 0
     ) return;
+    const point = road.points[pointIndex];
+    if (!point) return;
     event.preventDefault();
     event.stopPropagation();
+    selectRoad(road.id, pointIndex);
     roadPointEditRef.current = {
       pointerId: event.pointerId,
       roadId: road.id,
       pointIndex,
+      initialPoint: point,
       latestRoads: roads,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -493,7 +524,15 @@ export default function CemeteryVectorMap({
     const edit = roadPointEditRef.current;
     if (edit?.pointerId === event.pointerId) {
       roadPointEditRef.current = null;
-      onRoadsChange(edit.latestRoads);
+      const finalPoint = edit.latestRoads
+        .find(road => road.id === edit.roadId)
+        ?.points[edit.pointIndex];
+      if (
+        finalPoint &&
+        (finalPoint.x !== edit.initialPoint.x || finalPoint.y !== edit.initialPoint.y)
+      ) {
+        onRoadsChange(edit.latestRoads);
+      }
       setPreviewRoads(null);
       return;
     }
@@ -522,7 +561,7 @@ export default function CemeteryVectorMap({
 
     event.preventDefault();
     event.stopPropagation();
-    setSelectedRoadId(road.id);
+    selectRoad(road.id);
     setSelectedPlotIds(new Set());
     roadMoveRef.current = {
       pointerId: event.pointerId,
@@ -546,9 +585,57 @@ export default function CemeteryVectorMap({
     if (!roadPlacementStart) {
       setRoadPlacementStart(nextPoint);
     } else {
-      onAddRoad(roadPlacementStart, nextPoint);
+      const direction = roadPlacementDirection;
+      let endPoint = nextPoint;
+      if (direction === 'up' || direction === 'down') {
+        const distance = Math.max(12, Math.abs(nextPoint.y - roadPlacementStart.y));
+        endPoint = {
+          x: roadPlacementStart.x,
+          y: direction === 'up'
+            ? Math.max(0, roadPlacementStart.y - distance)
+            : Math.min(mapHeight, roadPlacementStart.y + distance),
+        };
+      } else if (direction === 'left' || direction === 'right') {
+        const distance = Math.max(12, Math.abs(nextPoint.x - roadPlacementStart.x));
+        endPoint = {
+          x: direction === 'left'
+            ? Math.max(0, roadPlacementStart.x - distance)
+            : Math.min(mapWidth, roadPlacementStart.x + distance),
+          y: roadPlacementStart.y,
+        };
+      }
+
+      const sourceRoadId = selectedRoadId;
+      const sourcePointIndex = selectedRoadPointIndex;
+      const newRoadId = onAddRoad(roadPlacementStart, endPoint);
       setRoadPlacementStart(null);
+      if (direction) {
+        if (newRoadId && sourceRoadId) {
+          setRecentRoadBranch({
+            sourceRoadId,
+            branchRoadId: newRoadId,
+          });
+          window.requestAnimationFrame(() => {
+            selectRoad(sourceRoadId, sourcePointIndex);
+            setRecentRoadBranch({ sourceRoadId, branchRoadId: newRoadId });
+          });
+        }
+        setRoadPlacementDirection(null);
+        onToggleAddingRoad();
+      }
     }
+  };
+
+  const startRoadFromSelectedPoint = (direction: RoadDirection) => {
+    if (!selectedRoad || selectedRoadPointIndex === null || roads.length >= 200) return;
+    const point = selectedRoad.points[selectedRoadPointIndex];
+    if (!point) return;
+
+    setRoadPlacementStart(point);
+    setRoadPlacementDirection(direction);
+    setIsResizingPlot(false);
+    setIsGroundAdjusterOpen(false);
+    onToggleAddingRoad();
   };
 
   const updateSelectedRoad = (updater: (road: CemeteryRoad) => CemeteryRoad) => {
@@ -705,6 +792,7 @@ export default function CemeteryVectorMap({
         return next;
       });
       setSelectedRoadId(null);
+      setRecentRoadBranch(null);
       onSelectPlot(plot);
       return;
     }
@@ -773,6 +861,7 @@ export default function CemeteryVectorMap({
       moved: false,
     };
     setSelectedRoadId(null);
+    setRecentRoadBranch(null);
     event.currentTarget.setPointerCapture(event.pointerId);
     onSelectPlot(plot);
   };
@@ -877,6 +966,7 @@ export default function CemeteryVectorMap({
     event.preventDefault();
     if (!isEditing || isSaveDecisionOpen || isAddingPlot || isAddingRoad || isResizingPlot) return;
     setSelectedRoadId(null);
+    setRecentRoadBranch(null);
     onSelectPlot(plot);
     setContextMenu({
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - 188)),
@@ -889,7 +979,7 @@ export default function CemeteryVectorMap({
   const openRoadContextMenu = (event: ReactMouseEvent<SVGPathElement>, road: CemeteryRoad) => {
     event.preventDefault();
     if (!isEditing || isSaveDecisionOpen || isAddingPlot || isAddingRoad || isResizingPlot) return;
-    setSelectedRoadId(road.id);
+    selectRoad(road.id);
     setContextMenu({
       x: Math.max(8, Math.min(event.clientX, window.innerWidth - 188)),
       y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300)),
@@ -929,7 +1019,7 @@ export default function CemeteryVectorMap({
       })),
     };
     onRoadsChange([...roads, duplicate]);
-    setSelectedRoadId(duplicate.id);
+    selectRoad(duplicate.id);
     closeContextMenu();
   };
 
@@ -1292,7 +1382,9 @@ export default function CemeteryVectorMap({
               >
                 {displayedRoads.map(road => (
                   <g key={road.id}>
-                    {selectedRoadId === road.id && (
+                    {(selectedRoadId === road.id ||
+                      recentRoadBranch?.sourceRoadId === road.id ||
+                      recentRoadBranch?.branchRoadId === road.id) && (
                       <path className={styles.selectedRoadPath} d={roadPath(road.points)} />
                     )}
                     <path
@@ -1306,23 +1398,38 @@ export default function CemeteryVectorMap({
                       onPointerDown={event => {
                         handleRoadPointerDown(event, road);
                       }}
-                      onClick={() => setSelectedRoadId(road.id)}
+                      onClick={() => {
+                        selectRoad(road.id);
+                      }}
                       onKeyDown={event => {
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault();
-                          setSelectedRoadId(road.id);
+                          selectRoad(road.id);
                         }
                       }}
                     />
                     {selectedRoadId === road.id && road.points.map((point, index) => (
                       <circle
                         key={`${road.id}-${index}`}
-                        className={styles.roadVertex}
+                        className={`${styles.roadVertex} ${selectedRoadPointIndex === index ? styles.roadVertexSelected : ''}`}
                         cx={point.x}
                         cy={point.y}
                         r={6}
+                        role="button"
+                        tabIndex={0}
                         aria-label={`Road point ${index + 1}`}
+                        aria-pressed={selectedRoadPointIndex === index}
                         onPointerDown={event => handleRoadPointPointerDown(event, road, index)}
+                        onClick={event => {
+                          event.stopPropagation();
+                          selectRoad(road.id, index);
+                        }}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            selectRoad(road.id, index);
+                          }
+                        }}
                       />
                     ))}
                   </g>
@@ -1679,6 +1786,7 @@ export default function CemeteryVectorMap({
                       if (selectedRoad) {
                         onRoadsChange(roads.filter(road => road.id !== selectedRoad.id));
                         setSelectedRoadId(null);
+                        setRecentRoadBranch(null);
                       } else if (deletableSelectedPlots.length) {
                         onDeleteSelectedPlots(deletableSelectedPlots.map(plot => plot.id));
                         setSelectedPlotIds(new Set());
@@ -1706,6 +1814,7 @@ export default function CemeteryVectorMap({
                       setIsResizingPlot(false);
                       setIsGroundAdjusterOpen(false);
                       setSelectedRoadId(null);
+                      setRecentRoadBranch(null);
                       setRoadPlacementStart(null);
                       onToggleAddingRoad();
                     }}
@@ -1735,6 +1844,7 @@ export default function CemeteryVectorMap({
                     className={`${styles.iconTool} ${isResizingPlot ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setSelectedRoadId(null);
+                      setRecentRoadBranch(null);
                       setIsResizingPlot(true);
                       setIsGroundAdjusterOpen(false);
                       onSelectTool();
@@ -1752,6 +1862,7 @@ export default function CemeteryVectorMap({
                     onClick={() => {
                       setIsResizingPlot(false);
                       setSelectedRoadId(null);
+                      setRecentRoadBranch(null);
                       setIsGroundAdjusterOpen(current => !current);
                       onSelectTool();
                     }}
@@ -1795,6 +1906,53 @@ export default function CemeteryVectorMap({
                     >
                       + Bend
                     </button>
+                    <div className={styles.roadBranchGroup}>
+                      <span className={styles.toolInspectorLabel}>
+                        {selectedRoadPointIndex === null
+                          ? 'SELECT A ROAD POINT'
+                          : `CONNECT FROM POINT ${selectedRoadPointIndex + 1}`}
+                      </span>
+                      <span className={styles.inspectorHint}>
+                        {selectedRoadPointIndex === null
+                          ? 'Choose a yellow point, then a direction.'
+                          : 'Choose a direction, then click the map to set the length.'}
+                      </span>
+                      <div className={styles.roadBranchCompass} role="group" aria-label="Add connecting road">
+                        <button
+                          type="button"
+                          className={styles.roadBranchUp}
+                          onClick={() => startRoadFromSelectedPoint('up')}
+                          disabled={selectedRoadPointIndex === null || roads.length >= 200}
+                          aria-label="Add connecting road upward"
+                          title="Add connecting road upward"
+                        >↑</button>
+                        <button
+                          type="button"
+                          className={styles.roadBranchRight}
+                          onClick={() => startRoadFromSelectedPoint('right')}
+                          disabled={selectedRoadPointIndex === null || roads.length >= 200}
+                          aria-label="Add connecting road to the right"
+                          title="Add connecting road to the right"
+                        >→</button>
+                        <button
+                          type="button"
+                          className={styles.roadBranchDown}
+                          onClick={() => startRoadFromSelectedPoint('down')}
+                          disabled={selectedRoadPointIndex === null || roads.length >= 200}
+                          aria-label="Add connecting road downward"
+                          title="Add connecting road downward"
+                        >↓</button>
+                        <button
+                          type="button"
+                          className={styles.roadBranchLeft}
+                          onClick={() => startRoadFromSelectedPoint('left')}
+                          disabled={selectedRoadPointIndex === null || roads.length >= 200}
+                          aria-label="Add connecting road to the left"
+                          title="Add connecting road to the left"
+                        >←</button>
+                        <span className={styles.roadBranchCenter} aria-hidden="true">●</span>
+                      </div>
+                    </div>
                     <div className={styles.widthControl} role="group" aria-label="Selected road width">
                       <button
                         type="button"
