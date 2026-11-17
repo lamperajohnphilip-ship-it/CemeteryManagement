@@ -66,6 +66,10 @@ export default function MappingPage() {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const loadedVersionRef = useRef<{ loaded: boolean; updatedAt: string | null }>({
+    loaded: false,
+    updatedAt: null,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
@@ -80,6 +84,14 @@ export default function MappingPage() {
   const refreshMaps = useCallback(async () => {
     try {
       const result = await loadPublicMaps();
+      if (
+        loadedVersionRef.current.loaded &&
+        loadedVersionRef.current.updatedAt === result.updatedAt
+      ) {
+        setError('');
+        setIsLoading(false);
+        return;
+      }
       const currentMap = result.maps.find(map => map.id === selectedMapId);
       const nextMap = isMapPublished(currentMap)
         ? currentMap
@@ -89,6 +101,7 @@ export default function MappingPage() {
       setSelectedPlotId(current =>
         nextMap?.plots.some(plot => plot.id === current) ? current : getDefaultPlotId(nextMap) || null,
       );
+      loadedVersionRef.current = { loaded: true, updatedAt: result.updatedAt };
       setUpdatedAt(result.updatedAt);
       setError('');
       setIsLoading(false);
@@ -192,10 +205,10 @@ export default function MappingPage() {
     setIsSearchOpen(false);
   };
 
-  const selectPlot = (plot: PublicGravePlot) => {
+  const selectPlot = useCallback((plot: PublicGravePlot) => {
     setSelectedPlotId(plot.id);
     setSelectedPersonIndex(0);
-  };
+  }, []);
 
   return (
     <main className={styles.page}>

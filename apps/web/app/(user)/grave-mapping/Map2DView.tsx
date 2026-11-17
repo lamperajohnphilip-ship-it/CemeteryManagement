@@ -1,14 +1,14 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import {
   getDefaultPlotPosition,
   MAP_HEIGHT,
   MAP_WIDTH,
-  roadPath,
 } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.module.css';
 import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
+import CemeteryMapCanvas from '../../../components/CemeteryMapCanvas';
 import styles from './Map2DView.module.css';
 import { findWalkingRoute, snapPointToRoad, type MapPoint, type RouteObstacle, type WalkingRoute, type WalkingRouteError } from './routeGuide';
 
@@ -35,6 +35,25 @@ interface PanStart {
   clientX: number;
   clientY: number;
   pan: PanPosition;
+}
+
+interface PinchStart {
+  distance: number;
+  zoom: number;
+  mapPoint: MapPoint;
+}
+
+interface PinchTransform {
+  left: number;
+  top: number;
+  zoom: number;
+}
+
+interface TouchPanStart {
+  clientX: number;
+  clientY: number;
+  pan: PanPosition;
+  zoom: number;
 }
 
 function getDisplayPlotLabel(label: string): string {
@@ -73,6 +92,117 @@ function getRouteStartRotation(route: WalkingRoute | null): number {
   return 0;
 }
 
+interface PublicPlotMarkerProps {
+  plot: PublicGravePlot;
+  index: number;
+  mapWidth: number;
+  mapHeight: number;
+  isLowerCemetery: boolean;
+  isSelected: boolean;
+  isVisible: boolean;
+  zoom: number;
+  isChoosingRouteStart: boolean;
+  didPanRef: { current: boolean };
+  onSelectPlot: (plot: PublicGravePlot) => void;
+}
+
+const PublicPlotMarker = memo(function PublicPlotMarker({
+  plot,
+  index,
+  mapWidth,
+  mapHeight,
+  isLowerCemetery,
+  isSelected,
+  isVisible,
+  zoom,
+  isChoosingRouteStart,
+  didPanRef,
+  onSelectPlot,
+}: PublicPlotMarkerProps) {
+  const position = plot.position ?? getDefaultPlotPosition(index, isLowerCemetery);
+  const plotFrameStyle: CSSProperties = {
+    left: `${(position.x / mapWidth) * 100}%`,
+    top: `${(position.y / mapHeight) * 100}%`,
+    width: `${(position.width / mapWidth) * 100}%`,
+    height: `${(position.height / mapHeight) * 100}%`,
+    opacity: isVisible ? 1 : 0.18,
+    zIndex: index + 1,
+    transform: `rotate(${position.rotation ?? 0}deg)`,
+    transformOrigin: 'center',
+  };
+  const personStackLayers = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
+  const layerRise = personStackLayers * 4;
+  const raisedPlotX = Math.max(0, position.x - layerRise);
+  const raisedPlotY = Math.max(0, position.y - layerRise);
+  return (
+    <Fragment>
+      <div className={mapStyles.plotFrame} style={plotFrameStyle}>
+        <button
+          type="button"
+          className={styles.plotHitTarget}
+          aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
+          aria-pressed={isSelected}
+          title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
+          style={{
+            position: 'relative',
+            zIndex: personStackLayers + 1,
+            transform: `translate(${-layerRise}px, ${-layerRise}px)`,
+          }}
+          onClick={event => {
+            if (isChoosingRouteStart) {
+              event.preventDefault();
+              return;
+            }
+            if (didPanRef.current) {
+              event.preventDefault();
+              event.stopPropagation();
+              didPanRef.current = false;
+              return;
+            }
+            onSelectPlot(plot);
+          }}
+        />
+      </div>
+      {isSelected && (
+        <>
+          <span
+            className={styles.locationMarker}
+            aria-hidden="true"
+            style={{
+              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((raisedPlotY + position.height / 2) / mapHeight) * 100}%`,
+              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
+            }}
+          >
+            <svg viewBox="0 0 48 64" focusable="false">
+              <ellipse cx="24" cy="59" rx="18" ry="3" fill="none" stroke="#a91419" strokeWidth="2.5" opacity="0.9" />
+              <g className={styles.locationPin}>
+                <path d="M24 2C12.4 2 3 11.4 3 23c0 14 21 36 21 36s21-22 21-36C45 11.4 35.6 2 24 2Z" fill="#ed292f" stroke="#a91419" strokeWidth="2" />
+                <path d="M24 5C14 5 6 13 6 23c0 2.5.8 5.3 2 8.2C9 19 14 9 25 6Z" fill="#ff6868" opacity="0.55" />
+                <circle cx="24" cy="23" r="8.5" fill="#551114" />
+                <circle cx="24" cy="23" r="6.5" fill="#151313" />
+              </g>
+            </svg>
+          </span>
+          <span
+            className={mapStyles.selectedPlotLabel}
+            style={{
+              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
+              bottom: 'auto',
+              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
+              transformOrigin: 'bottom center',
+              zIndex: 10004,
+            }}
+          >
+            {getDisplayPlotLabel(plot.label)}
+          </span>
+        </>
+      )}
+    </Fragment>
+  );
+});
+
 export default function Map2DView({
   map,
   selectedPlotId,
@@ -83,8 +213,15 @@ export default function Map2DView({
   onSelectPlot,
 }: Map2DViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const mapContentRef = useRef<HTMLDivElement>(null);
   const panStartRef = useRef<PanStart | null>(null);
   const didPanRef = useRef(false);
+  const pendingPanRef = useRef<PanPosition>({ x: 0, y: 0 });
+  const pendingZoomRef = useRef(zoom);
+  const pinchStartRef = useRef<PinchStart | null>(null);
+  const pinchTransformRef = useRef<PinchTransform | null>(null);
+  const touchPanStartRef = useRef<TouchPanStart | null>(null);
+  const panFrameRef = useRef<number | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [pan, setPan] = useState<PanPosition>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
@@ -140,11 +277,11 @@ export default function Map2DView({
     ? Math.max(minTop, Math.min(maxTop, viewportSize.height / 2 - centerY * contentHeight))
     : 0;
   const mapContentStyle: CSSProperties = {
-    left: `${focusOffsetX + pan.x}px`,
-    top: `${focusOffsetY + pan.y}px`,
+    left: `${focusOffsetX}px`,
+    top: `${focusOffsetY}px`,
     width: `${mapWidth}px`,
     height: `${mapHeight}px`,
-    transform: `scale(${zoom})`,
+    transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
     transformOrigin: 'top left',
   };
 
@@ -165,6 +302,10 @@ export default function Map2DView({
 
   useEffect(() => {
     setPan({ x: 0, y: 0 });
+    pendingPanRef.current = { x: 0, y: 0 };
+    pinchStartRef.current = null;
+    pinchTransformRef.current = null;
+    touchPanStartRef.current = null;
     setRouteStart(null);
     setIsChoosingRouteStart(false);
     setRouteSelectionError(null);
@@ -174,7 +315,18 @@ export default function Map2DView({
     if (!isRouteGuideVisible) setIsChoosingRouteStart(false);
   }, [isRouteGuideVisible]);
 
+  useEffect(() => () => {
+    if (panFrameRef.current !== null) window.cancelAnimationFrame(panFrameRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (pinchStartRef.current || panStartRef.current) return;
+    pendingPanRef.current = pan;
+    pendingZoomRef.current = zoom;
+  }, [pan, zoom]);
+
   const startPanning = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
     const target = event.target;
     if (isChoosingRouteStart) {
       return;
@@ -184,12 +336,14 @@ export default function Map2DView({
     if (event.button !== 0 || (target instanceof Element && target.closest('button') && !isPlot)) return;
     if (!isPlot) event.preventDefault();
     didPanRef.current = false;
+    pendingPanRef.current = pan;
     panStartRef.current = {
       pointerId: event.pointerId,
       clientX: event.clientX,
       clientY: event.clientY,
       pan,
     };
+    setIsPanning(true);
   };
 
   const selectRouteStart = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -218,6 +372,8 @@ export default function Map2DView({
   };
 
   const movePanning = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
+
     const start = panStartRef.current;
     if (!start || start.pointerId !== event.pointerId) return;
     if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 4) return;
@@ -225,7 +381,6 @@ export default function Map2DView({
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
-    setIsPanning(true);
     const contentWidth = mapWidth * zoom;
     const contentHeight = mapHeight * zoom;
     const minX = Math.min(0, viewportSize.width - contentWidth);
@@ -234,15 +389,32 @@ export default function Map2DView({
     const maxY = Math.max(0, viewportSize.height - contentHeight);
     const nextX = focusOffsetX + start.pan.x + (event.clientX - start.clientX);
     const nextY = focusOffsetY + start.pan.y + (event.clientY - start.clientY);
-    setPan({
+    const nextPan = {
       x: Math.max(minX, Math.min(maxX, nextX)) - focusOffsetX,
       y: Math.max(minY, Math.min(maxY, nextY)) - focusOffsetY,
-    });
+    };
+    pendingPanRef.current = nextPan;
+    if (panFrameRef.current === null) {
+      panFrameRef.current = window.requestAnimationFrame(() => {
+        panFrameRef.current = null;
+        if (mapContentRef.current) {
+          mapContentRef.current.style.transform =
+            `translate3d(${pendingPanRef.current.x}px, ${pendingPanRef.current.y}px, 0) scale(${zoom})`;
+        }
+      });
+    }
   };
 
   const stopPanning = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
+
     if (!panStartRef.current || panStartRef.current.pointerId !== event.pointerId) return;
     panStartRef.current = null;
+    if (panFrameRef.current !== null) {
+      window.cancelAnimationFrame(panFrameRef.current);
+      panFrameRef.current = null;
+    }
+    if (didPanRef.current) setPan(pendingPanRef.current);
     setIsPanning(false);
     if (didPanRef.current) {
       window.setTimeout(() => {
@@ -254,15 +426,152 @@ export default function Map2DView({
     }
   };
 
-  const zoomAtPointer = useCallback((event: WheelEvent) => {
-    event.preventDefault();
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * (event.deltaY < 0 ? 1.18 : 1 / 1.18)));
-    if (nextZoom === zoom || !viewportSize.width || !viewportSize.height) return;
+  const queueTouchTransform = (transform: PinchTransform) => {
+    pinchTransformRef.current = transform;
+    if (panFrameRef.current !== null) return;
+    panFrameRef.current = window.requestAnimationFrame(() => {
+      panFrameRef.current = null;
+      const current = pinchTransformRef.current;
+      if (!mapContentRef.current || !current) return;
+      mapContentRef.current.style.transform =
+        `translate3d(${current.left - focusOffsetX}px, ${current.top - focusOffsetY}px, 0) scale(${current.zoom})`;
+    });
+  };
 
+  const startTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (isChoosingRouteStart) return;
+    const target = event.target;
+    if (event.touches.length < 2 && target instanceof Element && target.closest('[data-map-control]')) return;
+
+    if (event.touches.length >= 2) {
+      const first = event.touches[0];
+      const second = event.touches[1];
+      const bounds = viewportRef.current?.getBoundingClientRect();
+      if (!first || !second || !bounds) return;
+      const currentZoom = pendingZoomRef.current;
+      const midpointX = (first.clientX + second.clientX) / 2 - bounds.left;
+      const midpointY = (first.clientY + second.clientY) / 2 - bounds.top;
+      const left = focusOffsetX + pendingPanRef.current.x;
+      const top = focusOffsetY + pendingPanRef.current.y;
+      pinchStartRef.current = {
+        distance: Math.max(1, Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)),
+        zoom: currentZoom,
+        mapPoint: {
+          x: (midpointX - left) / currentZoom,
+          y: (midpointY - top) / currentZoom,
+        },
+      };
+      pinchTransformRef.current = null;
+      touchPanStartRef.current = null;
+      didPanRef.current = true;
+      return;
+    }
+
+    const touch = event.touches[0];
+    if (!touch) return;
+    touchPanStartRef.current = {
+      clientX: touch.clientX,
+      clientY: touch.clientY,
+      pan: pendingPanRef.current,
+      zoom: pendingZoomRef.current,
+    };
+  };
+
+  const moveTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => {
     const bounds = viewportRef.current?.getBoundingClientRect();
     if (!bounds) return;
-    const pointerX = event.clientX - bounds.left;
-    const pointerY = event.clientY - bounds.top;
+    const pinchStart = pinchStartRef.current;
+
+    if (pinchStart && event.touches.length >= 2) {
+      const first = event.touches[0];
+      const second = event.touches[1];
+      if (!first || !second) return;
+      const midpointX = (first.clientX + second.clientX) / 2 - bounds.left;
+      const midpointY = (first.clientY + second.clientY) / 2 - bounds.top;
+      const nextZoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, pinchStart.zoom * Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) / pinchStart.distance),
+      );
+      const contentWidth = mapWidth * nextZoom;
+      const contentHeight = mapHeight * nextZoom;
+      const minX = Math.min(0, viewportSize.width - contentWidth);
+      const maxX = Math.max(0, viewportSize.width - contentWidth);
+      const minY = Math.min(0, viewportSize.height - contentHeight);
+      const maxY = Math.max(0, viewportSize.height - contentHeight);
+      const focusX = Math.max(minX, Math.min(maxX, viewportSize.width / 2 - centerX * contentWidth));
+      const focusY = Math.max(minY, Math.min(maxY, viewportSize.height / 2 - centerY * contentHeight));
+      const left = Math.max(minX, Math.min(maxX, midpointX - pinchStart.mapPoint.x * nextZoom));
+      const top = Math.max(minY, Math.min(maxY, midpointY - pinchStart.mapPoint.y * nextZoom));
+      pendingPanRef.current = { x: left - focusX, y: top - focusY };
+      pendingZoomRef.current = nextZoom;
+      didPanRef.current = true;
+      queueTouchTransform({ left, top, zoom: nextZoom });
+      return;
+    }
+
+    const start = touchPanStartRef.current;
+    const touch = event.touches[0];
+    if (!start || !touch || pinchStart) return;
+    if (Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) < 4) return;
+    didPanRef.current = true;
+    const contentWidth = mapWidth * start.zoom;
+    const contentHeight = mapHeight * start.zoom;
+    const minX = Math.min(0, viewportSize.width - contentWidth);
+    const maxX = Math.max(0, viewportSize.width - contentWidth);
+    const minY = Math.min(0, viewportSize.height - contentHeight);
+    const maxY = Math.max(0, viewportSize.height - contentHeight);
+    const focusX = Math.max(minX, Math.min(maxX, viewportSize.width / 2 - centerX * contentWidth));
+    const focusY = Math.max(minY, Math.min(maxY, viewportSize.height / 2 - centerY * contentHeight));
+    const left = Math.max(minX, Math.min(maxX, focusX + start.pan.x + touch.clientX - start.clientX));
+    const top = Math.max(minY, Math.min(maxY, focusY + start.pan.y + touch.clientY - start.clientY));
+    pendingPanRef.current = { x: left - focusX, y: top - focusY };
+    queueTouchTransform({ left, top, zoom: start.zoom });
+  };
+
+  const stopTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const commitPan = () => {
+      if (panFrameRef.current !== null) {
+        window.cancelAnimationFrame(panFrameRef.current);
+        panFrameRef.current = null;
+      }
+      if (didPanRef.current) setPan(pendingPanRef.current);
+    };
+
+    if (pinchStartRef.current) {
+      commitPan();
+      pinchStartRef.current = null;
+      const transform = pinchTransformRef.current;
+      pinchTransformRef.current = null;
+      if (transform) {
+        pendingZoomRef.current = transform.zoom;
+        onZoomChange(transform.zoom);
+      }
+      const remainingTouch = event.touches[0];
+      if (remainingTouch) {
+        touchPanStartRef.current = {
+          clientX: remainingTouch.clientX,
+          clientY: remainingTouch.clientY,
+          pan: pendingPanRef.current,
+          zoom: pendingZoomRef.current,
+        };
+          return;
+      }
+    } else if (event.touches.length > 0) {
+      return;
+    } else {
+      commitPan();
+    }
+
+    touchPanStartRef.current = null;
+    window.setTimeout(() => {
+      didPanRef.current = false;
+    }, 0);
+  };
+
+  const zoomAtPoint = useCallback((pointerX: number, pointerY: number, targetZoom: number) => {
+    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
+    if (nextZoom === zoom || !viewportSize.width || !viewportSize.height) return;
+
     const mapX = (pointerX - focusOffsetX - pan.x) / zoom;
     const mapY = (pointerY - focusOffsetY - pan.y) / zoom;
     const nextContentWidth = mapWidth * nextZoom;
@@ -289,6 +598,17 @@ export default function Map2DView({
     onZoomChange(nextZoom);
   }, [centerX, centerY, focusOffsetX, focusOffsetY, mapHeight, mapWidth, onZoomChange, pan, viewportSize, zoom]);
 
+  const zoomAtPointer = useCallback((event: WheelEvent) => {
+    event.preventDefault();
+    const bounds = viewportRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    zoomAtPoint(
+      event.clientX - bounds.left,
+      event.clientY - bounds.top,
+      zoom * (event.deltaY < 0 ? 1.18 : 1 / 1.18),
+    );
+  }, [zoom, zoomAtPoint]);
+
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -307,201 +627,37 @@ export default function Map2DView({
         onPointerMove={movePanning}
         onPointerUp={stopPanning}
         onPointerCancel={stopPanning}
+        onTouchStart={startTouchGesture}
+        onTouchMove={moveTouchGesture}
+        onTouchEnd={stopTouchGesture}
+        onTouchCancel={stopTouchGesture}
         onClick={selectRouteStart}
       >
-        <div className={mapStyles.mapContent} style={mapContentStyle}>
-          <div className={mapStyles.mapGround} aria-hidden="true">
-            <svg
-              className={mapStyles.terrainDetails}
-              viewBox={`0 0 ${mapWidth} ${mapHeight}`}
-              preserveAspectRatio="none"
-            >
-              <g className={mapStyles.sectionMarkings}>
-                <path d={`M30 112 V${mapHeight - 114} M${mapWidth - 30} 112 V${mapHeight - 114}`} />
-                <path d={`M46 96 H${mapWidth - 46} M46 ${mapHeight - 96} H${mapWidth - 46}`} />
-              </g>
-              <g className={mapStyles.hillShade}>
-                <ellipse cx="164" cy="126" rx="116" ry="34" />
-                <ellipse cx={mapWidth - 154} cy="168" rx="92" ry="28" />
-                <ellipse cx={mapWidth - 234} cy={mapHeight - 124} rx="128" ry="38" />
-              </g>
-            </svg>
-            <svg
-              className={mapStyles.roadNetwork}
-              viewBox={`0 0 ${mapWidth} ${mapHeight}`}
-              preserveAspectRatio="none"
-              aria-label="Cemetery roads"
-            >
-              {map.roads.map(road => {
-                const first = road.points[0];
-                const last = road.points[road.points.length - 1];
-                return (
-                  <g key={road.id}>
-                    {road.style === 'marked' ? (
-                      <>
-                        <path className={mapStyles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
-                        <path className={mapStyles.roadMarkings} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.3)} />
-                      </>
-                    ) : (
-                      <>
-                        <path className={mapStyles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
-                        <path className={mapStyles.roadEdges} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.56)} />
-                        {first && last && (
-                          <text
-                            className={mapStyles.roadLabel}
-                            x={(first.x + last.x) / 2}
-                            y={Math.min(mapHeight - 4, (first.y + last.y) / 2 + 21)}
-                          >
-                            ROAD
-                          </text>
-                        )}
-                      </>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
+        <div ref={mapContentRef} className={mapStyles.mapContent} style={mapContentStyle}>
+          <CemeteryMapCanvas
+            map={map}
+            mapWidth={mapWidth}
+            mapHeight={mapHeight}
+            selectedPlotId={selectedPlotId}
+            visiblePlotIds={visiblePlotIds}
+          />
 
-          {map.plots.map((plot, index) => {
-            const position = plot.position ?? getDefaultPlotPosition(index, map.id === 'lower-cemetery');
-            const isSelected = selectedPlotId === plot.id;
-            const isVisible = visiblePlotIds.has(plot.id);
-            const plotFrameStyle: CSSProperties = {
-              left: `${(position.x / mapWidth) * 100}%`,
-              top: `${(position.y / mapHeight) * 100}%`,
-              width: `${(position.width / mapWidth) * 100}%`,
-              height: `${(position.height / mapHeight) * 100}%`,
-              opacity: isVisible ? 1 : 0.18,
-              zIndex: index + 1,
-              transform: `rotate(${position.rotation ?? 0}deg)`,
-              transformOrigin: 'center',
-            };
-            const personStackLayers = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
-            const layerRise = personStackLayers * 4;
-            const raisedPlotX = Math.max(0, position.x - layerRise);
-            const raisedPlotY = Math.max(0, position.y - layerRise);
-            const stackLayerClassName = [
-              mapStyles.plot,
-              plot.referenceBlue ? mapStyles.bluePlot : '',
-              mapStyles.personStackLayer,
-            ].filter(Boolean).join(' ');
-
-            return (
-              <Fragment key={plot.id}>
-              <div className={mapStyles.plotFrame} style={plotFrameStyle}>
-                {Array.from({ length: personStackLayers }, (_, layerIndex) => {
-                  const offset = layerIndex * 4;
-                  return (
-                    <span
-                      key={`${plot.id}-person-layer-${layerIndex}`}
-                      className={stackLayerClassName}
-                      aria-hidden="true"
-                      style={{
-                        zIndex: layerIndex + 1,
-                        transform: `translate(${-offset}px, ${-offset}px)`,
-                      }}
-                    />
-                  );
-                })}
-                <button
-                  type="button"
-                  className={[
-                    mapStyles.plot,
-                    plot.referenceBlue ? mapStyles.bluePlot : '',
-                    isSelected ? styles.publicSelectedPlot : '',
-                  ].filter(Boolean).join(' ')}
-                  aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
-                  aria-pressed={isSelected}
-                  title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
-                  style={{
-                    position: 'relative',
-                    zIndex: personStackLayers + 1,
-                    transform: `translate(${-layerRise}px, ${-layerRise}px)`,
-                    ...(isSelected
-                      ? ({
-                          borderColor: '#70551b',
-                          filter: 'brightness(1.08)',
-                          '--selection-ring-width': `${2 / zoom}px`,
-                          '--selection-pulse-width': `${6 / zoom}px`,
-                          '--selection-shadow-x': `${2 / zoom}px`,
-                          '--selection-shadow-y': `${4 / zoom}px`,
-                          '--selection-shadow-blur': `${8 / zoom}px`,
-                        } as CSSProperties)
-                      : {}),
-                  }}
-                  onClick={event => {
-                    if (isChoosingRouteStart) {
-                      event.preventDefault();
-                      return;
-                    }
-                    if (didPanRef.current) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      didPanRef.current = false;
-                      return;
-                    }
-                    onSelectPlot(plot);
-                  }}
-                />
-              </div>
-              {isSelected && (
-                <span
-                  className={styles.locationMarker}
-                  aria-hidden="true"
-                  style={{
-                    left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-                    top: `${((raisedPlotY + position.height / 2) / mapHeight) * 100}%`,
-                    transform: `translate(-50%, -100%) scale(${1 / zoom})`,
-                  }}
-                >
-                  <svg viewBox="0 0 48 64" focusable="false">
-                    <ellipse
-                      cx="24"
-                      cy="59"
-                      rx="18"
-                      ry="3"
-                      fill="none"
-                      stroke="#a91419"
-                      strokeWidth="2.5"
-                      opacity="0.9"
-                    />
-                    <g className={styles.locationPin}>
-                      <path
-                        d="M24 2C12.4 2 3 11.4 3 23c0 14 21 36 21 36s21-22 21-36C45 11.4 35.6 2 24 2Z"
-                        fill="#ed292f"
-                        stroke="#a91419"
-                        strokeWidth="2"
-                      />
-                      <path
-                        d="M24 5C14 5 6 13 6 23c0 2.5.8 5.3 2 8.2C9 19 14 9 25 6Z"
-                        fill="#ff6868"
-                        opacity="0.55"
-                      />
-                      <circle cx="24" cy="23" r="8.5" fill="#551114" />
-                      <circle cx="24" cy="23" r="6.5" fill="#151313" />
-                    </g>
-                  </svg>
-                </span>
-              )}
-              {isSelected && (
-                <span
-                    className={mapStyles.selectedPlotLabel}
-                  style={{
-                    left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-                    top: `${((raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
-                    bottom: 'auto',
-                    transform: `translate(-50%, -100%) scale(${1 / zoom})`,
-                    transformOrigin: 'bottom center',
-                    zIndex: 10004,
-                  }}
-                >
-                  {getDisplayPlotLabel(plot.label)}
-                </span>
-              )}
-              </Fragment>
-            );
-          })}
+          {map.plots.map((plot, index) => (
+            <PublicPlotMarker
+              key={plot.id}
+              plot={plot}
+              index={index}
+              mapWidth={mapWidth}
+              mapHeight={mapHeight}
+              isLowerCemetery={map.id === 'lower-cemetery'}
+              isSelected={selectedPlotId === plot.id}
+              isVisible={visiblePlotIds.has(plot.id)}
+              zoom={selectedPlotId === plot.id ? zoom : 1}
+              isChoosingRouteStart={isChoosingRouteStart}
+              didPanRef={didPanRef}
+              onSelectPlot={onSelectPlot}
+            />
+          ))}
           {walkingRoute && (
             <svg
               className={styles.routeOverlay}

@@ -1772,3 +1772,44 @@
   }
 
 }
+
+@media (hover: none) and (pointer: coarse) {
+  .plotFrame {
+    content-visibility: auto;
+  }
+
+  .mapGround {
+    background-image: linear-gradient(145deg, #b7c59c, #9bac7f 55%, #87996d);
+  }
+
+  .hillShade ellipse {
+    filter: none;
+  }
+
+  .plot {
+    background: linear-gradient(145deg, #e7e8df, #cfd1c7 62%, #a7aa9d);
+    box-shadow: none;
+    transition: none;
+  }
+
+  .bluePlot {
+    background: linear-gradient(145deg, #e2eff0, #bfd4d5 62%, #8ba9ab);
+  }
+
+  .personStackLayer {
+    background: #8b8e82;
+    box-shadow: none;
+    filter: none;
+  }
+
+  .plot::after {
+    display: none;
+  }
+
+  .plot:hover,
+  .plot:focus-visible,
+  .selectedPlot {
+    box-shadow: 0 0 0 2px rgba(245, 208, 99, 0.86);
+    filter: none;
+  }
+}
