@@ -230,6 +230,9 @@ export default function Map2DView({
   const [routeSelectionError, setRouteSelectionError] = useState<string | null>(null);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+  const minZoom = viewportSize.width && viewportSize.height
+    ? Math.min(1, viewportSize.width / mapWidth, viewportSize.height / mapHeight)
+    : MIN_ZOOM;
   const selectedPlotIndex = map.plots.findIndex(plot => plot.id === selectedPlotId);
   const selectedPlot = selectedPlotIndex >= 0 ? map.plots[selectedPlotIndex] : null;
   const routeDestination = useMemo(() => {
@@ -299,6 +302,15 @@ export default function Map2DView({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (zoom >= minZoom) return;
+    setPan({ x: 0, y: 0 });
+    pendingPanRef.current = { x: 0, y: 0 };
+    pinchStartRef.current = null;
+    pinchTransformRef.current = null;
+    onZoomChange(minZoom);
+  }, [minZoom, onZoomChange, zoom]);
 
   useEffect(() => {
     setPan({ x: 0, y: 0 });
@@ -489,7 +501,7 @@ export default function Map2DView({
       const midpointX = (first.clientX + second.clientX) / 2 - bounds.left;
       const midpointY = (first.clientY + second.clientY) / 2 - bounds.top;
       const nextZoom = Math.max(
-        MIN_ZOOM,
+        minZoom,
         Math.min(MAX_ZOOM, pinchStart.zoom * Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) / pinchStart.distance),
       );
       const contentWidth = mapWidth * nextZoom;
@@ -569,7 +581,7 @@ export default function Map2DView({
   };
 
   const zoomAtPoint = useCallback((pointerX: number, pointerY: number, targetZoom: number) => {
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
+    const nextZoom = Math.max(minZoom, Math.min(MAX_ZOOM, targetZoom));
     if (nextZoom === zoom || !viewportSize.width || !viewportSize.height) return;
 
     const mapX = (pointerX - focusOffsetX - pan.x) / zoom;
@@ -596,7 +608,7 @@ export default function Map2DView({
       y: nextTop - nextFocusOffsetY,
     });
     onZoomChange(nextZoom);
-  }, [centerX, centerY, focusOffsetX, focusOffsetY, mapHeight, mapWidth, onZoomChange, pan, viewportSize, zoom]);
+  }, [centerX, centerY, focusOffsetX, focusOffsetY, mapHeight, mapWidth, minZoom, onZoomChange, pan, viewportSize, zoom]);
 
   const zoomAtPointer = useCallback((event: WheelEvent) => {
     event.preventDefault();

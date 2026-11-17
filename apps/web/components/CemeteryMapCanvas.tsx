@@ -72,18 +72,32 @@ export default function CemeteryMapCanvas({
 				if (index === 0) context.moveTo(point.x, point.y);
 				else context.lineTo(point.x, point.y);
 			});
-			context.lineCap = 'round';
-			context.lineJoin = 'round';
-			context.globalAlpha = road.surfaceOpacity ?? 1;
-			context.strokeStyle = road.style === 'edge' ? '#4d5145' : '#74776a';
-			context.lineWidth = road.width + (road.style === 'edge' ? 5 : 3);
-			context.stroke();
-			context.strokeStyle = road.style === 'edge' ? '#b7b7ac' : '#c5c7ba';
-			context.lineWidth = road.style === 'edge' ? road.width * 0.56 : road.width;
-			context.stroke();
-			context.globalAlpha = 1;
+			context.lineCap = 'square';
+			context.lineJoin = 'miter';
 
-			if (road.style === 'edge') {
+			if (road.style === 'marked') {
+				context.strokeStyle = '#777b77';
+				context.lineWidth = road.width;
+				context.globalAlpha = road.surfaceOpacity ?? 1;
+				context.stroke();
+				context.globalAlpha = 1;
+				context.strokeStyle = '#ddd5ad';
+				context.lineWidth = Math.max(2, road.width * 0.3);
+				context.lineCap = 'butt';
+				context.setLineDash([17, 12]);
+				context.stroke();
+				context.setLineDash([]);
+			} else {
+				context.strokeStyle = 'rgba(92, 88, 78, 0.38)';
+				context.lineWidth = road.width;
+				context.globalAlpha = road.surfaceOpacity ?? 1;
+				context.stroke();
+				context.globalAlpha = 1;
+				context.strokeStyle = '#a9a89f';
+				context.lineWidth = Math.max(2, road.width * 0.56);
+				context.lineCap = 'square';
+				context.stroke();
+
 				const first = road.points[0];
 				const last = road.points[road.points.length - 1];
 				if (first && last) {

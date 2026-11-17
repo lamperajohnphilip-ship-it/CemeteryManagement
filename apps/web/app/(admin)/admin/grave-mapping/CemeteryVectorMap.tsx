@@ -190,10 +190,14 @@ function clampViewBox(
   maxWidth = MAP_WIDTH,
   maxHeight = MAP_HEIGHT,
 ): MapViewBox {
+  const width = Math.min(maxWidth, viewBox.width);
+  const height = Math.min(maxHeight, viewBox.height);
   return {
     ...viewBox,
-    x: Math.max(0, Math.min(maxWidth - viewBox.width, viewBox.x)),
-    y: Math.max(0, Math.min(maxHeight - viewBox.height, viewBox.y)),
+    x: Math.max(0, Math.min(maxWidth - width, viewBox.x)),
+    y: Math.max(0, Math.min(maxHeight - height, viewBox.y)),
+    width,
+    height,
   };
 }
 
@@ -1125,8 +1129,9 @@ export default function CemeteryVectorMap({
         y: current.y + current.height / 2,
       };
       const baseWidth = viewportSize.width || mapWidth;
-      const width = Math.min(mapWidth * 5, Math.max(baseWidth / 5, current.width / factor));
-      const height = current.height * (width / current.width);
+      const baseHeight = viewportSize.height || mapHeight;
+      const width = Math.min(mapWidth, Math.max(baseWidth / 5, current.width / factor));
+      const height = Math.min(mapHeight, Math.max(baseHeight / 5, current.height / factor));
       const relativeX = (currentAnchor.x - current.x) / current.width;
       const relativeY = (currentAnchor.y - current.y) / current.height;
       return clampViewBox({
@@ -1136,7 +1141,7 @@ export default function CemeteryVectorMap({
         height,
       }, mapWidth, mapHeight);
     });
-  }, [mapHeight, mapWidth, viewportSize.width]);
+  }, [mapHeight, mapWidth, viewportSize.height, viewportSize.width]);
 
   const resetView = useCallback(() => {
     const width = viewportSize.width || mapWidth;
