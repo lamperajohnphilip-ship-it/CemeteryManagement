@@ -5,7 +5,6 @@ import Image from 'next/image';
 import CemeteryVectorMap from './CemeteryVectorMap';
 import { LOWER_CEMETERY_MARKER_POSITIONS } from './lowerCemeteryMarkerPositions';
 import { getDefaultPlotPosition, isDefaultBluePlot, MAP_HEIGHT, MAP_WIDTH } from './mapGeometry';
-import CemeteryThreeMap from '../../../../components/CemeteryThreeMap';
 import {
   getDefaultCemeteryRoads,
   isCemeteryMaps,
@@ -243,13 +242,11 @@ export default function GraveMappingPage() {
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMapEditing, setIsMapEditing] = useState(false);
-  const [mapView, setMapView] = useState<'2d' | '3d'>('2d');
   const [isSaveDecisionOpen, setIsSaveDecisionOpen] = useState(false);
   const [isAddingPlot, setIsAddingPlot] = useState(false);
   const [isAddingRoad, setIsAddingRoad] = useState(false);
-  const [isResizingPlot, setIsResizingPlot] = useState(false);
-  const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectedGravePanelRef = useRef<HTMLElement>(null);
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [selectedPersonIndex, setSelectedPersonIndex] = useState(0);
   const [personDraft, setPersonDraft] = useState<GravePerson | null>(null);
@@ -658,12 +655,13 @@ export default function GraveMappingPage() {
 
   const visiblePlots = useMemo(() => {
     if (!activeMap) return [];
-    const normalizedSearch = search.trim().toLowerCase();
+    const normalizedSearch = search.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
     return activeMap.plots.filter(
       plot =>
         (statusFilter === 'all' || plot.status === statusFilter) &&
         (!normalizedSearch ||
           plot.label.toLowerCase().includes(normalizedSearch) ||
+          plot.id.toLowerCase().includes(normalizedSearch) ||
           plot.people.some(person => person.name.toLowerCase().includes(normalizedSearch)) ||
           plot.name.toLowerCase().includes(normalizedSearch)),
     );
@@ -879,8 +877,6 @@ export default function GraveMappingPage() {
     );
     setSelectedPlotId(null);
   };
-
-  const deleteEmptyGrave = (plot: GravePlot) => deleteEmptyGraves([plot.id]);
 
   const updatePlotStatus = (plotId: string, status: GravePlotStatus) => {
     if (!activeMap) return;
@@ -1115,25 +1111,37 @@ export default function GraveMappingPage() {
 
   const findGrave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const query = search.trim().toLowerCase();
+    const query = search.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
     if (!query) {
       setSearchError('Enter a grave label or name to search.');
       return;
     }
 
     const match =
-      visiblePlots.find(plot => plot.label.toLowerCase() === query) ??
       visiblePlots.find(plot =>
-        plot.people.some(person => person.name.toLowerCase() === query),
+        plot.label.toLocaleLowerCase() === query || plot.id.toLocaleLowerCase() === query,
       ) ??
-      visiblePlots[0];
+      visiblePlots.find(plot =>
+        plot.people.some(person => person.name.toLocaleLowerCase() === query),
+      ) ??
+      visiblePlots.find(plot =>
+        plot.label.toLocaleLowerCase().includes(query) ||
+        plot.id.toLocaleLowerCase().includes(query) ||
+        plot.name.toLocaleLowerCase().includes(query) ||
+        plot.people.some(person => person.name.toLocaleLowerCase().includes(query)),
+      );
     if (!match) {
       setSearchError('No graves match your search.');
       return;
     }
     setSearchError('');
     selectPlot(match);
+    const matchedPersonIndex = match.people.findIndex(person =>
+      person.name.toLocaleLowerCase().includes(query),
+    );
+    setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
     setIsSearchOpen(false);
+    selectedGravePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   if (!storageReady) {
@@ -1331,14 +1339,6 @@ export default function GraveMappingPage() {
               </div>
               <p>{activeMap.name} · Search a grave, then explore the floorplan.</p>
             </div>
-            <button
-              type="button"
-              className={mapView === '3d' ? styles.primaryButton : styles.secondaryButton}
-              disabled={isMapEditing}
-              onClick={() => setMapView(current => current === '2d' ? '3d' : '2d')}
-            >
-              {mapView === '2d' ? 'Open 3D Editor' : 'Return to 2D Map'}
-            </button>
             <label className={styles.statusFilterLabel}>
               <span>Show</span>
               <select
@@ -1357,148 +1357,6 @@ export default function GraveMappingPage() {
               </select>
             </label>
           </div>
-          {mapView === '3d' ? (
-            <CemeteryThreeMap
-              rows={5}
-              columns={8}
-              height={650}
-              editable
-              isEditing={isMapEditing}
-              isAddingPlot={isAddingPlot}
-              isAddingRoad={isAddingRoad}
-              isResizingPlot={isResizingPlot}
-              canUndo={undoRedoAvailability.canUndo}
-              canRedo={undoRedoAvailability.canRedo}
-              selectedPlotId={selectedPlot?.id ?? null}
-              selectedRoadId={selectedRoadId}
-              cemeteryPlots={activeMap.plots}
-              roads={activeMap.roads ?? getDefaultCemeteryRoads()}
-              mapWidth={MAP_WIDTH}
-              mapHeight={MAP_HEIGHT}
-              onToggleEditing={isMapEditing ? requestFinishMapEditing : enterMapEditing}
-              onSaveChanges={saveMapEdits}
-              onDiscardChanges={discardMapEdits}
-              onUndo={undoMapEdit}
-              onRedo={redoMapEdit}
-              onDeleteSelected={() => {
-                if (selectedPlot) deleteEmptyGrave(selectedPlot);
-              }}
-              onToggleAddingPlot={() => {
-                setIsAddingRoad(false);
-                setIsResizingPlot(false);
-                setIsAddingPlot(current => !current);
-              }}
-              onToggleAddingRoad={() => {
-                setIsAddingPlot(false);
-                setIsResizingPlot(false);
-                setIsAddingRoad(current => !current);
-              }}
-              onSelectTool={() => {
-                setIsAddingPlot(false);
-                setIsAddingRoad(false);
-                setIsResizingPlot(false);
-              }}
-              onToggleResizingPlot={() => {
-                setIsAddingPlot(false);
-                setIsAddingRoad(false);
-                setIsResizingPlot(current => !current);
-              }}
-              onPlotResize={(plot, width, height) => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot?.position) return;
-                updatePlotPosition(mappedPlot.id, {
-                  ...mappedPlot.position,
-                  width: Math.max(8, width),
-                  height: Math.max(8, height),
-                });
-              }}
-              onPlotThicknessChange={(plot, thickness) => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot?.position) return;
-                updatePlotPosition(mappedPlot.id, {
-                  ...mappedPlot.position,
-                  thickness: Math.max(0.1, Math.min(10, thickness)),
-                });
-              }}
-              onAddGraveRelative={(plot, direction) => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot?.position) return;
-                const current = mappedPlot.position;
-                const thickness = current.thickness ?? 0.18;
-                const currentElevation = current.elevation ?? 0;
-                const candidate: PlotPosition = {
-                  ...current,
-                  elevation: direction === 'top'
-                    ? currentElevation + thickness + 0.02
-                    : Math.max(0, currentElevation - thickness - 0.02),
-                  thickness,
-                };
-                addGraveAtPosition(candidate);
-              }}
-              onRotatePlot={(plot, degrees) => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot?.position) return;
-                const rotation = mappedPlot.position.rotation ?? 0;
-                updatePlotPosition(mappedPlot.id, {
-                  ...mappedPlot.position,
-                  rotation: (rotation + degrees + 360) % 360,
-                });
-              }}
-              onRenamePlot={plot => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot) return;
-                const label = window.prompt('Grave label', mappedPlot.label);
-                if (label?.trim()) renamePlot(mappedPlot.id, label.trim());
-              }}
-              onReorderPlot={(plot, direction) => reorderPlot(plot.id, direction)}
-              onAddRoad={(startX, startY, endX, endY) => {
-                addRoad(
-                  { x: Math.max(0, Math.min(MAP_WIDTH, startX)), y: Math.max(0, Math.min(MAP_HEIGHT, startY)) },
-                  { x: Math.max(0, Math.min(MAP_WIDTH, endX)), y: Math.max(0, Math.min(MAP_HEIGHT, endY)) },
-                );
-              }}
-              onRoadSelect={setSelectedRoadId}
-              onDeleteRoad={roadId => {
-                updateRoads((activeMap.roads ?? getDefaultCemeteryRoads()).filter(road => road.id !== roadId));
-                setSelectedRoadId(null);
-              }}
-              onRoadWidthChange={(roadId, width) => {
-                updateRoads((activeMap.roads ?? getDefaultCemeteryRoads()).map(road =>
-                  road.id === roadId ? { ...road, width: Math.max(4, Math.min(60, width)) } : road,
-                ));
-              }}
-              onReorderRoad={reorderRoad}
-              onGroundClick={(x, z) => {
-                if (!isAddingPlot) return;
-                const mappedX = ((x / 40 + 0.5) * MAP_WIDTH);
-                const mappedY = ((z / 36 + 0.5) * MAP_HEIGHT);
-                addGraveAtPosition({
-                  x: Math.max(0, Math.min(MAP_WIDTH - 32, mappedX - 16)),
-                  y: Math.max(0, Math.min(MAP_HEIGHT - 25, mappedY - 12.5)),
-                  width: 32,
-                  height: 25,
-                });
-              }}
-              onPlotSelect={plot => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (mappedPlot) selectPlot(mappedPlot);
-              }}
-              onPlotPositionChange={(plot, x, z) => {
-                const mappedPlot = activeMap.plots.find(item => item.id === plot.id);
-                if (!mappedPlot) return;
-                updatePlotPosition(mappedPlot.id, {
-                  ...(mappedPlot.position ?? {
-                    x: 0,
-                    y: 0,
-                    width: 32,
-                    height: 25,
-                  }),
-                  x: Math.max(0, Math.min(MAP_WIDTH - (mappedPlot.position?.width ?? 32), ((x / 40 + 0.5) * MAP_WIDTH) - (mappedPlot.position?.width ?? 32) / 2)),
-                  y: Math.max(0, Math.min(MAP_HEIGHT - (mappedPlot.position?.height ?? 25), ((z / 36 + 0.5) * MAP_HEIGHT) - (mappedPlot.position?.height ?? 25) / 2)),
-                });
-              }}
-            />
-          ) : (
           <CemeteryVectorMap
             key={activeMap.id}
             cemeteryName={activeMap.name}
@@ -1616,7 +1474,6 @@ export default function GraveMappingPage() {
               </div>
             }
           />
-          )}
           <div className={styles.mapFooter}>
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendAvailable}`} /> Available</span>
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendOccupied}`} /> Occupied</span>
@@ -1627,7 +1484,7 @@ export default function GraveMappingPage() {
           </div>
         </div>
 
-        <aside className={styles.plotPanel}>
+        <aside ref={selectedGravePanelRef} className={styles.plotPanel}>
           <section className={styles.selectedGrave} aria-live="polite">
             {selectedPlot ? (
               <>

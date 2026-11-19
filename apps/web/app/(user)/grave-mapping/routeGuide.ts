@@ -6,6 +6,7 @@ export interface MapPoint {
 }
 
 export interface WalkingRoute {
+  startConnectorPoints: MapPoint[];
   roadPoints: MapPoint[];
   gapPoints: MapPoint[];
   directions: string[];
@@ -18,7 +19,6 @@ export interface RouteObstacle {
 
 export type WalkingRouteError =
   | 'no-roads'
-  | 'start-off-road'
   | 'grave-off-road'
   | 'roads-disconnected'
   | 'layout-too-complex'
@@ -255,6 +255,15 @@ function simplifyRoute(points: MapPoint[]): MapPoint[] {
   return result;
 }
 
+function getPathDistance(points: MapPoint[]): number {
+  return points.slice(1).reduce((distance, point, index) => {
+    const previous = points[index];
+    return previous
+      ? distance + Math.hypot(point.x - previous.x, point.y - previous.y)
+      : distance;
+  }, 0);
+}
+
 function getDirections(points: MapPoint[]): string[] {
   const headings: string[] = [];
   for (let index = 1; index < points.length; index += 1) {
@@ -282,11 +291,11 @@ function findGapPath(
   destination: MapPoint,
   roads: CemeteryRoad[],
   obstacles: RouteObstacle[],
-  destinationPlotId: string,
+  excludedPlotIds: ReadonlySet<string>,
   mapWidth: number,
   mapHeight: number,
 ): MapPoint[] | null {
-  const pathObstacles = obstacles.filter(obstacle => obstacle.id !== destinationPlotId);
+  const pathObstacles = obstacles.filter(obstacle => !excludedPlotIds.has(obstacle.id));
 
   for (const padding of [160, 320, 640]) {
     const minX = Math.max(0, Math.min(start.x, destination.x) - padding);
@@ -477,6 +486,36 @@ function findGapPath(
   return null;
 }
 
+function getContainingObstacleIds(point: MapPoint, obstacles: RouteObstacle[]): Set<string> {
+  return new Set(obstacles.flatMap(obstacle => {
+    const { x, y, width, height, rotation = 0 } = obstacle.position;
+    const radians = (rotation * Math.PI) / 180;
+    const dx = point.x - (x + width / 2);
+    const dy = point.y - (y + height / 2);
+    const localX = dx * Math.cos(radians) + dy * Math.sin(radians);
+    const localY = -dx * Math.sin(radians) + dy * Math.cos(radians);
+    return Math.abs(localX) <= width / 2 && Math.abs(localY) <= height / 2
+      ? [obstacle.id]
+      : [];
+  }));
+}
+
+function getDestinationObstacleIds(
+  destination: MapPoint,
+  destinationPlotId: string,
+  obstacles: RouteObstacle[],
+): Set<string> {
+  const destinationIndex = obstacles.findIndex(obstacle => obstacle.id === destinationPlotId);
+  // Plots render in array order; only overlapping plots beneath the destination are passable.
+  const underlyingObstacles = destinationIndex < 0
+    ? []
+    : obstacles.slice(0, destinationIndex + 1);
+  return new Set([
+    ...getContainingObstacleIds(destination, underlyingObstacles),
+    destinationPlotId,
+  ]);
+}
+
 export function findWalkingRoute(
   roads: CemeteryRoad[],
   start: MapPoint,
@@ -488,10 +527,52 @@ export function findWalkingRoute(
   const segments = createSegments(roads);
   if (!segments.length) return { error: 'no-roads' };
 
-  const startProjection = findProjection(start, segments, START_SNAP_DISTANCE);
-  if (!startProjection) return { error: 'start-off-road' };
+  const directPathPoints = findGapPath(
+    start,
+    destination,
+    roads,
+    obstacles,
+    new Set([
+      ...getContainingObstacleIds(start, obstacles),
+      ...getDestinationObstacleIds(destination, destinationPlotId, obstacles),
+    ]),
+    mapSize.width,
+    mapSize.height,
+  );
+  const directRoute: WalkingRoute | null = directPathPoints
+    ? {
+        startConnectorPoints: [start],
+        roadPoints: [],
+        gapPoints: directPathPoints,
+        directions: getDirections(directPathPoints),
+      }
+    : null;
+  const directDistance = directPathPoints ? getPathDistance(directPathPoints) : Infinity;
+
+  const startProjection = findProjection(start, segments, Number.POSITIVE_INFINITY);
+  if (!startProjection) {
+    return directRoute ? { route: directRoute } : { error: 'roads-disconnected' };
+  }
   const destinationProjection = findProjection(destination, segments, GRAVE_SNAP_DISTANCE);
-  if (!destinationProjection) return { error: 'grave-off-road' };
+  if (!destinationProjection) {
+    return directRoute ? { route: directRoute } : { error: 'grave-off-road' };
+  }
+
+  const startConnectorPoints = startProjection.distance < 1
+    ? [start]
+    : findGapPath(
+        start,
+        startProjection.point,
+        roads,
+        obstacles,
+        getContainingObstacleIds(start, obstacles),
+        mapSize.width,
+        mapSize.height,
+      );
+  if (!startConnectorPoints) {
+    return directRoute ? { route: directRoute } : { error: 'no-clear-path' };
+  }
+  const startConnectorDistance = getPathDistance(startConnectorPoints);
 
   startProjection.segment.splits.push(startProjection.t);
   const destinationAccessCandidates = new Map<string, Projection>();
@@ -621,7 +702,9 @@ export function findWalkingRoute(
       first.roadDistance + first.projection.distance - second.roadDistance - second.projection.distance,
     )
     .slice(0, MAX_GAP_ROUTE_CANDIDATES);
-  if (!reachableCandidates.length) return { error: 'roads-disconnected' };
+  if (!reachableCandidates.length) {
+    return directRoute ? { route: directRoute } : { error: 'roads-disconnected' };
+  }
 
   let bestRoute: { roadPoints: MapPoint[]; gapPoints: MapPoint[]; distance: number } | null = null;
   for (const candidate of reachableCandidates) {
@@ -646,29 +729,33 @@ export function findWalkingRoute(
       destination,
       roads,
       obstacles,
-      destinationPlotId,
+      getDestinationObstacleIds(destination, destinationPlotId, obstacles),
       mapSize.width,
       mapSize.height,
     );
     if (!gapPoints) continue;
-    const gapDistance = gapPoints.slice(1).reduce((total, point, index) => {
-      const previousPoint = gapPoints[index];
-      return previousPoint
-        ? total + Math.hypot(point.x - previousPoint.x, point.y - previousPoint.y)
-        : total;
-    }, 0);
-    const distance = candidate.roadDistance + gapDistance;
+    const distance = startConnectorDistance
+      + candidate.roadDistance
+      + getPathDistance(gapPoints);
     if (!bestRoute || distance < bestRoute.distance) {
       bestRoute = { roadPoints, gapPoints, distance };
     }
   }
-  if (!bestRoute) return { error: 'no-clear-path' };
+  if (!bestRoute) return directRoute ? { route: directRoute } : { error: 'no-clear-path' };
+  if (directRoute && directDistance < bestRoute.distance) {
+    return { route: directRoute };
+  }
 
   return {
     route: {
+      startConnectorPoints,
       roadPoints: bestRoute.roadPoints,
       gapPoints: bestRoute.gapPoints,
-      directions: getDirections([...bestRoute.roadPoints, ...bestRoute.gapPoints.slice(1)]),
+      directions: getDirections([
+        ...startConnectorPoints,
+        ...bestRoute.roadPoints.slice(1),
+        ...bestRoute.gapPoints.slice(1),
+      ]),
     },
   };
 }

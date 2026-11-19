@@ -70,11 +70,7 @@
   vector-effect: non-scaling-stroke;
 }
 
-.routePath {
-  stroke: #ea580c;
-  stroke-width: 5px;
-}
-
+.routePath,
 .routeConnector {
   stroke: #fff;
   stroke-width: 4px;
@@ -91,9 +87,22 @@
   max-inline-size: 24px;
   min-block-size: 24px;
   max-block-size: 24px;
-  pointer-events: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
   filter: drop-shadow(0 3px 5px rgba(30, 12, 12, 0.42));
   transform-origin: center;
+}
+
+.routeStartMarker:active {
+  cursor: grabbing;
+}
+
+.routeStartMarker:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 3px;
 }
 
 .routeStartIcon {
@@ -109,53 +118,137 @@
   top: 14px;
   left: 14px;
   display: grid;
-  width: min(340px, calc(100% - 28px));
-  gap: 8px;
-  padding: 13px;
-  border: 1px solid rgba(29, 49, 39, 0.18);
-  border-radius: 12px;
-  background: rgba(250, 252, 248, 0.96);
-  box-shadow: 0 8px 24px rgba(22, 35, 27, 0.2);
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 28px));
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(29, 49, 39, 0.14);
+  border-radius: 16px;
+  background: rgba(250, 252, 248, 0.98);
+  box-shadow: 0 12px 30px rgba(22, 35, 27, 0.22);
   color: #21362c;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(12px);
 }
 
 .routeGuideHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+}
+
+.routeGuideHeading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.routeGuideIcon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: #e5f1e9;
+  color: #1d5e4d;
+}
+
+.routeGuideIcon svg {
+  width: 23px;
+  height: 23px;
+  overflow: visible;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 
 .routeEyebrow {
   color: #5a7867;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.11em;
 }
 
 .routeGuide h2 {
-  margin: 2px 0 0;
-  font-size: 15px;
+  margin: 3px 0 0;
+  font-size: 16px;
+  font-weight: 750;
   line-height: 1.2;
 }
 
+.routeCloseButton {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 1px solid #d8e2da;
+  border-radius: 10px;
+  background: #fff;
+  color: #53665b;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.routeCloseButton svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.routeCloseButton:hover {
+  border-color: #b7cfc0;
+  background: #edf5ef;
+  color: #174e3e;
+}
+
+.routeCloseButton:focus-visible {
+  outline: 3px solid #e1ad32;
+  outline-offset: 2px;
+}
+
+.routeGuideContent {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
 .routeStartButton {
+  display: inline-flex;
   flex: 0 0 auto;
-  min-height: 34px;
-  padding: 0 11px;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #1d5e4d;
   color: #fff;
   cursor: pointer;
   font: inherit;
   font-size: 12px;
   font-weight: 700;
+  transition: background 0.16s ease, transform 0.16s ease;
+}
+
+.routeStartButton svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
 }
 
 .routeStartButton:hover {
   background: #154c3e;
+  transform: translateY(-1px);
 }
 
 .routeStartButton:focus-visible {
@@ -168,18 +261,6 @@
   color: #45594e;
   font-size: 12px;
   line-height: 1.45;
-}
-
-.routeDirections {
-  display: grid;
-  max-height: 108px;
-  gap: 4px;
-  overflow: auto;
-  margin: 0;
-  padding: 0 0 0 18px;
-  color: #31483b;
-  font-size: 11px;
-  line-height: 1.4;
 }
 
 .publicSelectedPlot {
@@ -274,6 +355,7 @@
   .routeGuide {
     top: 10px;
     left: 10px;
-    width: min(320px, calc(100% - 80px));
+    width: min(330px, calc(100% - 76px));
+    padding: 12px;
   }
 }

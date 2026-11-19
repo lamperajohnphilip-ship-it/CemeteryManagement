@@ -201,6 +201,7 @@ export default function MappingPage() {
     );
     setSelectedPlotId(match.id);
     setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
+    setIsDetailsOpen(true);
     setSearchError('');
     setIsSearchOpen(false);
   };
@@ -254,6 +255,7 @@ export default function MappingPage() {
                 zoom={zoom}
                 onZoomChange={setZoom}
                 onSelectPlot={selectPlot}
+                onCloseRouteGuide={() => setIsRouteGuideVisible(false)}
               />
               <div
                 className={styles.mapSearchOverlay}
@@ -331,15 +333,17 @@ export default function MappingPage() {
                 <button
                   type="button"
                   className={styles.routeToggleButton}
-                  aria-label={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
+                  aria-label={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
                   aria-pressed={isRouteGuideVisible}
-                  title={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
+                  title={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
                   onClick={() => setIsRouteGuideVisible(visible => !visible)}
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                    <circle cx="6" cy="19" r="2" />
-                    <circle cx="18" cy="5" r="2" />
-                    <path d="M8 19h5a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h5" />
+                    <path d="m1.5 22.5 4.2-13h8.1l4.2 13h-16.5Z" fill="currentColor" stroke="none" />
+                    <path d="m8.1 11.2-.5 1.6m-.7 2.1-.5 1.6m-.7 2.1-.4 1.2m5.9-8.6.1 1.7m.1 2.1.1 1.7m.1 2.1.1 1.2" stroke="#17130a" strokeLinecap="round" strokeWidth="1.2" />
+                    <path d="M16 1.2a5.2 5.2 0 0 0-5.2 5.2c0 3.8 5.2 9.2 5.2 9.2s5.2-5.4 5.2-9.2A5.2 5.2 0 0 0 16 1.2Z" fill="currentColor" stroke="#17130a" strokeWidth="1.2" />
+                    <circle cx="16" cy="6.4" r="2.4" fill="#17130a" stroke="none" />
+                    <circle cx="16" cy="6.4" r="1.2" fill="currentColor" stroke="none" />
                   </svg>
                 </button>
                 {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}

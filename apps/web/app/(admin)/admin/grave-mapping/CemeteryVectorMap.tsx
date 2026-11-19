@@ -1506,11 +1506,6 @@ export default function CemeteryVectorMap({
                         style={{
                           zIndex: layerIndex + 1,
                           transform: `translate(${-offset}px, ${-offset}px)`,
-                          boxShadow: `
-                            inset ${-2 * personStackScale}px ${-2 * personStackScale}px 0 rgba(22, 22, 20, 0.52),
-                            ${personStackScale}px ${2 * personStackScale}px 0 rgba(33, 33, 33, 0.65),
-                            ${2 * personStackScale}px ${4 * personStackScale}px ${3 * personStackScale}px rgba(28, 28, 28, 0.38)
-                          `,
                         }}
                       />
                     );
