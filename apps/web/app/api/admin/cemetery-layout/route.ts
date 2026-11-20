@@ -5,6 +5,7 @@ import {
   isCemeteryMapPayload,
   isCemeteryMaps,
   getDefaultCemeteryRoads,
+  normalizeLegacyCemeteryLandmarks,
   type CemeteryMap,
 } from '../../../../lib/cemetery-map';
 import { prisma } from '../../../../lib/prisma';
@@ -57,6 +58,13 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
         style: road.style,
         width: road.width,
         ...(road.surfaceOpacity === undefined ? {} : { surfaceOpacity: road.surfaceOpacity }),
+      })),
+      landmarks: (map.landmarks ?? []).map(landmark => ({
+        id: landmark.id,
+        type: landmark.type,
+        name: landmark.name,
+        x: landmark.x,
+        y: landmark.y,
       })),
       plots: map.plots.map(
         (plot): Prisma.InputJsonValue => ({
@@ -153,10 +161,11 @@ export async function GET() {
       select: { id: true, name: true, email: true },
     });
     const adminById = new Map(admins.map(admin => [admin.id, admin]));
+    const maps = normalizeLegacyCemeteryLandmarks(state?.draftData ?? null);
 
     return NextResponse.json({
       success: true,
-      maps: state?.draftData ?? null,
+      maps,
       updatedAt: state?.updatedAt.toISOString() ?? null,
       history: revisions.map(revision => ({
         id: revision.id,
@@ -226,11 +235,12 @@ export async function PUT(request: Request) {
           },
         });
         if (!revision) return { kind: 'not-found' as const };
-        if (!isCemeteryMaps(revision.snapshot)) {
+        const revisionMaps = normalizeLegacyCemeteryLandmarks(revision.snapshot);
+        if (!isCemeteryMaps(revisionMaps)) {
           throw new Error('Stored cemetery revision has an invalid format.');
         }
 
-        const snapshot = toMapSnapshot(normalizeRevisionMaps(revision.snapshot));
+        const snapshot = toMapSnapshot(normalizeRevisionMaps(revisionMaps));
         const updated = await transaction.cemeteryMapState.updateMany({
           where: { id: current.id, updatedAt: current.updatedAt },
           data: {
@@ -296,7 +306,6 @@ export async function PUT(request: Request) {
 
   if (
     !isSaveRequest(body) ||
-    !isCemeteryMapPayload(body.maps) ||
     (body.expectedUpdatedAt !== null && !Number.isFinite(Date.parse(body.expectedUpdatedAt)))
   ) {
     return NextResponse.json(
@@ -305,7 +314,15 @@ export async function PUT(request: Request) {
     );
   }
 
-  const snapshot = toMapSnapshot(body.maps);
+  const maps = normalizeLegacyCemeteryLandmarks(body.maps);
+  if (!isCemeteryMapPayload(maps)) {
+    return NextResponse.json(
+      { success: false, error: 'Cemetery map data has an invalid format.' },
+      { status: 400 },
+    );
+  }
+
+  const snapshot = toMapSnapshot(maps);
   try {
     const result = await prisma.$transaction(async transaction => {
       const current = await transaction.cemeteryMapState.findUnique({

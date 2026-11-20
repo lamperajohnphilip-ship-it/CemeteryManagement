@@ -8,7 +8,6 @@ interface CemeteryMapCanvasProps {
 	map: PublicCemeteryMap;
 	mapWidth: number;
 	mapHeight: number;
-	selectedPlotId: string | null;
 	visiblePlotIds: Set<string>;
 }
 
@@ -16,7 +15,6 @@ export default function CemeteryMapCanvas({
 	map,
 	mapWidth,
 	mapHeight,
-	selectedPlotId,
 	visiblePlotIds,
 }: CemeteryMapCanvasProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -152,14 +150,9 @@ export default function CemeteryMapCanvas({
 			}
 			context.fillStyle = plotGradient;
 			context.fillRect(-position.width / 2, -position.height / 2, position.width, position.height);
-			context.strokeStyle = plot.id === selectedPlotId ? '#70551b' : '#777a72';
-			context.lineWidth = plot.id === selectedPlotId ? 2 : 1;
+			context.strokeStyle = '#777a72';
+			context.lineWidth = 1;
 			context.strokeRect(-position.width / 2, -position.height / 2, position.width, position.height);
-			if (plot.id === selectedPlotId) {
-				context.strokeStyle = 'rgba(245, 208, 99, 0.9)';
-				context.lineWidth = 3;
-				context.strokeRect(-position.width / 2 - 2, -position.height / 2 - 2, position.width + 4, position.height + 4);
-			}
 			context.restore();
 		}
 
@@ -167,7 +160,7 @@ export default function CemeteryMapCanvas({
 			canvas.width = 0;
 			canvas.height = 0;
 		};
-	}, [map, mapHeight, mapWidth, selectedPlotId, visiblePlotIds]);
+	}, [map, mapHeight, mapWidth, visiblePlotIds]);
 
 	return (
 		<canvas

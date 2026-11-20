@@ -9,7 +9,17 @@ import {
   roadPath,
   type PlotPosition,
 } from './mapGeometry';
-import type { CemeteryRoad, GravePlotStatus } from '../../../../lib/cemetery-map';
+import type {
+  CemeteryLandmark,
+  CemeteryLandmarkType,
+  CemeteryRoad,
+  GravePlotStatus,
+} from '../../../../lib/cemetery-map';
+import {
+  CEMETERY_LANDMARK_TYPES,
+  CEMETERY_LANDMARK_TYPE_LABELS,
+} from '../../../../lib/cemetery-map';
+import CemeteryLandmarkIcon from '../../../../components/CemeteryLandmarkIcon';
 
 export interface VectorPlot {
   id: string;
@@ -69,6 +79,14 @@ interface RoadMoveStart {
   moved: boolean;
 }
 
+interface LandmarkMoveStart {
+  pointerId: number;
+  landmarkId: string;
+  startPoint: { x: number; y: number };
+  initialLandmark: CemeteryLandmark;
+  latestPoint: { x: number; y: number };
+}
+
 type RoadDirection = 'up' | 'right' | 'down' | 'left';
 
 interface RecentRoadBranch {
@@ -80,6 +98,7 @@ interface CemeteryVectorMapProps {
   cemeteryName: string;
   plots: VectorPlot[];
   roads: CemeteryRoad[];
+  landmarks: CemeteryLandmark[];
   visiblePlotIds: Set<string>;
   selectedPlotId: string | null;
   selectedPlotLabel: string | null;
@@ -91,6 +110,8 @@ interface CemeteryVectorMapProps {
   canRedo: boolean;
   isAddingPlot: boolean;
   isAddingRoad: boolean;
+  isAddingLandmark: boolean;
+  landmarkType: CemeteryLandmarkType;
   onSelectPlot: (plot: VectorPlot) => void;
   onRenamePlot: (plotId: string, label: string) => void;
   onPlotPositionChange: (plotId: string, position: PlotPosition) => void;
@@ -99,11 +120,13 @@ interface CemeteryVectorMapProps {
   onReorderPlot: (plotId: string, direction: 'front' | 'back') => void;
   onAddPlot: (position: PlotPosition) => void;
   onRoadsChange: (roads: CemeteryRoad[]) => void;
+  onLandmarksChange: (landmarks: CemeteryLandmark[]) => void;
   onReorderRoad: (roadId: string, direction: 'front' | 'back') => void;
   onAddRoad: (
     start: { x: number; y: number },
     end: { x: number; y: number },
   ) => string | undefined;
+  onAddLandmark: (type: CemeteryLandmarkType, point: { x: number; y: number }) => string | undefined;
   onDeleteSelectedPlots: (plotIds: string[]) => void;
   onToggleEditing: () => void;
   onSaveChanges: () => void;
@@ -113,6 +136,8 @@ interface CemeteryVectorMapProps {
   onRedo: () => void;
   onToggleAddingPlot: () => void;
   onToggleAddingRoad: () => void;
+  onToggleAddingLandmark: () => void;
+  onLandmarkTypeChange: (type: CemeteryLandmarkType) => void;
   onSelectTool: () => void;
   mapOverlay?: ReactNode;
   groundWidth?: number;
@@ -205,6 +230,7 @@ export default function CemeteryVectorMap({
   cemeteryName,
   plots,
   roads,
+  landmarks,
   visiblePlotIds,
   selectedPlotId,
   selectedPlotLabel,
@@ -216,6 +242,8 @@ export default function CemeteryVectorMap({
   canRedo,
   isAddingPlot,
   isAddingRoad,
+  isAddingLandmark,
+  landmarkType,
   onSelectPlot,
   onRenamePlot,
   onPlotPositionChange,
@@ -224,8 +252,10 @@ export default function CemeteryVectorMap({
   onReorderPlot,
   onAddPlot,
   onRoadsChange,
+  onLandmarksChange,
   onReorderRoad,
   onAddRoad,
+  onAddLandmark,
   onDeleteSelectedPlots,
   onToggleEditing,
   onSaveChanges,
@@ -235,6 +265,8 @@ export default function CemeteryVectorMap({
   onRedo,
   onToggleAddingPlot,
   onToggleAddingRoad,
+  onToggleAddingLandmark,
+  onLandmarkTypeChange,
   onSelectTool,
   mapOverlay,
   groundWidth = MAP_WIDTH,
@@ -253,19 +285,23 @@ export default function CemeteryVectorMap({
     if (direction === 'right') {
       const nextWidth = Math.max(MAP_WIDTH, mapWidth - shrink);
       return plots.every(plot => !plot.position || plot.position.x + plot.position.width <= nextWidth)
-        && roads.every(road => road.points.every(point => point.x <= nextWidth));
+        && roads.every(road => road.points.every(point => point.x <= nextWidth))
+        && landmarks.every(landmark => landmark.x <= nextWidth);
     }
     if (direction === 'bottom') {
       const nextHeight = Math.max(MAP_HEIGHT, mapHeight - shrink);
       return plots.every(plot => !plot.position || plot.position.y + plot.position.height <= nextHeight)
-        && roads.every(road => road.points.every(point => point.y <= nextHeight));
+        && roads.every(road => road.points.every(point => point.y <= nextHeight))
+        && landmarks.every(landmark => landmark.y <= nextHeight);
     }
     if (direction === 'left') {
       return plots.every(plot => !plot.position || plot.position.x >= shrink)
-        && roads.every(road => road.points.every(point => point.x >= shrink));
+        && roads.every(road => road.points.every(point => point.x >= shrink))
+        && landmarks.every(landmark => landmark.x >= shrink);
     }
     return plots.every(plot => !plot.position || plot.position.y >= shrink)
-      && roads.every(road => road.points.every(point => point.y >= shrink));
+      && roads.every(road => road.points.every(point => point.y >= shrink))
+      && landmarks.every(landmark => landmark.y >= shrink);
   };
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -275,6 +311,7 @@ export default function CemeteryVectorMap({
   const plotEditStartRef = useRef<PlotEditStart | null>(null);
   const roadPointEditRef = useRef<RoadPointEditStart | null>(null);
   const roadMoveRef = useRef<RoadMoveStart | null>(null);
+  const landmarkMoveRef = useRef<LandmarkMoveStart | null>(null);
   const [previewPositions, setPreviewPositions] = useState<Record<string, PlotPosition>>({});
   const [selectedPlotIds, setSelectedPlotIds] = useState<Set<string>>(new Set());
   const [editingPlotLabelId, setEditingPlotLabelId] = useState<string | null>(null);
@@ -282,6 +319,9 @@ export default function CemeteryVectorMap({
   const [plotLabelError, setPlotLabelError] = useState('');
   const [previewRoads, setPreviewRoads] = useState<CemeteryRoad[] | null>(null);
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
+  const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
+  const [previewLandmarks, setPreviewLandmarks] = useState<CemeteryLandmark[] | null>(null);
+  const [landmarkNameDraft, setLandmarkNameDraft] = useState('');
   const [selectedRoadPointIndex, setSelectedRoadPointIndex] = useState<number | null>(null);
   const [recentRoadBranch, setRecentRoadBranch] = useState<RecentRoadBranch | null>(null);
   const [roadPlacementStart, setRoadPlacementStart] = useState<{ x: number; y: number } | null>(null);
@@ -435,6 +475,7 @@ export default function CemeteryVectorMap({
 
   const selectRoad = (roadId: string, pointIndex: number | null = null) => {
     setSelectedRoadId(roadId);
+    setSelectedLandmarkId(null);
     setSelectedRoadPointIndex(pointIndex);
     setRecentRoadBranch(current =>
       current && roadId !== current.sourceRoadId && roadId !== current.branchRoadId
@@ -663,7 +704,12 @@ export default function CemeteryVectorMap({
   };
 
   const displayedRoads = previewRoads ?? roads;
+  const displayedLandmarks = previewLandmarks ?? landmarks;
   const selectedRoad = roads.find(road => road.id === selectedRoadId);
+  const selectedLandmark = landmarks.find(landmark => landmark.id === selectedLandmarkId);
+  useEffect(() => {
+    setLandmarkNameDraft(selectedLandmark?.name ?? '');
+  }, [selectedLandmark?.id, selectedLandmark?.name]);
   const selectedRoadIndex = selectedRoad
     ? roads.findIndex(road => road.id === selectedRoad.id)
     : -1;
@@ -785,7 +831,7 @@ export default function CemeteryVectorMap({
     position: PlotPosition,
   ) => {
     if (event.ctrlKey || event.metaKey) {
-      if (!isEditing || isAddingPlot || isAddingRoad || isResizingPlot || event.button !== 0) return;
+      if (!isEditing || isAddingPlot || isAddingRoad || isAddingLandmark || isResizingPlot || event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
       setSelectedPlotIds(current => {
@@ -796,6 +842,7 @@ export default function CemeteryVectorMap({
         return next;
       });
       setSelectedRoadId(null);
+      setSelectedLandmarkId(null);
       setRecentRoadBranch(null);
       onSelectPlot(plot);
       return;
@@ -809,6 +856,7 @@ export default function CemeteryVectorMap({
       !isEditing ||
       isAddingPlot ||
       isAddingRoad ||
+      isAddingLandmark ||
       (event.target instanceof Element && event.target.closest('[data-grave-label-control]')) ||
       (isResizeHandle && !isResizingPlot) ||
       event.button !== 0
@@ -818,6 +866,8 @@ export default function CemeteryVectorMap({
 
     event.preventDefault();
     event.stopPropagation();
+    setSelectedLandmarkId(null);
+    setSelectedRoadId(null);
     const target = event.target;
     const resizeCornerElement =
       target instanceof Element
@@ -1154,10 +1204,71 @@ export default function CemeteryVectorMap({
     }, mapWidth, mapHeight));
   }, [mapHeight, mapWidth, viewportSize.height, viewportSize.width]);
 
+  const handleLandmarkPointerDown = (
+    event: PointerEvent<HTMLButtonElement>,
+    landmark: CemeteryLandmark,
+  ) => {
+    if (isAddingLandmark || !isEditing || isSaveDecisionOpen || event.button !== 0) {
+      event.stopPropagation();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedLandmarkId(landmark.id);
+    setSelectedRoadId(null);
+    const point = getMapPoint(event.clientX, event.clientY);
+    if (!point) return;
+    landmarkMoveRef.current = {
+      pointerId: event.pointerId,
+      landmarkId: landmark.id,
+      startPoint: point,
+      initialLandmark: landmark,
+      latestPoint: { x: landmark.x, y: landmark.y },
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleLandmarkPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const move = landmarkMoveRef.current;
+    if (!move || move.pointerId !== event.pointerId) return;
+    const point = getMapPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const landmark = {
+      ...move.initialLandmark,
+      x: Math.max(0, Math.min(mapWidth, move.initialLandmark.x + point.x - move.startPoint.x)),
+      y: Math.max(0, Math.min(mapHeight, move.initialLandmark.y + point.y - move.startPoint.y)),
+    };
+    move.latestPoint = { x: landmark.x, y: landmark.y };
+    setPreviewLandmarks(landmarks.map(current =>
+      current.id === landmark.id ? landmark : current,
+    ));
+  };
+
+  const handleLandmarkPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+    const move = landmarkMoveRef.current;
+    if (!move || move.pointerId !== event.pointerId) return;
+    landmarkMoveRef.current = null;
+    setPreviewLandmarks(null);
+    if (
+      move.latestPoint.x !== move.initialLandmark.x ||
+      move.latestPoint.y !== move.initialLandmark.y
+    ) {
+      onLandmarksChange(landmarks.map(landmark =>
+        landmark.id === move.landmarkId
+          ? { ...landmark, ...move.latestPoint }
+          : landmark,
+      ));
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target;
     if (
       !isAddingRoad &&
+      !isAddingLandmark &&
       target instanceof Element &&
       target.closest('[data-map-plot]')
     ) return;
@@ -1209,6 +1320,16 @@ export default function CemeteryVectorMap({
           width,
           height,
         });
+      }
+    }
+    if (isAddingLandmark && !drag.moved) {
+      const point = getMapPoint(event.clientX, event.clientY);
+      if (point) {
+        const id = onAddLandmark(landmarkType, {
+          x: Math.max(0, Math.min(mapWidth, point.x)),
+          y: Math.max(0, Math.min(mapHeight, point.y)),
+        });
+        if (id) setSelectedLandmarkId(id);
       }
     }
     handleRoadPlacement(event, drag);
@@ -1316,7 +1437,7 @@ export default function CemeteryVectorMap({
       >
         <div
           ref={mapRef}
-          className={`${styles.map} ${isAddingPlot ? styles.placingPlot : ''}`}
+          className={`${styles.map} ${isAddingPlot ? styles.placingPlot : ''} ${isAddingLandmark ? styles.placingLandmark : ''}`}
           role="group"
           aria-label={`${cemeteryName} cemetery map`}
           tabIndex={-1}
@@ -1375,7 +1496,39 @@ export default function CemeteryVectorMap({
               </svg>
             </div>
 
-            {isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isResizingPlot && (
+            <div className={styles.landmarkLayer} aria-label="Cemetery landmarks">
+              {displayedLandmarks.map(landmark => (
+                <button
+                  key={landmark.id}
+                  type="button"
+                  className={`${styles.landmarkMarker} ${selectedLandmarkId === landmark.id ? styles.landmarkMarkerSelected : ''}`}
+                  style={{
+                    left: `${(landmark.x / mapWidth) * 100}%`,
+                    top: `${(landmark.y / mapHeight) * 100}%`,
+                    zIndex: selectedLandmarkId === landmark.id ? 1100 : 900,
+                  }}
+                  aria-label={`${landmark.name}, ${landmark.type}`}
+                  title={`${landmark.name} (${landmark.type})`}
+                  aria-pressed={selectedLandmarkId === landmark.id}
+                  data-map-landmark
+                  onPointerDown={event => handleLandmarkPointerDown(event, landmark)}
+                  onPointerMove={handleLandmarkPointerMove}
+                  onPointerUp={handleLandmarkPointerUp}
+                  onPointerCancel={handleLandmarkPointerUp}
+                  onClick={event => {
+                    event.stopPropagation();
+                    setSelectedLandmarkId(landmark.id);
+                    setSelectedRoadId(null);
+                  }}
+                >
+                  <span className={styles.landmarkBadge} aria-hidden="true">
+                    <CemeteryLandmarkIcon type={landmark.type} />
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isAddingLandmark && !isResizingPlot && (
               <svg
                 className={styles.roadEditOverlay}
                 viewBox={`0 0 ${mapWidth} ${mapHeight}`}
@@ -1767,36 +1920,41 @@ export default function CemeteryVectorMap({
                   <span className={styles.paletteDivider} aria-hidden="true" />
                   <button
                     type="button"
-                    className={`${styles.iconTool} ${!isAddingPlot && !isAddingRoad && !isResizingPlot && !isGroundAdjusterOpen ? styles.iconToolActive : ''}`}
+                    className={`${styles.iconTool} ${!isAddingPlot && !isAddingRoad && !isAddingLandmark && !isResizingPlot && !isGroundAdjusterOpen ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setIsResizingPlot(false);
                       setIsGroundAdjusterOpen(false);
                       onSelectTool();
                     }}
                     aria-label="Select and move"
-                    aria-pressed={!isAddingPlot && !isAddingRoad && !isResizingPlot && !isGroundAdjusterOpen}
+                    aria-pressed={!isAddingPlot && !isAddingRoad && !isAddingLandmark && !isResizingPlot && !isGroundAdjusterOpen}
                     title="Select and move (V); use arrow keys to nudge the selected grave, Shift+Arrow for 10px"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 3 12 11-5 .6 2.4 5.2-2.4 1.1-2.5-5.2L6 19 5 3Z" /></svg>
                   </button>
                   <button
                     type="button"
-                    className={`${styles.iconTool} ${styles.eraseTool} ${selectedRoad || deletableSelectedPlots.length ? styles.iconToolReady : ''}`}
+                    className={`${styles.iconTool} ${styles.eraseTool} ${selectedRoad || selectedLandmark || deletableSelectedPlots.length ? styles.iconToolReady : ''}`}
                     onClick={() => {
                       if (selectedRoad) {
                         onRoadsChange(roads.filter(road => road.id !== selectedRoad.id));
                         setSelectedRoadId(null);
                         setRecentRoadBranch(null);
+                      } else if (selectedLandmark) {
+                        onLandmarksChange(landmarks.filter(landmark => landmark.id !== selectedLandmark.id));
+                        setSelectedLandmarkId(null);
                       } else if (deletableSelectedPlots.length) {
                         onDeleteSelectedPlots(deletableSelectedPlots.map(plot => plot.id));
                         setSelectedPlotIds(new Set());
                       }
                     }}
-                    disabled={!selectedRoad && !deletableSelectedPlots.length}
+                    disabled={!selectedRoad && !selectedLandmark && !deletableSelectedPlots.length}
                     aria-label={hasMultipleSelectedPlots ? `Delete ${deletableSelectedPlots.length} selected graves` : 'Erase selected item'}
                     title={
                       selectedRoad
                         ? 'Delete selected road'
+                        : selectedLandmark
+                          ? `Delete ${selectedLandmark.name}`
                         : hasMultipleSelectedPlots
                           ? `Delete ${deletableSelectedPlots.length} selected empty graves`
                           : selectedPlotId
@@ -1824,6 +1982,22 @@ export default function CemeteryVectorMap({
                     disabled={!isAddingRoad && roads.length >= 200}
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 17 12-12 3 3L7 20l-4 1 1-4Z" /><path d="m14.5 6.5 3 3M3 22h18" /></svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.iconTool} ${isAddingLandmark ? styles.iconToolActive : ''}`}
+                    onClick={() => {
+                      setIsResizingPlot(false);
+                      setIsGroundAdjusterOpen(false);
+                      setSelectedRoadId(null);
+                      onToggleAddingLandmark();
+                    }}
+                    aria-pressed={isAddingLandmark}
+                    aria-label={isAddingLandmark ? 'Cancel adding landmark' : 'Add landmark'}
+                    title="Place landmark"
+                    disabled={!isAddingLandmark && landmarks.length >= 500}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z" /><circle cx="12" cy="9" r="2.5" /></svg>
                   </button>
                   <button
                     type="button"
@@ -1895,7 +2069,29 @@ export default function CemeteryVectorMap({
                     </button>
                   </div>
                 </div>
-                {selectedRoad && !isAddingRoad && !isAddingPlot && !isResizingPlot && (
+                {isAddingLandmark && (
+                  <div className={`${styles.toolInspector} ${styles.landmarkInspector}`}>
+                    <label>
+                      <span className={styles.toolInspectorLabel}>LANDMARK TYPE</span>
+                      <select
+                        value={landmarkType}
+                        onChange={event => {
+                          const type = CEMETERY_LANDMARK_TYPES.find(
+                            option => option === event.currentTarget.value,
+                          );
+                          if (type) onLandmarkTypeChange(type);
+                        }}
+                        aria-label="Landmark category"
+                      >
+                        {CEMETERY_LANDMARK_TYPES.map(type => (
+                          <option key={type} value={type}>{CEMETERY_LANDMARK_TYPE_LABELS[type]}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className={styles.inspectorHint}>Click the map to place a marker.</span>
+                  </div>
+                )}
+                {selectedRoad && !isAddingRoad && !isAddingPlot && !isAddingLandmark && !isResizingPlot && (
                   <div className={styles.toolInspector}>
                     <button
                       type="button"
@@ -1991,7 +2187,37 @@ export default function CemeteryVectorMap({
                     </label>
                   </div>
                 )}
-                {selectedPlot && selectedPlotPosition && !selectedRoad && !isAddingRoad && !isAddingPlot && !isResizingPlot && (
+                {selectedLandmark && !selectedRoad && !isAddingLandmark && !isAddingRoad && !isAddingPlot && !isResizingPlot && (
+                  <div className={`${styles.toolInspector} ${styles.landmarkInspector}`}>
+                    <label>
+                      <span className={styles.toolInspectorLabel}>LOCATION NAME</span>
+                      <input
+                        type="text"
+                        value={landmarkNameDraft}
+                        aria-label="Landmark name"
+                        maxLength={80}
+                        onChange={event => setLandmarkNameDraft(event.currentTarget.value)}
+                        onBlur={() => {
+                          const name = landmarkNameDraft.trim();
+                          if (!name) {
+                            setLandmarkNameDraft(selectedLandmark.name);
+                            return;
+                          }
+                          if (name !== selectedLandmark.name) {
+                            onLandmarksChange(landmarks.map(landmark =>
+                              landmark.id === selectedLandmark.id ? { ...landmark, name } : landmark,
+                            ));
+                          }
+                        }}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                    <span className={styles.inspectorHint}>Drag the marker to move it. Use Erase to remove it.</span>
+                  </div>
+                )}
+                {selectedPlot && selectedPlotPosition && !selectedRoad && !selectedLandmark && !isAddingRoad && !isAddingPlot && !isAddingLandmark && !isResizingPlot && (
                   <div className={`${styles.toolInspector} ${styles.plotInspector}`}>
                     <div className={styles.plotInspectorHeader}>
                       <span>GRAVE SIZE</span>

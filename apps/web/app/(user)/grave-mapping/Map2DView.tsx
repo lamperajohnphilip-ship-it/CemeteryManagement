@@ -9,6 +9,7 @@ import {
 import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.module.css';
 import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
 import CemeteryMapCanvas from '../../../components/CemeteryMapCanvas';
+import CemeteryLandmarkIcon from '../../../components/CemeteryLandmarkIcon';
 import styles from './Map2DView.module.css';
 import { findWalkingRoute, type MapPoint, type RouteObstacle, type WalkingRoute, type WalkingRouteError } from './routeGuide';
 
@@ -19,6 +20,7 @@ interface Map2DViewProps {
   map: PublicCemeteryMap;
   selectedPlotId: string | null;
   visiblePlotIds: Set<string>;
+  focusPlotId: string | null;
   isRouteGuideVisible: boolean;
   zoom: number;
   onZoomChange: (zoom: number) => void;
@@ -142,7 +144,7 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
       <div className={mapStyles.plotFrame} style={plotFrameStyle}>
         <button
           type="button"
-          className={styles.plotHitTarget}
+          className={`${styles.plotHitTarget} ${isSelected ? styles.selectedPlotHitTarget : ''}`}
           aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
           aria-pressed={isSelected}
           title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
@@ -210,6 +212,7 @@ export default function Map2DView({
   map,
   selectedPlotId,
   visiblePlotIds,
+  focusPlotId,
   isRouteGuideVisible,
   zoom,
   onZoomChange,
@@ -220,6 +223,7 @@ export default function Map2DView({
   const mapContentRef = useRef<HTMLDivElement>(null);
   const panStartRef = useRef<PanStart | null>(null);
   const didPanRef = useRef(false);
+  const focusedSharedPlotRef = useRef<string | null>(null);
   const pendingPanRef = useRef<PanPosition>({ x: 0, y: 0 });
   const pendingZoomRef = useRef(zoom);
   const pinchStartRef = useRef<PinchStart | null>(null);
@@ -309,6 +313,49 @@ export default function Map2DView({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!focusPlotId || !viewportSize.width || !viewportSize.height) return;
+    const focusKey = `${map.id}:${focusPlotId}`;
+    if (focusedSharedPlotRef.current === focusKey) return;
+
+    const plotIndex = map.plots.findIndex(plot => plot.id === focusPlotId);
+    const plot = map.plots[plotIndex];
+    if (!plot) return;
+
+    const position = plot.position ?? getDefaultPlotPosition(plotIndex, map.id === 'lower-cemetery');
+    const plotCenterX = position.x + position.width / 2;
+    const plotCenterY = position.y + position.height / 2;
+    const left = Math.max(
+      minLeft,
+      Math.min(maxLeft, viewportSize.width / 2 - plotCenterX * zoom),
+    );
+    const top = Math.max(
+      minTop,
+      Math.min(maxTop, viewportSize.height / 2 - plotCenterY * zoom),
+    );
+    const nextPan = {
+      x: left - focusOffsetX,
+      y: top - focusOffsetY,
+    };
+
+    focusedSharedPlotRef.current = focusKey;
+    pendingPanRef.current = nextPan;
+    setPan(nextPan);
+  }, [
+    focusPlotId,
+    focusOffsetX,
+    focusOffsetY,
+    map.id,
+    map.plots,
+    maxLeft,
+    maxTop,
+    minLeft,
+    minTop,
+    viewportSize.height,
+    viewportSize.width,
+    zoom,
+  ]);
 
   useEffect(() => {
     if (zoom >= minZoom) return;
@@ -691,9 +738,30 @@ export default function Map2DView({
             map={map}
             mapWidth={mapWidth}
             mapHeight={mapHeight}
-            selectedPlotId={selectedPlotId}
             visiblePlotIds={visiblePlotIds}
           />
+
+          <div className={styles.landmarkLayer} role="group" aria-label="Cemetery landmarks">
+            {(map.landmarks ?? []).map(landmark => (
+              <div
+                key={landmark.id}
+                className={styles.landmarkMarker}
+                style={{
+                  left: `${(landmark.x / mapWidth) * 100}%`,
+                  top: `${(landmark.y / mapHeight) * 100}%`,
+                  transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+                  transformOrigin: 'center',
+                }}
+                role="img"
+                aria-label={`${landmark.name}, ${landmark.type}`}
+                title={`${landmark.name} (${landmark.type})`}
+              >
+                <span className={styles.landmarkBadge} aria-hidden="true">
+                  <CemeteryLandmarkIcon type={landmark.type} />
+                </span>
+              </div>
+            ))}
+          </div>
 
           {map.plots.map((plot, index) => (
             <PublicPlotMarker

@@ -45,6 +45,62 @@ export interface CemeteryRoad {
   surfaceOpacity?: number;
 }
 
+export const CEMETERY_LANDMARK_TYPES = [
+  'parking',
+  'gate',
+  'chapel',
+  'restroom',
+  'other',
+] as const;
+
+export type CemeteryLandmarkType = typeof CEMETERY_LANDMARK_TYPES[number];
+
+export const CEMETERY_LANDMARK_TYPE_LABELS: Record<CemeteryLandmarkType, string> = {
+  parking: 'Parking',
+  gate: 'Gate',
+  chapel: 'Chapel',
+  restroom: 'Restroom',
+  other: 'Other location',
+};
+
+export interface CemeteryLandmark {
+  id: string;
+  type: CemeteryLandmarkType;
+  name: string;
+  x: number;
+  y: number;
+}
+
+export function normalizeLegacyCemeteryLandmarks(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+
+  return value.map(mapValue => {
+    if (!mapValue || typeof mapValue !== 'object') return mapValue;
+    const map = mapValue as Record<string, unknown>;
+    if (!Array.isArray(map.landmarks)) return mapValue;
+
+    let changed = false;
+    const landmarks = map.landmarks.map(landmarkValue => {
+      if (!landmarkValue || typeof landmarkValue !== 'object') return landmarkValue;
+      const landmark = landmarkValue as Record<string, unknown>;
+      if (landmark.type !== 'entrance') return landmarkValue;
+
+      changed = true;
+      const defaultEntranceName =
+        typeof landmark.name === 'string'
+          ? /^entrance (\d+)$/i.exec(landmark.name)
+          : null;
+      return {
+        ...landmark,
+        type: 'gate',
+        ...(defaultEntranceName ? { name: `Gate ${defaultEntranceName[1]}` } : {}),
+      };
+    });
+
+    return changed ? { ...map, landmarks } : mapValue;
+  });
+}
+
 export function getDefaultCemeteryRoads(): CemeteryRoad[] {
   const yScale = 844 / 768;
   const routes = [
@@ -74,6 +130,7 @@ export interface CemeteryMap {
   publicationStatus?: 'published' | 'creating';
   plots: GravePlot[];
   roads?: CemeteryRoad[];
+  landmarks?: CemeteryLandmark[];
   ground?: {
     width: number;
     height: number;
@@ -106,6 +163,7 @@ export interface PublicCemeteryMap {
   occupiedPlotCount?: number;
   plots: PublicGravePlot[];
   roads: CemeteryRoad[];
+  landmarks?: CemeteryLandmark[];
   ground?: CemeteryMap['ground'];
 }
 
@@ -191,6 +249,29 @@ function isCemeteryRoad(value: unknown): value is CemeteryRoad {
   );
 }
 
+function isCemeteryLandmark(value: unknown): value is CemeteryLandmark {
+  if (!value || typeof value !== 'object') return false;
+  const landmark = value as Record<string, unknown>;
+  return (
+    typeof landmark.id === 'string' &&
+    landmark.id.length > 0 &&
+    landmark.id.length <= 120 &&
+    typeof landmark.type === 'string' &&
+    (CEMETERY_LANDMARK_TYPES as readonly string[]).includes(landmark.type) &&
+    typeof landmark.name === 'string' &&
+    landmark.name.trim().length > 0 &&
+    landmark.name.length <= 120 &&
+    typeof landmark.x === 'number' &&
+    Number.isFinite(landmark.x) &&
+    landmark.x >= 0 &&
+    landmark.x <= 4000 &&
+    typeof landmark.y === 'number' &&
+    Number.isFinite(landmark.y) &&
+    landmark.y >= 0 &&
+    landmark.y <= 4000
+  );
+}
+
 export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
   return (
     Array.isArray(value) &&
@@ -217,6 +298,10 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
           (Array.isArray(map.roads) &&
             map.roads.length <= 200 &&
             map.roads.every(isCemeteryRoad))) &&
+        (map.landmarks === undefined ||
+          (Array.isArray(map.landmarks) &&
+            map.landmarks.length <= 500 &&
+            map.landmarks.every(isCemeteryLandmark))) &&
         Array.isArray(map.plots) &&
         map.plots.every(
           (plot: Omit<GravePlot, 'people'> & { people?: unknown }) =>
@@ -277,6 +362,10 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
         Array.isArray(map.roads) &&
         map.roads.length <= 200 &&
         map.roads.every(isCemeteryRoad) &&
+        (map.landmarks === undefined ||
+          (Array.isArray(map.landmarks) &&
+            map.landmarks.length <= 500 &&
+            map.landmarks.every(isCemeteryLandmark))) &&
         Array.isArray(map.plots) &&
         map.plots.length <= 10000 &&
         map.plots.every(

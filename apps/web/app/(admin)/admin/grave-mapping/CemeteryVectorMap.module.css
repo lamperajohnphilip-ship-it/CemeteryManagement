@@ -60,6 +60,10 @@
   cursor: crosshair;
 }
 
+.placingLandmark {
+  cursor: crosshair;
+}
+
 .plotFrame {
   position: absolute;
   z-index: 1;
@@ -175,6 +179,61 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+
+.landmarkLayer {
+  position: absolute;
+  z-index: 10001;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.landmarkMarker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #23342b;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+}
+
+.landmarkMarker:active {
+  cursor: grabbing;
+}
+
+.landmarkMarker:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 3px;
+}
+
+.landmarkBadge {
+  display: grid;
+  width: clamp(22px, 2vw, 28px);
+  height: clamp(22px, 2vw, 28px);
+  place-items: center;
+}
+
+.landmarkBadge svg,
+.landmarkBadge img {
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  object-fit: contain;
+}
+
+.landmarkBadge svg {
+  filter: drop-shadow(0 1px 2px rgba(20, 33, 25, 0.72));
+}
+
+.landmarkMarkerSelected .landmarkBadge {
+  filter: drop-shadow(0 0 3px rgba(241, 201, 102, 0.9));
 }
 
 .roadSelectPath {
@@ -428,30 +487,60 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 8;
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
-  border: 1px solid rgba(243, 202, 87, 0.9);
-  border-radius: 6px;
-  background: #1d1b14;
-  box-shadow: 0 3px 8px rgba(20, 22, 16, 0.35);
-  color: #ffe28c;
-  font: 700 10px/1 'Jost', Arial, sans-serif;
-  letter-spacing: 0.04em;
-  padding: 5px 7px;
+  max-width: min(220px, calc(100vw - 32px));
+  min-height: 26px;
+  border: 1px solid #e2c36c;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #245a48 0%, #163b32 100%);
+  box-shadow:
+    0 0 0 2px rgba(245, 208, 99, 0.2),
+    0 4px 10px rgba(18, 30, 23, 0.42);
+  color: #fff7db;
+  font: 750 10px/1.2 'Jost', Arial, sans-serif;
+  letter-spacing: 0.075em;
+  padding: 5px 10px;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.selectedPlotLabel::before {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: #f3d37d;
+  box-shadow: 0 0 0 2px rgba(243, 211, 125, 0.18);
+  content: '';
+}
+
+.selectedPlotLabel::after {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) rotate(45deg);
+  border-right: 1px solid #e2c36c;
+  border-bottom: 1px solid #e2c36c;
+  background: #173d33;
+  content: '';
 }
 
 .selectedPlotLabel {
   appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
   cursor: default;
 }
 
 .selectedPlotLabel:hover {
-  background: #292519;
+  background: linear-gradient(135deg, #2b6a54 0%, #1b493d 100%);
+  box-shadow:
+    0 0 0 3px rgba(245, 208, 99, 0.26),
+    0 5px 12px rgba(18, 30, 23, 0.46);
 }
 
 .editablePlot .selectedPlotLabel {
@@ -967,6 +1056,36 @@
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
   padding: 9px;
   pointer-events: auto;
+}
+
+.landmarkInspector {
+  width: min(226px, 100%);
+}
+
+.landmarkInspector label {
+  display: grid;
+  gap: 5px;
+}
+
+.landmarkInspector input,
+.landmarkInspector select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid rgba(220, 207, 165, 0.3);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f2e7;
+  font: 500 0.75rem 'Jost', sans-serif;
+  padding: 0 8px;
+}
+
+.landmarkInspector select {
+  color-scheme: dark;
+}
+
+.landmarkInspector .inspectorHint {
+  max-width: none;
 }
 
 .plotInspector {
