@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import styles from './page.module.css';
 import { getPaymentRecords, addPaymentRecord, updatePaymentRecord, archivePaymentRecord } from '../../../actions/payments';
 import { getDeceasedRecords } from '../../../actions/deceased';
@@ -581,12 +582,53 @@ export default function PaymentsPage() {
         </div>
       </div>
 
+      {/* Module Navigation Tabs */}
+      <div style={{ display: 'flex', gap: '10px', marginBottom: '24px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '12px' }}>
+        <Link
+          href="/admin/payment-records"
+          style={{
+            padding: '8px 18px',
+            borderRadius: '8px',
+            background: 'rgba(200, 168, 75, 0.15)',
+            border: '1px solid #C8A84B',
+            color: '#E2C97E',
+            fontSize: '0.82rem',
+            fontWeight: 700,
+            textDecoration: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <span>💰</span> Payment Records (Transactions)
+        </Link>
+        <Link
+          href="/admin/payors"
+          style={{
+            padding: '8px 18px',
+            borderRadius: '8px',
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            color: '#9C9588',
+            fontSize: '0.82rem',
+            fontWeight: 600,
+            textDecoration: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            transition: 'all 0.2s ease',
+          }}
+        >
+          <span>👥</span> Payor Management &amp; Rental Responsibilities
+        </Link>
+      </div>
+
       <div className={styles.statsRow}>
-        <div className={styles.statCard}><div className={styles.statLabel}>Total Records</div><div className={styles.statValue}>{payments.length}</div><div className={styles.statSub}>All entries</div></div>
-        <div className={`${styles.statCard} ${styles.statGreen}`}><div className={styles.statLabel}>Fully Paid</div><div className={styles.statValue}>{countPaid}</div><div className={styles.statSub}>Completed</div></div>
-        <div className={`${styles.statCard} ${styles.statOrange}`}><div className={styles.statLabel}>Overdue</div><div className={styles.statValue}>{countOverdue}</div><div className={styles.statSub}>Balance remaining</div></div>
-        <div className={`${styles.statCard} ${styles.statRed}`}><div className={styles.statLabel}>Pending</div><div className={styles.statValue}>{countPending}</div><div className={styles.statSub}>Awaiting payment</div></div>
-        <div className={`${styles.statCard} ${styles.statBlue}`}><div className={styles.statLabel}>Total Collected</div><div className={styles.statValue}>₱{fmtCurrency(totalCollected)}</div><div className={styles.statSub}>All transactions</div></div>
+        <div className={styles.statCard}><div className={styles.statLabel}>Total Records</div><div className={styles.statValue}>{payments.length}</div></div>
+        <div className={`${styles.statCard} ${styles.statGreen}`}><div className={styles.statLabel}>Fully Paid</div><div className={styles.statValue}>{countPaid}</div></div>
+        <div className={`${styles.statCard} ${styles.statOrange}`}><div className={styles.statLabel}>Overdue</div><div className={styles.statValue}>{countOverdue}</div></div>
+        <div className={`${styles.statCard} ${styles.statRed}`}><div className={styles.statLabel}>Pending</div><div className={styles.statValue}>{countPending}</div></div>
+        <div className={`${styles.statCard} ${styles.statBlue}`}><div className={styles.statLabel}>Total Collected</div><div className={styles.statValue}>₱{fmtCurrency(totalCollected)}</div></div>
       </div>
 
       <div className={styles.filterBar}>

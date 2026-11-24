@@ -8,6 +8,7 @@ import {
   rejectInquiry,
   updateInquiryStatus,
   resendInquiryEmail,
+  verifyDocument,
 } from '../../../actions/inquiry';
 
 interface Inquiry {
@@ -30,6 +31,15 @@ interface Inquiry {
   remarks?: string;
   status: string;
   submittedAt?: string;
+  // Death Certificate submission & verification
+  deathCertificateMethod?: string;
+  deathCertificateUrl?: string;
+  deathCertificateFileName?: string;
+  deathCertificateMime?: string;
+  documentStatus?: string;
+  documentVerifiedAt?: string;
+  documentVerifiedBy?: string;
+  documentNotes?: string;
 }
 
 interface EmailLog {
@@ -60,9 +70,11 @@ export default function InquiriesPage() {
   const [filteredInquiries, setFilteredInquiries] = useState<Inquiry[]>([]);
   const [currentFilter, setCurrentFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [docFilter, setDocFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [adminDocNotes, setAdminDocNotes] = useState('');
 
   const [processingId, setProcessingId] = useState<number | null>(null);
   const [toast, setToast] = useState<{
@@ -75,6 +87,7 @@ export default function InquiriesPage() {
   const [viewModal, setViewModal] = useState<{ open: boolean; id: number | null }>({ open: false, id: null });
   const [rejectModal, setRejectModal] = useState<{ open: boolean; id: number | null; reason: string }>({ open: false, id: null, reason: '' });
   const [statusModal, setStatusModal] = useState<{ open: boolean; id: number | null; selected: string }>({ open: false, id: null, selected: 'pending' });
+  const [lightboxImage, setLightboxImage] = useState<{ open: boolean; url: string; title: string } | null>(null);
   const [emailLogsModal, setEmailLogsModal] = useState(false);
   const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -97,7 +110,7 @@ export default function InquiriesPage() {
     const saved = localStorage.getItem('inquiries');
     let localData: any[] = [];
     if (saved) {
-      try { localData = JSON.parse(saved); } catch (_) {}
+      try { localData = JSON.parse(saved); } catch (_) { }
     }
     try {
       const res = await getInquiries();
@@ -124,6 +137,14 @@ export default function InquiriesPage() {
           remarks: r.remarks || '',
           status: r.STATUS.toLowerCase(),
           submittedAt: r.createdAt,
+          deathCertificateMethod: r.deathCertificateMethod || '',
+          deathCertificateUrl: r.deathCertificateUrl || '',
+          deathCertificateFileName: r.deathCertificateFileName || '',
+          deathCertificateMime: r.deathCertificateMime || '',
+          documentStatus: r.documentStatus || (r.deathCertificateMethod === 'PHYSICAL' ? 'For Physical Submission' : r.deathCertificateUrl ? 'Pending Verification' : 'Pending Verification'),
+          documentVerifiedAt: r.documentVerifiedAt,
+          documentVerifiedBy: r.documentVerifiedBy || '',
+          documentNotes: r.documentNotes || '',
         }));
         const merged = [...dbData];
         for (const local of localData) {
@@ -151,7 +172,7 @@ export default function InquiriesPage() {
       const res = await fetch('/api/admin/email-logs?limit=60');
       const data = await res.json();
       if (data.success && data.logs) setEmailLogs(data.logs);
-    } catch (_) {} finally {
+    } catch (_) { } finally {
       setLoadingLogs(false);
     }
   };
@@ -169,6 +190,13 @@ export default function InquiriesPage() {
     if (categoryFilter !== 'all') {
       result = result.filter(a => a.reason === categoryFilter);
     }
+    if (docFilter !== 'all') {
+      if (docFilter === 'UPLOAD' || docFilter === 'PHYSICAL') {
+        result = result.filter(a => a.deathCertificateMethod === docFilter);
+      } else {
+        result = result.filter(a => (a.documentStatus || (a.deathCertificateMethod === 'PHYSICAL' ? 'For Physical Submission' : 'Pending Verification')) === docFilter);
+      }
+    }
     if (searchTerm) {
       const t = searchTerm.toLowerCase();
       result = result.filter(a =>
@@ -176,12 +204,14 @@ export default function InquiriesPage() {
         a.ref?.toLowerCase().includes(t) ||
         a.email?.toLowerCase().includes(t) ||
         a.deceased?.toLowerCase().includes(t) ||
-        a.reason?.toLowerCase().includes(t)
+        a.reason?.toLowerCase().includes(t) ||
+        a.deathCertificateFileName?.toLowerCase().includes(t) ||
+        a.documentStatus?.toLowerCase().includes(t)
       );
     }
     setFilteredInquiries(result);
     setCurrentPage(1);
-  }, [inquiries, currentFilter, categoryFilter, searchTerm]);
+  }, [inquiries, currentFilter, categoryFilter, docFilter, searchTerm]);
 
   /* ── Counts ── */
   const counts = {
@@ -208,6 +238,54 @@ export default function InquiriesPage() {
       cancelled: styles.badgeCancelled,
     }[status] ?? styles.badgePending;
     return <span className={`${styles.badge} ${cls}`}>{STATUS_LABEL[status] ?? 'Pending'}</span>;
+  };
+
+  /* ── Document Status badge ── */
+  const getDocStatusBadge = (status?: string, method?: string) => {
+    const s = status || (method === 'PHYSICAL' ? 'For Physical Submission' : 'Pending Verification');
+    if (s === 'Verified') {
+      return <span className={styles.docBadgeVerified}>✓ Verified</span>;
+    }
+    if (s === 'Rejected') {
+      return <span className={styles.docBadgeRejected}>✗ Rejected</span>;
+    }
+    if (s === 'For Physical Submission') {
+      return <span className={styles.docBadgePhysical}>🏢 Physical Submission</span>;
+    }
+    return <span className={styles.docBadgePending}>⏳ Pending Verification</span>;
+  };
+
+  /* ── Verify Document Action ── */
+  const handleVerifyDocument = async (
+    id: number,
+    status: 'Verified' | 'Rejected' | 'Pending Verification' | 'For Physical Submission',
+    notes?: string
+  ) => {
+    setProcessingId(id);
+    try {
+      const res = await verifyDocument(id, status, notes);
+      if (res.success) {
+        setInquiries(prev =>
+          prev.map(item =>
+            item.id === id
+              ? {
+                ...item,
+                documentStatus: status,
+                documentNotes: notes !== undefined ? notes : item.documentNotes,
+                documentVerifiedAt: new Date().toISOString(),
+              }
+              : item
+          )
+        );
+        showToast(`Document status updated to "${status}".`, 'success');
+      } else {
+        showToast(res.message || 'Failed to update document status.', 'warning');
+      }
+    } catch (e: any) {
+      showToast(e.message || 'An error occurred while updating document status.', 'warning');
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   /* ── Accept ── */
@@ -335,10 +413,43 @@ export default function InquiriesPage() {
   /* ── Export CSV ── */
   const exportCSV = () => {
     if (inquiries.length === 0) { alert('No inquiries to export.'); return; }
-    const headers = ['REF. NO.', 'FULL NAME', 'EMAIL', 'EMAIL VERIFIED', 'CONTACT', 'DECEASED', 'PLOT', 'DATE', 'TIME', 'STATUS', 'RELATION', 'INQUIRY CATEGORY', 'NOTES'];
+    const headers = [
+      'REF. NO.',
+      'FULL NAME',
+      'EMAIL',
+      'EMAIL VERIFIED',
+      'CONTACT',
+      'DECEASED',
+      'PLOT',
+      'STATUS',
+      'RELATION',
+      'INQUIRY CATEGORY',
+      'DEATH CERT METHOD',
+      'DOCUMENT STATUS',
+      'DEATH CERT FILE',
+      'DEATH CERT URL',
+      'DOCUMENT NOTES',
+      'NOTES',
+    ];
     const rows = inquiries.map(a =>
-      [a.ref, a.fullName, a.email, a.emailVerified ? 'YES' : 'NO', a.phone, a.deceased, a.plot,
-        a.preferredDate, a.preferredTime, a.status, a.relation, a.reason, a.notes]
+      [
+        a.ref,
+        a.fullName,
+        a.email,
+        a.emailVerified ? 'YES' : 'NO',
+        a.phone,
+        a.deceased,
+        a.plot,
+        a.status,
+        a.relation,
+        a.reason,
+        a.deathCertificateMethod || '',
+        a.documentStatus || '',
+        a.deathCertificateFileName || '',
+        a.deathCertificateUrl || '',
+        a.documentNotes || '',
+        a.notes,
+      ]
         .map(cell => `"${(cell || '').replace(/"/g, '""')}"`)
         .join(',')
     );
@@ -346,7 +457,7 @@ export default function InquiriesPage() {
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `inquiries_${new Date().toISOString().slice(0,10)}.csv`;
+    link.download = `inquiries_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   };
@@ -357,11 +468,10 @@ export default function InquiriesPage() {
   const getRejectApp = () => inquiries.find(a => a.id === rejectModal.id) ?? null;
 
   const FILTERS = [
-    { key: 'all',        label: 'All',         count: counts.all },
-    { key: 'pending',    label: 'Pending',      count: counts.pending },
-    { key: 'accepted',   label: 'Accepted',     count: counts.accepted },
-    { key: 'rejected',   label: 'Rejected',     count: counts.rejected },
-    { key: 'inprogress', label: 'In Progress',  count: counts.inprogress },
+    { key: 'all', label: 'All', count: counts.all },
+    { key: 'pending', label: 'Pending', count: counts.pending },
+    { key: 'accepted', label: 'Accepted', count: counts.accepted },
+    { key: 'rejected', label: 'Rejected', count: counts.rejected },
   ];
 
   /* ── SVG Icons ── */
@@ -443,22 +553,20 @@ export default function InquiriesPage() {
       {/* ─── Stats Cards ─── */}
       <div className={styles.statsRow}>
         {[
-          { key: 'all',       label: 'Total',       count: counts.all,       sub: 'All inquiries',       accent: 'accentAll' },
-          { key: 'pending',   label: 'Pending',      count: counts.pending,   sub: 'Awaiting review',     accent: 'accentPending' },
-          { key: 'accepted',  label: 'Accepted',     count: counts.accepted,  sub: 'Approved inquiries',  accent: 'accentAccepted' },
-          { key: 'rejected',  label: 'Rejected',     count: counts.rejected,  sub: 'Declined inquiries',  accent: 'accentRejected' },
-          { key: 'inprogress',label: 'In Progress',  count: counts.inprogress,sub: 'Being processed',     accent: 'accentInprog' },
+          { key: 'all', label: 'Total Inquiries', count: counts.all },
+          { key: 'pending', label: 'Pending Review', count: counts.pending },
+          { key: 'accepted', label: 'Accepted', count: counts.accepted },
+          { key: 'rejected', label: 'Rejected', count: counts.rejected },
         ].map(s => (
           <div
             key={s.key}
-            className={`${styles.statCard} ${styles[s.accent as keyof typeof styles]} ${currentFilter === s.key ? styles.statCardActive : ''}`}
+            className={`${styles.statCard} ${currentFilter === s.key ? styles.statCardActive : ''}`}
             onClick={() => setCurrentFilter(s.key)}
             role="button"
             title={`Filter by ${s.label}`}
           >
             <span className={styles.statCardLabel}>{s.label}</span>
             <span className={styles.statCardCount}>{s.count}</span>
-            <span className={styles.statCardSub}>{s.sub}</span>
           </div>
         ))}
       </div>
@@ -496,6 +604,21 @@ export default function InquiriesPage() {
               <option value="Burial">⚰️ Burial</option>
               <option value="Certificate for Transfer">📜 Certificate for Transfer</option>
               <option value="Other Inquiries">💬 Other Inquiries</option>
+            </select>
+            <select
+              className={styles.btnOutline}
+              value={docFilter}
+              onChange={e => setDocFilter(e.target.value)}
+              title="Filter by Death Certificate Status"
+              style={{ cursor: 'pointer', minWidth: '175px', padding: '6px 10px', fontSize: '0.8rem' }}
+            >
+              <option value="all">All Documents</option>
+              <option value="Pending Verification">⏳ Pending Verification</option>
+              <option value="Verified">✓ Verified</option>
+              <option value="For Physical Submission">🏢 For Physical Submission</option>
+              <option value="Rejected">✗ Rejected</option>
+              <option value="UPLOAD">📄 Uploaded File</option>
+              <option value="PHYSICAL">🏢 Physical Method</option>
             </select>
             <button className={styles.btnOutline} onClick={() => { setEmailLogsModal(true); loadEmailLogs(); }} title="View email delivery logs">
               <IconMail /> Email Logs
@@ -535,9 +658,9 @@ export default function InquiriesPage() {
                 <th>Applicant</th>
                 <th>Status</th>
                 <th>Deceased / Plot</th>
-                <th>Schedule</th>
                 <th>Contact</th>
                 <th>Inquiry Category</th>
+                <th>Requirement: Death Cert</th>
                 <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
@@ -612,14 +735,6 @@ export default function InquiriesPage() {
                         )}
                       </td>
 
-                      {/* Schedule */}
-                      <td>
-                        <div className={styles.scheduleDate}>{app.formattedDate || app.preferredDate || '—'}</div>
-                        {app.preferredTime && (
-                          <div className={styles.scheduleTime}>{app.preferredTime}</div>
-                        )}
-                      </td>
-
                       {/* Contact */}
                       <td>
                         <div style={{ fontSize: '0.82rem' }}>{app.phone || '—'}</div>
@@ -631,6 +746,98 @@ export default function InquiriesPage() {
                       {/* Reason */}
                       <td>
                         <span className={styles.reasonChip} title={app.reason}>{app.reason || '—'}</span>
+                      </td>
+
+                      {/* Requirement: Death Certificate */}
+                      <td>
+                        {app.deathCertificateUrl ? (
+                          <div className={styles.tableReqCell}>
+                            {app.deathCertificateMime?.includes('image') || /\.(jpg|jpeg|png|webp)$/i.test(app.deathCertificateUrl) ? (
+                              <button
+                                type="button"
+                                className={styles.tableThumbBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLightboxImage({
+                                    open: true,
+                                    url: app.deathCertificateUrl!,
+                                    title: `${app.fullName} — Death Certificate`,
+                                  });
+                                }}
+                                title="Click to view full image"
+                              >
+                                <img
+                                  src={app.deathCertificateUrl}
+                                  alt="Death Certificate Thumbnail"
+                                  className={styles.tableThumbImg}
+                                />
+                                <span className={styles.tableThumbZoomBadge}>🔍</span>
+                              </button>
+                            ) : (
+                              <a
+                                href={app.deathCertificateUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.tablePdfThumb}
+                                onClick={(e) => e.stopPropagation()}
+                                title="Open PDF Document"
+                              >
+                                <span style={{ fontSize: '1.25rem' }}>📄</span>
+                                <span style={{ fontSize: '0.62rem', fontWeight: 700 }}>PDF</span>
+                              </a>
+                            )}
+
+                            <div className={styles.tableReqInfo}>
+                              <div className={styles.tableReqBadgeRow}>
+                                <span className={styles.badgeReqImage}>
+                                  {app.deathCertificateMime?.includes('image') || /\.(jpg|jpeg|png|webp)$/i.test(app.deathCertificateUrl)
+                                    ? '📷 Photo'
+                                    : '📄 PDF'}
+                                </span>
+                                {getDocStatusBadge(app.documentStatus, app.deathCertificateMethod)}
+                              </div>
+                              <div className={styles.tableReqActionRow}>
+                                <span className={styles.tableDocName} title={app.deathCertificateFileName || 'Death Certificate'}>
+                                  {app.deathCertificateFileName || 'Death Certificate'}
+                                </span>
+                                <button
+                                  type="button"
+                                  className={styles.btnTableReqView}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (app.deathCertificateMime?.includes('image') || /\.(jpg|jpeg|png|webp)$/i.test(app.deathCertificateUrl!)) {
+                                      setLightboxImage({
+                                        open: true,
+                                        url: app.deathCertificateUrl!,
+                                        title: `${app.fullName} — Death Certificate`,
+                                      });
+                                    } else {
+                                      window.open(app.deathCertificateUrl, '_blank');
+                                    }
+                                  }}
+                                  title="Quick inspect requirement"
+                                >
+                                  View
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : app.deathCertificateMethod === 'PHYSICAL' ? (
+                          <div className={styles.tableReqCell}>
+                            <div className={styles.tablePhysicalThumb} title="Physical Submission">
+                              <span style={{ fontSize: '1.2rem' }}>🏢</span>
+                            </div>
+                            <div className={styles.tableReqInfo}>
+                              <div className={styles.tableReqBadgeRow}>
+                                <span className={styles.badgeReqPhysical}>Physical Copy</span>
+                                {getDocStatusBadge(app.documentStatus, app.deathCertificateMethod)}
+                              </div>
+                              <span className={styles.tableReqSubtext}>To present in office</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className={styles.tableReqNone}>— No requirement</span>
+                        )}
                       </td>
 
                       {/* Actions */}
@@ -649,7 +856,7 @@ export default function InquiriesPage() {
                               </button>
                               <button
                                 className={styles.btnReject}
-                                onClick={() => setRejectModal({ open: true, id: app.id, reason: 'Schedule conflict or requirements incomplete.' })}
+                                onClick={() => setRejectModal({ open: true, id: app.id, reason: 'Requirements incomplete or document invalid.' })}
                                 disabled={isProcessing}
                                 title={`Reject & send email to ${app.email}`}
                               >
@@ -683,7 +890,10 @@ export default function InquiriesPage() {
 
                           <button
                             className={styles.btnIconSm}
-                            onClick={() => setViewModal({ open: true, id: app.id })}
+                            onClick={() => {
+                              setAdminDocNotes(app.documentNotes || '');
+                              setViewModal({ open: true, id: app.id });
+                            }}
                             title="View full details"
                           >
                             <IconEye />
@@ -744,7 +954,7 @@ export default function InquiriesPage() {
       </div>
 
       {/* ════════════════════════════════════
-           REJECT MODAL
+           REJECT MODAL (CLEAN MONOCHROMATIC)
           ════════════════════════════════════ */}
       {rejectModal.open && (() => {
         const app = getRejectApp();
@@ -752,44 +962,43 @@ export default function InquiriesPage() {
         return (
           <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setRejectModal(p => ({ ...p, open: false })); }}>
             <div className={`${styles.modal} ${styles.modalLg}`}>
-              <div className={styles.modalHeader}>
-                <h3 style={{ color: '#f87171' }}>
-                  <IconX /> Reject Inquiry
-                </h3>
-                <button className={styles.modalClose} onClick={() => setRejectModal(p => ({ ...p, open: false }))}>✕</button>
+              <div className={styles.cleanModalHeader}>
+                <div>
+                  <div className={styles.cleanModalPreTitle}>ADMINISTRATIVE ACTION</div>
+                  <h3 className={styles.cleanModalTitle}><IconX /> Reject Inquiry Submission</h3>
+                </div>
+                <button className={styles.cleanModalClose} onClick={() => setRejectModal(p => ({ ...p, open: false }))}>✕</button>
               </div>
               <div className={styles.modalBody}>
                 {/* Meta */}
-                <div className={styles.inquiryMetaBanner}>
+                <div className={styles.cleanMetaBanner}>
                   <div>
-                    <div className={styles.inquiryMetaName}>{app.fullName}</div>
-                    <div style={{ fontSize: '0.8rem', color: '#7A7570' }}>
-                      {app.reason} · {app.formattedDate || app.preferredDate || 'No date'}
-                    </div>
+                    <div className={styles.cleanApplicantName} style={{ fontSize: '1rem' }}>{app.fullName}</div>
+                    <div className={styles.cleanSubmittedDate}>{app.reason} · {app.email}</div>
                   </div>
-                  <span className={styles.inquiryMetaRef}>{app.ref}</span>
+                  <span className={styles.cleanRefPill}>{app.ref}</span>
                 </div>
 
                 {/* Email alert */}
-                <div className={`${styles.alertInfo} ${styles.alertRed}`}>
-                  <span>✉️</span>
-                  <span>A rejection email will be sent automatically to <strong>{app.email}</strong>.</span>
+                <div className={styles.cleanMissingNoticeBox} style={{ background: '#1c1517', borderColor: '#3a1f23', color: '#fca5a5' }}>
+                  <span>✉️ A formal rejection email will be sent automatically to <strong>{app.email}</strong>.</span>
                 </div>
 
                 {/* Reason textarea */}
-                <label className={styles.modalLabel}>Reason for Rejection</label>
+                <label className={styles.cleanCardLabel} style={{ marginBottom: '6px', display: 'block' }}>Reason for Rejection</label>
                 <textarea
-                  className={styles.modalTextarea}
+                  className={styles.cleanInput}
                   rows={4}
+                  style={{ height: 'auto', resize: 'vertical' }}
                   value={rejectModal.reason}
                   onChange={e => setRejectModal(p => ({ ...p, reason: e.target.value }))}
-                  placeholder="e.g. Schedule unavailable, missing valid documents, plot already reserved…"
+                  placeholder="e.g. Missing valid documents, invalid death certificate, plot already reserved…"
                 />
               </div>
-              <div className={styles.modalFooter}>
-                <button className={styles.btnCancel} onClick={() => setRejectModal(p => ({ ...p, open: false }))}>Cancel</button>
+              <div className={styles.cleanModalFooter}>
+                <button className={styles.btnCleanClose} onClick={() => setRejectModal(p => ({ ...p, open: false }))}>Cancel</button>
                 <button
-                  className={styles.btnDanger}
+                  className={styles.btnCleanReject}
                   onClick={handleRejectConfirm}
                   disabled={processingId !== null}
                 >
@@ -803,7 +1012,7 @@ export default function InquiriesPage() {
       })()}
 
       {/* ════════════════════════════════════
-           STATUS MODAL
+           STATUS MODAL (CLEAN MONOCHROMATIC)
           ════════════════════════════════════ */}
       {statusModal.open && (() => {
         const app = getStatusApp();
@@ -811,61 +1020,58 @@ export default function InquiriesPage() {
         return (
           <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setStatusModal(p => ({ ...p, open: false })); }}>
             <div className={`${styles.modal} ${styles.modalLg}`}>
-              <div className={styles.modalHeader}>
-                <h3><IconEdit /> Update Status</h3>
-                <button className={styles.modalClose} onClick={() => setStatusModal(p => ({ ...p, open: false }))}>✕</button>
+              <div className={styles.cleanModalHeader}>
+                <div>
+                  <div className={styles.cleanModalPreTitle}>ADMINISTRATIVE ACTION</div>
+                  <h3 className={styles.cleanModalTitle}><IconEdit /> Update Inquiry Status</h3>
+                </div>
+                <button className={styles.cleanModalClose} onClick={() => setStatusModal(p => ({ ...p, open: false }))}>✕</button>
               </div>
               <div className={styles.modalBody}>
-                <div className={styles.inquiryMetaBanner}>
+                <div className={styles.cleanMetaBanner}>
                   <div>
-                    <div className={styles.inquiryMetaName}>{app.fullName}</div>
-                    <div style={{ fontSize: '0.8rem', color: '#7A7570' }}>
-                      {app.email} · {app.formattedDate || 'No date set'}
-                    </div>
+                    <div className={styles.cleanApplicantName} style={{ fontSize: '1rem' }}>{app.fullName}</div>
+                    <div className={styles.cleanSubmittedDate}>{app.email} · {app.reason}</div>
                   </div>
-                  <span className={styles.inquiryMetaRef}>{app.ref}</span>
+                  <span className={styles.cleanRefPill}>{app.ref}</span>
                 </div>
 
-                <label className={styles.modalLabel} style={{ marginBottom: '10px' }}>Select New Status</label>
+                <label className={styles.cleanCardLabel} style={{ marginBottom: '8px', display: 'block' }}>Select New Status</label>
                 <div className={styles.statusGrid}>
                   {[
-                    { val: 'accepted', label: 'Accept & Send Email', color: '#4ade80' },
-                    { val: 'rejected', label: 'Reject & Send Email', color: '#f87171' },
-                    { val: 'inprogress', label: 'Mark In Progress',  color: '#facc15' },
-                    { val: 'pending',   label: 'Mark as Pending',    color: '#9ca3af' },
-                  ].map(opt => (
-                    <button
-                      key={opt.val}
-                      className={styles.statusChoice}
-                      onClick={() => setStatusModal(p => ({ ...p, selected: opt.val }))}
-                      style={{
-                        border: `1px solid ${opt.color}`,
-                        background: statusModal.selected === opt.val ? opt.color : 'transparent',
-                        color: statusModal.selected === opt.val ? '#000' : opt.color,
-                        fontWeight: 700,
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                    { val: 'accepted', label: 'Accept & Send Email' },
+                    { val: 'rejected', label: 'Reject & Send Email' },
+                    { val: 'inprogress', label: 'Mark In Progress' },
+                    { val: 'pending', label: 'Mark as Pending' },
+                  ].map(opt => {
+                    const isSelected = statusModal.selected === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        className={styles.cleanStatusChoice}
+                        data-selected={isSelected}
+                        onClick={() => setStatusModal(p => ({ ...p, selected: opt.val }))}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {(statusModal.selected === 'accepted' || statusModal.selected === 'confirmed') && (
-                  <div className={`${styles.alertInfo} ${styles.alertGreen}`}>
-                    <span>📧</span>
-                    <span>An acceptance email will be sent to <strong>{app.email}</strong>.</span>
+                  <div className={styles.cleanCard} style={{ marginTop: '12px', background: '#142217', borderColor: '#22552a', color: '#86efac' }}>
+                    <span>📧 An acceptance confirmation email will be sent automatically to <strong>{app.email}</strong>.</span>
                   </div>
                 )}
                 {statusModal.selected === 'rejected' && (
-                  <div className={`${styles.alertInfo} ${styles.alertRed}`}>
-                    <span>📧</span>
-                    <span>A rejection email will be sent to <strong>{app.email}</strong>.</span>
+                  <div className={styles.cleanCard} style={{ marginTop: '12px', background: '#251416', borderColor: '#552226', color: '#fca5a5' }}>
+                    <span>📧 A rejection notice email will be sent automatically to <strong>{app.email}</strong>.</span>
                   </div>
                 )}
               </div>
-              <div className={styles.modalFooter}>
-                <button className={styles.btnCancel} onClick={() => setStatusModal(p => ({ ...p, open: false }))}>Cancel</button>
-                <button className={styles.btnGold} onClick={updateStatusFromModal} disabled={processingId !== null}>
+              <div className={styles.cleanModalFooter}>
+                <button className={styles.btnCleanClose} onClick={() => setStatusModal(p => ({ ...p, open: false }))}>Cancel</button>
+                <button className={styles.btnCleanAccept} onClick={updateStatusFromModal} disabled={processingId !== null}>
                   {processingId !== null ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
@@ -875,106 +1081,299 @@ export default function InquiriesPage() {
       })()}
 
       {/* ════════════════════════════════════
-           VIEW DETAILS MODAL
+           VIEW DETAILS MODAL (CLEAN & RECOGNIZABLE)
           ════════════════════════════════════ */}
       {viewModal.open && (() => {
         const app = getViewApp();
         if (!app) return null;
         const isAccepted = app.status === 'accepted' || app.status === 'confirmed';
         const isRejected = app.status === 'rejected';
+        const isDocImage = !!app.deathCertificateUrl && (app.deathCertificateMime?.includes('image') || /\.(jpg|jpeg|png|webp)$/i.test(app.deathCertificateUrl));
+
         return (
           <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setViewModal({ open: false, id: null }); }}>
-            <div className={`${styles.modal} ${styles.modalXl}`}>
-              <div className={styles.modalHeader}>
-                <h3><IconEye /> Inquiry Details</h3>
-                <button className={styles.modalClose} onClick={() => setViewModal({ open: false, id: null })}>✕</button>
+            <div className={`${styles.modal} ${styles.modalXl}`} style={{ maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}>
+              <div className={styles.cleanModalHeader}>
+                <div>
+                  <div className={styles.cleanModalPreTitle}>MUNICIPAL CEMETERY RECORD</div>
+                  <h3 className={styles.cleanModalTitle}>Inquiry Record Details</h3>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span className={styles.cleanRefPill}>{app.ref}</span>
+                  <button className={styles.cleanModalClose} onClick={() => setViewModal({ open: false, id: null })} title="Close modal">✕</button>
+                </div>
               </div>
-              <div className={styles.modalBody}>
-                {/* Meta banner */}
-                <div className={styles.inquiryMetaBanner} style={{ marginBottom: '16px' }}>
+
+              <div className={styles.modalBody} style={{ overflowY: 'auto', flex: 1 }}>
+                {/* Meta Banner */}
+                <div className={styles.cleanMetaBanner}>
                   <div>
-                    <div className={styles.inquiryMetaName}>{app.fullName}</div>
-                    <div style={{ fontSize: '0.8rem', color: '#7A7570' }}>
-                      Submitted: {app.submittedAt ? new Date(app.submittedAt).toLocaleString('en-PH') : '—'}
+                    <div className={styles.cleanApplicantName}>{app.fullName}</div>
+                    <div className={styles.cleanSubmittedDate}>
+                      Submitted: {app.submittedAt ? new Date(app.submittedAt).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     {getStatusBadge(app.status)}
-                    <span className={styles.inquiryMetaRef}>{app.ref}</span>
                   </div>
                 </div>
 
-                {/* Detail grid */}
-                <div className={styles.detailGrid}>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Email</span>
-                    <span className={`${styles.detailCardValue} ${styles.highlight}`}>{app.email || '—'}</span>
-                    <div style={{ marginTop: '6px' }}>
-                      {app.emailVerified
-                        ? <span className={styles.badgeVerified}>✓ Verified</span>
-                        : <span className={styles.badgeUnverified}>⚠ Unverified</span>
-                      }
+                {/* Section 1: Applicant & Contact */}
+                <div className={styles.cleanSection}>
+                  <div className={styles.cleanSectionHeader}>
+                    <span>APPLICANT & CONTACT INFORMATION</span>
+                  </div>
+                  <div className={styles.cleanGrid}>
+                    <div className={styles.cleanCard}>
+                      <span className={styles.cleanCardLabel}>Email Address</span>
+                      <span className={styles.cleanCardValue}>{app.email || '—'}</span>
+                      <div style={{ marginTop: '5px' }}>
+                        {app.emailVerified
+                          ? <span className={styles.cleanBadgeVerified}>✓ Email Verified</span>
+                          : <span className={styles.cleanBadgeUnverified}>⚠ Unverified Email</span>
+                        }
+                      </div>
+                    </div>
+                    <div className={styles.cleanCard}>
+                      <span className={styles.cleanCardLabel}>Phone & Relationship</span>
+                      <span className={styles.cleanCardValue}>{app.phone || '—'}</span>
+                      <div style={{ fontSize: '0.78rem', color: '#9CA3AF', marginTop: '3px' }}>
+                        Relation: <strong style={{ color: '#E5E7EB' }}>{app.relation || '—'}</strong>
+                      </div>
+                    </div>
+                    <div className={`${styles.cleanCard} ${styles.cleanCardFull}`}>
+                      <span className={styles.cleanCardLabel}>Residential Address</span>
+                      <span className={styles.cleanCardValue}>{app.address || '—'}</span>
                     </div>
                   </div>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Phone & Relation</span>
-                    <span className={styles.detailCardValue}>{app.phone || '—'}</span>
-                    <div style={{ fontSize: '0.78rem', color: '#9A8A6A', marginTop: '4px' }}>{app.relation || '—'}</div>
+                </div>
+
+                {/* Section 2: Deceased & Plot */}
+                <div className={styles.cleanSection}>
+                  <div className={styles.cleanSectionHeader}>
+                    <span>DECEASED & INQUIRY DETAILS</span>
                   </div>
-                  <div className={`${styles.detailCard} ${styles.fullWidth}`}>
-                    <span className={styles.detailCardLabel}>Address</span>
-                    <span className={styles.detailCardValue}>{app.address || '—'}</span>
+                  <div className={styles.cleanGrid}>
+                    <div className={styles.cleanCard}>
+                      <span className={styles.cleanCardLabel}>Deceased Person</span>
+                      <span className={styles.cleanCardValue} style={{ fontSize: '0.98rem', fontWeight: 600 }}>{app.deceased || '—'}</span>
+                    </div>
+                    <div className={styles.cleanCard}>
+                      <span className={styles.cleanCardLabel}>Requested Plot</span>
+                      <span className={styles.cleanCardValue}>{app.plot || '—'}</span>
+                    </div>
+                    <div className={`${styles.cleanCard} ${styles.cleanCardFull}`}>
+                      <span className={styles.cleanCardLabel}>Inquiry Category / Purpose</span>
+                      <span className={styles.cleanCardValue}>{app.reason || '—'}</span>
+                    </div>
+                    <div className={`${styles.cleanCard} ${styles.cleanCardFull}`}>
+                      <span className={styles.cleanCardLabel}>Additional Applicant Notes</span>
+                      <span className={styles.cleanCardValue} style={{ color: '#D1D5DB', whiteSpace: 'pre-wrap' }}>
+                        {app.notes || 'No additional notes provided.'}
+                      </span>
+                    </div>
+                    {app.remarks && (
+                      <div className={`${styles.cleanCard} ${styles.cleanCardFull}`} style={{ background: '#1c1f26', borderColor: '#374151' }}>
+                        <span className={styles.cleanCardLabel}>Admin Remarks</span>
+                        <span className={styles.cleanCardValue}>{app.remarks}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Deceased</span>
-                    <span className={styles.detailCardValue}>{app.deceased || '—'}</span>
+                </div>
+
+                {/* Section 3: REQUIREMENT SUBMISSION (HIGH VISIBILITY) */}
+                <div className={styles.cleanSectionRequirement}>
+                  <div className={styles.cleanReqHeader}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '1.1rem' }}>📜</span>
+                      <span className={styles.cleanReqTitle}>REQUIRED DOCUMENT: DEATH CERTIFICATE</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {getDocStatusBadge(app.documentStatus, app.deathCertificateMethod)}
+                    </div>
                   </div>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Requested Plot</span>
-                    <span className={`${styles.detailCardValue} ${styles.highlight}`}>{app.plot || '—'}</span>
+
+                  {/* Requirement Metadata Strip */}
+                  <div className={styles.cleanReqMetaStrip}>
+                    <div className={styles.cleanReqMetaItem}>
+                      <span className={styles.cleanCardLabel}>Submission Method</span>
+                      <span className={styles.cleanCardValue}>
+                        {app.deathCertificateMethod === 'PHYSICAL' ? '🏢 Physical Copy to Office' : '📄 Digital Upload (Photo / PDF)'}
+                      </span>
+                    </div>
+                    <div className={styles.cleanReqMetaItem}>
+                      <span className={styles.cleanCardLabel}>Verification Status</span>
+                      <span className={styles.cleanCardValue}>
+                        {app.documentStatus || 'Pending Verification'}
+                      </span>
+                    </div>
+                    {app.documentVerifiedAt && (
+                      <div className={styles.cleanReqMetaItem} style={{ gridColumn: '1 / -1' }}>
+                        <span className={styles.cleanCardLabel}>Verified By & Date</span>
+                        <span className={styles.cleanCardValue} style={{ color: '#9CA3AF' }}>
+                          Reviewed on {new Date(app.documentVerifiedAt).toLocaleString('en-PH')} {app.documentVerifiedBy ? `by ${app.documentVerifiedBy}` : ''}
+                        </span>
+                      </div>
+                    )}
+                    {app.documentNotes && (
+                      <div className={styles.cleanReqMetaItem} style={{ gridColumn: '1 / -1' }}>
+                        <span className={styles.cleanCardLabel}>Current Verification Notes</span>
+                        <span className={styles.cleanCardValue} style={{ fontStyle: 'italic', color: '#D1D5DB' }}>
+                          "{app.documentNotes}"
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Preferred Date</span>
-                    <span className={styles.detailCardValue}>{app.formattedDate || app.preferredDate || '—'}</span>
-                  </div>
-                  <div className={styles.detailCard}>
-                    <span className={styles.detailCardLabel}>Preferred Time</span>
-                    <span className={styles.detailCardValue}>{app.preferredTime || '—'}</span>
-                  </div>
-                  <div className={`${styles.detailCard} ${styles.fullWidth}`}>
-                    <span className={styles.detailCardLabel}>Inquiry Category</span>
-                    <span className={`${styles.detailCardValue} ${styles.highlight}`}>{app.reason || '—'}</span>
-                  </div>
-                  <div className={`${styles.detailCard} ${styles.fullWidth}`}>
-                    <span className={styles.detailCardLabel}>Additional Notes</span>
-                    <span className={styles.detailCardValue} style={{ fontStyle: 'italic', color: '#9A8A6A' }}>
-                      {app.notes || 'No additional notes provided.'}
-                    </span>
-                  </div>
-                  {app.remarks && (
-                    <div className={`${styles.detailCard} ${styles.fullWidth}`} style={{ borderColor: 'rgba(200,168,75,0.25)' }}>
-                      <span className={styles.detailCardLabel}>Admin Remarks</span>
-                      <span className={`${styles.detailCardValue} ${styles.highlight}`}>{app.remarks}</span>
+
+                  {/* DOCUMENT / IMAGE VIEWER */}
+                  {app.deathCertificateUrl ? (
+                    <div className={styles.cleanDocViewerBox}>
+                      <div className={styles.cleanDocToolbar}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ fontSize: '0.9rem' }}>📎</span>
+                          <span className={styles.cleanDocFileName} title={app.deathCertificateFileName || 'Death Certificate'}>
+                            {app.deathCertificateFileName || 'Death_Certificate'}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          {isDocImage && (
+                            <button
+                              type="button"
+                              className={styles.cleanBtnActionSm}
+                              onClick={() => setLightboxImage({ open: true, url: app.deathCertificateUrl!, title: `${app.fullName} — Death Certificate` })}
+                              title="Click to zoom in fullscreen"
+                            >
+                              🔍 Expand Fullscreen
+                            </button>
+                          )}
+                          <a
+                            href={app.deathCertificateUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={styles.cleanBtnActionSm}
+                            title="Open original file in new browser tab"
+                          >
+                            ↗ Open in New Tab
+                          </a>
+                          <a
+                            href={app.deathCertificateUrl}
+                            download={app.deathCertificateFileName || 'Death_Certificate'}
+                            className={styles.cleanBtnActionSm}
+                            title="Download original document file"
+                          >
+                            <IconDownload /> Download
+                          </a>
+                        </div>
+                      </div>
+
+                      {/* Display Image or PDF */}
+                      {isDocImage ? (
+                        <div
+                          className={styles.cleanImageContainer}
+                          onClick={() => setLightboxImage({ open: true, url: app.deathCertificateUrl!, title: `${app.fullName} — Death Certificate` })}
+                          title="Click image to open fullscreen preview"
+                        >
+                          <img
+                            src={app.deathCertificateUrl}
+                            alt="Uploaded Death Certificate"
+                            className={styles.cleanDocImage}
+                          />
+                          <div className={styles.cleanImageHoverOverlay}>
+                            <span>🔍 Click image to enlarge fullscreen</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <iframe
+                          src={app.deathCertificateUrl}
+                          title="Death Certificate Document"
+                          className={styles.cleanDocIframe}
+                        />
+                      )}
+                    </div>
+                  ) : app.deathCertificateMethod === 'PHYSICAL' ? (
+                    <div className={styles.cleanPhysicalNoticeBox}>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 600, color: '#93c5fd', marginBottom: '6px' }}>🏢 Physical Document Submission</div>
+                      <p style={{ margin: 0, color: '#D1D5DB', fontSize: '0.84rem', lineHeight: '1.5' }}>
+                        The applicant selected: <em>"I will personally bring the Death Certificate to the Cemetery Office."</em>
+                        <br />
+                        Please inspect the original physical document upon arrival at the Municipal Cemetery Office, then click <strong>"Mark as Verified"</strong> below.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className={styles.cleanMissingNoticeBox}>
+                      ⚠️ No death certificate document or submission option recorded for this inquiry.
                     </div>
                   )}
+
+                  {/* Verification Decision Area */}
+                  <div className={styles.cleanVerifyControls}>
+                    <label className={styles.cleanCardLabel} style={{ marginBottom: '6px', display: 'block' }}>
+                      Administrator Verification Remarks / Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      className={styles.cleanInput}
+                      value={adminDocNotes}
+                      onChange={e => setAdminDocNotes(e.target.value)}
+                      placeholder="e.g. Verified official PSA Death Certificate / Clear image confirmed / Text unreadable..."
+                    />
+
+                    <div className={styles.cleanVerifyBtnRow}>
+                      <button
+                        type="button"
+                        className={styles.btnVerifyMarkValid}
+                        disabled={processingId !== null}
+                        onClick={() => handleVerifyDocument(app.id, 'Verified', adminDocNotes)}
+                        title="Approve and mark document as verified"
+                      >
+                        <IconCheck /> Mark as Verified
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnVerifyMarkReject}
+                        disabled={processingId !== null}
+                        onClick={() => handleVerifyDocument(app.id, 'Rejected', adminDocNotes)}
+                        title="Mark document as rejected or invalid"
+                      >
+                        <IconX /> Reject Document
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnVerifyMarkPending}
+                        disabled={processingId !== null}
+                        onClick={() => handleVerifyDocument(app.id, 'Pending Verification', adminDocNotes)}
+                        title="Reset to Pending"
+                      >
+                        ⏳ Set as Pending
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnVerifyMarkPhysical}
+                        disabled={processingId !== null}
+                        onClick={() => handleVerifyDocument(app.id, 'For Physical Submission', adminDocNotes)}
+                        title="Require physical inspection at office"
+                      >
+                        🏢 For Physical Submission
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <div className={styles.modalFooter}>
+
+              <div className={styles.cleanModalFooter}>
                 <div style={{ display: 'flex', gap: '8px', marginRight: 'auto', flexWrap: 'wrap' }}>
                   {!isAccepted && !isRejected && (
                     <>
                       <button
-                        className={styles.btnAccept}
-                        style={{ padding: '8px 16px', fontSize: '0.82rem' }}
+                        className={styles.btnCleanAccept}
                         onClick={() => { setViewModal({ open: false, id: null }); handleAcceptDirect(app.id); }}
                         disabled={processingId !== null}
                       >
                         <IconCheck /> Accept & Send Email
                       </button>
                       <button
-                        className={styles.btnReject}
-                        style={{ padding: '8px 16px', fontSize: '0.82rem' }}
-                        onClick={() => { setViewModal({ open: false, id: null }); setRejectModal({ open: true, id: app.id, reason: 'Schedule conflict or requirements incomplete.' }); }}
+                        className={styles.btnCleanReject}
+                        onClick={() => { setViewModal({ open: false, id: null }); setRejectModal({ open: true, id: app.id, reason: 'Requirements incomplete or document invalid.' }); }}
                         disabled={processingId !== null}
                       >
                         <IconX /> Reject & Send Email
@@ -983,16 +1382,17 @@ export default function InquiriesPage() {
                   )}
                   {(isAccepted || isRejected) && (
                     <button
-                      className={styles.btnResend}
-                      style={{ padding: '7px 14px', fontSize: '0.8rem' }}
+                      className={styles.btnCleanResend}
                       onClick={() => handleResend(app.id, isAccepted ? 'acceptance' : 'rejection')}
                       disabled={processingId !== null}
                     >
-                      <IconMail /> Resend Notification
+                      <IconMail /> Resend Email
                     </button>
                   )}
                 </div>
-                <button className={styles.btnGold} onClick={() => setViewModal({ open: false, id: null })}>Close</button>
+                <button className={styles.btnCleanClose} onClick={() => setViewModal({ open: false, id: null })}>
+                  Close
+                </button>
               </div>
             </div>
           </div>
@@ -1063,8 +1463,60 @@ export default function InquiriesPage() {
                 </div>
               )}
             </div>
-            <div className={styles.modalFooter}>
-              <button className={styles.btnGold} onClick={() => setEmailLogsModal(false)}>Close</button>
+            <div className={styles.cleanModalFooter}>
+              <button className={styles.btnCleanClose} onClick={() => setEmailLogsModal(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════════════════════════
+           IMAGE LIGHTBOX (FULLSCREEN INSPECTION)
+          ════════════════════════════════════ */}
+      {lightboxImage?.open && (
+        <div
+          className={styles.lightboxOverlay}
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className={styles.lightboxContainer} onClick={e => e.stopPropagation()}>
+            <div className={styles.lightboxHeader}>
+              <div className={styles.lightboxTitle}>
+                <span>📷</span> {lightboxImage.title || 'Requirement Document Preview'}
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <a
+                  href={lightboxImage.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.lightboxBtnLink}
+                  title="Open full image in new browser tab"
+                >
+                  Open Original ↗
+                </a>
+                <a
+                  href={lightboxImage.url}
+                  download="death-certificate"
+                  className={styles.lightboxBtnLink}
+                  title="Download image"
+                >
+                  Download ⬇
+                </a>
+                <button
+                  type="button"
+                  className={styles.lightboxBtnClose}
+                  onClick={() => setLightboxImage(null)}
+                  title="Close preview"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div className={styles.lightboxBody}>
+              <img
+                src={lightboxImage.url}
+                alt="Full Size Requirement"
+                className={styles.lightboxImg}
+              />
             </div>
           </div>
         </div>

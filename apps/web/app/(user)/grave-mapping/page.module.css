@@ -1,9 +1,9 @@
 .page {
   width: 100%;
-  height: calc(100vh - 67px);
-  height: calc(100dvh - 67px);
+  height: calc(100vh - var(--navbar-height, 68px));
+  height: calc(100dvh - var(--navbar-height, 68px));
   min-height: 480px;
-  margin-top: 67px;
+  margin-top: var(--navbar-height, 68px);
   overflow: hidden;
   background: #080808;
   color: #f0ede6;

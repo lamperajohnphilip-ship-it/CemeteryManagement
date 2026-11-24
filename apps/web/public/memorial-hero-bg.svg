@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800">
+  <defs>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#78845b"/>
+      <stop offset="1" stop-color="#263b29"/>
+    </linearGradient>
+    <linearGradient id="petal" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fffdf4"/>
+      <stop offset=".65" stop-color="#e1d8c5"/>
+      <stop offset="1" stop-color="#a89b83"/>
+    </linearGradient>
+    <g id="rose" fill="url(#petal)" stroke="#d4cbb9" stroke-opacity=".35">
+      <ellipse cy="-20" rx="14" ry="27"/>
+      <ellipse cy="-20" rx="14" ry="27" transform="rotate(45)"/>
+      <ellipse cy="-20" rx="14" ry="27" transform="rotate(90)"/>
+      <ellipse cy="-20" rx="14" ry="27" transform="rotate(135)"/>
+      <ellipse cy="-13" rx="11" ry="20" transform="rotate(22.5)"/>
+      <ellipse cy="-13" rx="11" ry="20" transform="rotate(67.5)"/>
+      <ellipse cy="-13" rx="11" ry="20" transform="rotate(112.5)"/>
+      <ellipse cy="-13" rx="11" ry="20" transform="rotate(157.5)"/>
+      <circle r="9" fill="#bda56b" stroke="none"/>
+    </g>
+  </defs>
+  <g stroke="#53613d" stroke-width="7" stroke-linecap="round" opacity=".8">
+    <path d="M65 800C145 630 170 470 210 270"/>
+    <path d="M170 800C260 625 360 460 430 280"/>
+    <path d="M300 800C330 660 425 555 530 410"/>
+    <path d="M15 690C130 585 210 505 320 420"/>
+  </g>
+  <g fill="url(#leaf)" stroke="#9e9c72" stroke-opacity=".22" stroke-width="2">
+    <path d="M150 640C38 624 5 562 22 510c70 10 119 51 128 130Z"/>
+    <path d="M190 580c-2-104 50-157 105-163 5 70-32 132-105 163Z"/>
+    <path d="M292 670c-110-29-142-91-121-145 71 20 115 69 121 145Z"/>
+    <path d="M350 605c14-109 74-151 130-149-2 71-45 128-130 149Z"/>
+    <path d="M420 710c-99-47-120-115-90-164 66 31 100 87 90 164Z"/>
+    <path d="M85 475C-12 430-28 365 6 320c67 35 99 94 79 155Z"/>
+    <path d="M175 425c12-108 71-152 127-151-1 71-43 128-127 151Z"/>
+    <path d="M48 315C-40 263-50 193-12 152c61 44 84 106 60 163Z"/>
+  </g>
+  <g opacity=".9">
+    <use href="#rose" transform="translate(185 260) scale(1.7)"/>
+    <use href="#rose" transform="translate(405 330) scale(1.4)"/>
+    <use href="#rose" transform="translate(285 480) scale(1.85)"/>
+    <use href="#rose" transform="translate(78 515) scale(1.15)"/>
+    <use href="#rose" transform="translate(485 500) scale(1.1)"/>
+  </g>
+  <g fill="#e9e1d0" opacity=".72">
+    <circle cx="340" cy="230" r="5"/><circle cx="360" cy="245" r="4"/>
+    <circle cx="385" cy="220" r="5"/><circle cx="414" cy="250" r="4"/>
+    <circle cx="505" cy="330" r="5"/><circle cx="530" cy="345" r="4"/>
+    <circle cx="555" cy="325" r="5"/><circle cx="580" cy="350" r="4"/>
+  </g>
+</svg>

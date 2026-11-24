@@ -1,7 +1,17 @@
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=DM+Mono:wght@300;400&family=Cinzel:wght@400;600&display=swap');
 
 :root {
+  --navbar-height: 68px;
   --stone: #1a1814;
+}
+
+@media (max-width: 860px) {
+  :root {
+    --navbar-height: 88px;
+  }
+}
+
+:root {
   --ash: #2c2925;
   --fog: #3d3830;
   --bone: #e8e0d0;

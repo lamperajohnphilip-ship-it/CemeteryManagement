@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import styles from './page.module.css';
 import { getDeceasedRecords } from '../../../actions/deceased';
 import { getPendingInquiriesCount } from '../../../actions/inquiry';
+import { getPayorSummaryStats } from '../../../actions/payors';
 
 interface DeceasedRecord {
   id: string;
@@ -16,9 +18,17 @@ interface DeceasedRecord {
   createdAt: string | Date;
 }
 
+interface PayorStats {
+  totalPayors: number;
+  totalDeceasedUnderPayors: number;
+  overduePayorsCount: number;
+  totalOutstandingRentalBalances: number;
+}
+
 export default function AdminDashboardPage() {
   const [records, setRecords] = useState<DeceasedRecord[]>([]);
   const [pendingInquiriesCount, setPendingInquiriesCount] = useState(0);
+  const [payorStats, setPayorStats] = useState<PayorStats | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -28,9 +38,10 @@ export default function AdminDashboardPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [recordsRes, inquiriesRes] = await Promise.allSettled([
+      const [recordsRes, inquiriesRes, payorRes] = await Promise.allSettled([
         getDeceasedRecords(),
         getPendingInquiriesCount(),
+        getPayorSummaryStats(),
       ]);
 
       if (recordsRes.status === 'fulfilled' && recordsRes.value?.success && Array.isArray(recordsRes.value.records)) {
@@ -39,6 +50,10 @@ export default function AdminDashboardPage() {
 
       if (inquiriesRes.status === 'fulfilled' && inquiriesRes.value?.success && typeof inquiriesRes.value.count === 'number') {
         setPendingInquiriesCount(inquiriesRes.value.count);
+      }
+
+      if (payorRes.status === 'fulfilled' && payorRes.value?.success) {
+        setPayorStats(payorRes.value.stats as PayorStats);
       }
     } catch (e) {
       console.error('Failed to load dashboard data:', e);
@@ -102,26 +117,54 @@ export default function AdminDashboardPage() {
           <div className={styles.statLabel}>Total Burials</div>
         </div>
         <div className={styles.statCard}>
-          <div className={styles.statIcon}>🪦</div>
-          <div className={styles.statNumber}>156</div>
-          <div className={styles.statLabel}>Available Plots</div>
-        </div>
-        <div className={styles.statCard}>
           <div className={styles.statIcon}>📅</div>
           <div className={styles.statNumber}>{loading ? '…' : pendingInquiriesCount}</div>
           <div className={styles.statLabel}>Pending Inquiries</div>
-        </div>
-        <div className={styles.statCard}>
-          <div className={styles.statIcon}>💬</div>
-          <div className={styles.statNumber}>24</div>
-          <div className={styles.statLabel}>SMS This Month</div>
         </div>
         <div className={styles.statCard}>
           <div className={styles.statIcon}>💰</div>
           <div className={styles.statNumber}>{loading ? '…' : `₱${totalCollected.toLocaleString()}`}</div>
           <div className={styles.statLabel}>Total Collected</div>
         </div>
+        <div className={styles.statCard}>
+          <div className={styles.statIcon}>👥</div>
+          <div className={styles.statNumber}>{loading ? '…' : (payorStats?.totalPayors ?? '—')}</div>
+          <div className={styles.statLabel}>Total Payors</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statIcon}>⚠️</div>
+          <div className={styles.statNumber} style={{ color: payorStats && payorStats.overduePayorsCount > 0 ? '#f87171' : '#E2C97E' }}>
+            {loading ? '…' : (payorStats?.overduePayorsCount ?? '—')}
+          </div>
+          <div className={styles.statLabel}>Overdue Payors</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statIcon}>📋</div>
+          <div className={styles.statNumber}>{loading ? '…' : (payorStats?.totalDeceasedUnderPayors ?? '—')}</div>
+          <div className={styles.statLabel}>Deceased w/ Payors</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statIcon}>🏦</div>
+          <div className={styles.statNumber} style={{ fontSize: '1.4rem', color: payorStats && payorStats.totalOutstandingRentalBalances > 0 ? '#f87171' : '#E2C97E' }}>
+            {loading ? '…' : payorStats ? `₱${payorStats.totalOutstandingRentalBalances.toLocaleString()}` : '—'}
+          </div>
+          <div className={styles.statLabel}>Unpaid Rental Balances</div>
+        </div>
       </div>
+
+      {/* ── Payor Monitoring Quick Link ────────────────────────── */}
+      {!loading && payorStats && payorStats.overduePayorsCount > 0 && (
+        <div className={styles.alertBanner}>
+          <span>⚠️</span>
+          <span>
+            <strong>{payorStats.overduePayorsCount} payors</strong> have overdue rental payments totaling{' '}
+            <strong>₱{payorStats.totalOutstandingRentalBalances.toLocaleString()}</strong>.
+          </span>
+          <Link href="/admin/payors" className={styles.alertLink}>
+            View Payor Management →
+          </Link>
+        </div>
+      )}
 
       {/* ── Two-column panels ──────────────────────────────────── */}
       <div className={styles.twoCol}>

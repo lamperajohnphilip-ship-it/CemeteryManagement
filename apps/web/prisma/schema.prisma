@@ -24,6 +24,25 @@ model Admin {
   updatedAt      DateTime  @default(now()) @updatedAt
 }
 
+model Payor {
+  id              String           @id @default(cuid())
+  name            String           @unique
+  contactNo       String?
+  address         String?
+  email           String?
+  notes           String?
+
+  deceasedRecords DeceasedRecord[]
+  paymentRecords  PaymentRecord[]
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([name])
+  @@index([contactNo])
+  @@map("payors")
+}
+
 model DeceasedRecord {
   id               String   @id @default(cuid())
   REF_NO           String   @unique
@@ -43,6 +62,17 @@ model DeceasedRecord {
   archivedAt       DateTime?
   archiveReason    String?
 
+  // Relationship to Payor
+  payorId          String?
+  payor            Payor?           @relation(fields: [payorId], references: [id], onDelete: SetNull)
+
+  // Grave and rental monitoring attributes
+  graveLocation    String?          // e.g. "Section B, Plot 42", "Lower Cemetery Lot 12"
+  relationship     String?          // Relationship to payor (e.g. "Father", "Mother", "Spouse", "Child")
+  annualRentalRate Float?           @default(500)
+  lastPaymentYear  Int?
+  lastPaymentDate  DateTime?
+
   payments         PaymentRecord[]
 
   createdAt        DateTime @default(now())
@@ -53,6 +83,7 @@ model DeceasedRecord {
   @@index([CONTACT_NO])
   @@index([STATUS])
   @@index([isArchived])
+  @@index([payorId])
   @@map("deceased_records")
 }
 
@@ -108,6 +139,15 @@ model PaymentRecord {
   deceasedRecordId String?
   deceasedRecord   DeceasedRecord? @relation(fields: [deceasedRecordId], references: [id], onDelete: SetNull)
 
+  // Relationship to Payor
+  payorId          String?
+  payor            Payor?          @relation(fields: [payorId], references: [id], onDelete: SetNull)
+
+  graveLocation    String?
+  relationship     String?
+  yearCoveredStart Int?
+  yearCoveredEnd   Int?
+
   isArchived       Boolean         @default(false)
   archivedAt       DateTime?
   archiveReason    String?
@@ -120,6 +160,7 @@ model PaymentRecord {
   @@index([CONTACT_NO])
   @@index([STATUS])
   @@index([deceasedRecordId])
+  @@index([payorId])
   @@map("payment_records")
 }
 
@@ -142,6 +183,16 @@ model Inquiries {
   reason           String
   notes            String?
   remarks          String?
+
+  // Death Certificate Submission & Verification
+  deathCertificateMethod   String?   // 'UPLOAD' | 'PHYSICAL'
+  deathCertificateUrl      String?   // Storage URL or file path
+  deathCertificateFileName String?   // Original uploaded filename
+  deathCertificateMime     String?   // MIME type (image/jpeg, image/png, application/pdf)
+  documentStatus           String?   @default("Pending Verification") // 'Pending Verification' | 'Verified' | 'For Physical Submission' | 'Rejected'
+  documentVerifiedAt       DateTime?
+  documentVerifiedBy       String?   // Admin identifier who verified
+  documentNotes            String?   // Admin notes / rejection reasons
 
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @default(now()) @updatedAt
@@ -166,6 +217,9 @@ model Announcement {
   validFrom   String?
   validUntil  String?
   views       Int      @default(0)
+
+  comments    AnnouncementComment[]
+  reactions   AnnouncementReaction[]
 
   @@index([status])
   @@index([date])
@@ -318,5 +372,37 @@ model EmailNotificationLog {
   @@index([recipient])
   @@index([inquiryId])
   @@map("email_notification_logs")
+}
+
+model AnnouncementComment {
+  id             Int          @id @default(autoincrement())
+  author         String
+  avatar         String
+  text           String
+  date           DateTime     @default(now())
+  likes          Int          @default(0)
+  announcementId Int
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@map("announcement_comments")
+}
+
+model AnnouncementReaction {
+  id             Int          @id @default(autoincrement())
+  type           String
+  announcementId Int
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@map("announcement_reactions")
+}
+
+model Feedback {
+  id         Int       @id @default(autoincrement())
+  user_name  String    @db.VarChar(100)
+  rating     Int
+  comment    String?
+  created_at DateTime? @default(now())
+
+  @@map("feedback")
 }
 

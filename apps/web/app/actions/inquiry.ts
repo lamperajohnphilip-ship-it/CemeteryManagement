@@ -32,6 +32,10 @@ export async function submitInquiry(data: {
   BURIAL_DATE?: string;
   TIME?: string;
   notes?: string;
+  deathCertificateMethod?: 'UPLOAD' | 'PHYSICAL';
+  deathCertificateUrl?: string | null;
+  deathCertificateFileName?: string | null;
+  deathCertificateMime?: string | null;
 }) {
   try {
     // 1. Strict Input Validation
@@ -49,6 +53,27 @@ export async function submitInquiry(data: {
       return { success: false, message: 'Please provide a valid email address.' };
     }
 
+    // Death Certificate requirement validation:
+    // User must choose either UPLOAD (with a file) or PHYSICAL submission
+    if (!data.deathCertificateMethod) {
+      return {
+        success: false,
+        message: 'Please provide a Death Certificate submission choice: upload a digital copy or select personal physical submission.',
+      };
+    }
+
+    if (data.deathCertificateMethod === 'UPLOAD' && !data.deathCertificateUrl) {
+      return {
+        success: false,
+        message: 'Please upload a scanned copy or clear photo of the Death Certificate, or select physical submission.',
+      };
+    }
+
+    const initialDocStatus =
+      data.deathCertificateMethod === 'PHYSICAL'
+        ? 'For Physical Submission'
+        : 'Pending Verification';
+
     // 2. Strict Email Verification Enforcement (NO BYPASS ALLOWED)
     const isVerified = await isEmailVerifiedRecently(emailClean, 180); // 3-hour window
     if (!isVerified) {
@@ -56,31 +81,6 @@ export async function submitInquiry(data: {
         success: false,
         message: 'Your email address must be verified before submitting. Please click "Verify Email" to receive and enter a 6-digit code.',
       };
-    }
-
-    // 3. Double-booking prevention: check if an Accepted inquiry already occupies this slot
-    if (data.BURIAL_DATE && data.TIME) {
-      const targetDate = new Date(data.BURIAL_DATE + 'T00:00:00');
-      const startOfDay = new Date(targetDate);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(targetDate);
-      endOfDay.setHours(23, 59, 59, 999);
-
-      const conflicting = await prisma.inquiries.findFirst({
-        where: {
-          BURIAL_DATE: { gte: startOfDay, lte: endOfDay },
-          TIME: data.TIME.trim(),
-          STATUS: 'Accepted',
-        },
-        select: { id: true, APP_ID: true },
-      });
-
-      if (conflicting) {
-        return {
-          success: false,
-          message: `This schedule is already booked (Ref: ${conflicting.APP_ID}). Please select another available date and time.`,
-        };
-      }
     }
 
     const record = await prisma.inquiries.create({
@@ -97,6 +97,11 @@ export async function submitInquiry(data: {
         BURIAL_DATE: data.BURIAL_DATE ? new Date(data.BURIAL_DATE) : null,
         TIME: data.TIME?.trim() || null,
         notes: data.notes?.trim() || null,
+        deathCertificateMethod: data.deathCertificateMethod || null,
+        deathCertificateUrl: data.deathCertificateUrl || null,
+        deathCertificateFileName: data.deathCertificateFileName || null,
+        deathCertificateMime: data.deathCertificateMime || null,
+        documentStatus: initialDocStatus,
         STATUS: 'Pending',
         emailVerified: true,
         emailVerifiedAt: new Date(),
@@ -175,33 +180,6 @@ export async function acceptInquiry(id: number, remarks?: string) {
         message: `Inquiry ${existing.APP_ID} has already been accepted.`,
         record: existing,
       };
-    }
-
-    // Double-booking prevention: check if another Accepted inquiry already has same date+time
-    if (existing.BURIAL_DATE && existing.TIME) {
-      const startOfDay = new Date(existing.BURIAL_DATE);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(existing.BURIAL_DATE);
-      endOfDay.setHours(23, 59, 59, 999);
-
-      const conflicting = await prisma.inquiries.findFirst({
-        where: {
-          id: { not: id },
-          BURIAL_DATE: { gte: startOfDay, lte: endOfDay },
-          TIME: existing.TIME,
-          STATUS: 'Accepted',
-        },
-        select: { id: true, APP_ID: true },
-      });
-
-      if (conflicting) {
-        return {
-          success: false,
-          emailSent: false,
-          smsSent: false,
-          message: `Cannot accept — schedule conflict with already-accepted inquiry ${conflicting.APP_ID}. The same date and time is already booked.`,
-        };
-      }
     }
 
     // Atomic database update
@@ -534,4 +512,64 @@ export async function getPendingInquiriesCount() {
     return { success: false, count: 0, message: error.message };
   }
 }
+
+/**
+ * Update the verification status of a death certificate (Uploaded or Physical).
+ * Document statuses:
+ * - 'Pending Verification'
+ * - 'Verified'
+ * - 'For Physical Submission'
+ * - 'Rejected'
+ */
+export async function verifyDocument(
+  id: number,
+  status: 'Verified' | 'Rejected' | 'Pending Verification' | 'For Physical Submission',
+  notes?: string
+) {
+  try {
+    const admin = await requireAdmin();
+
+    const existing = await prisma.inquiries.findUnique({
+      where: { id },
+    });
+
+    if (!existing) {
+      return { success: false, message: 'Inquiry record not found.' };
+    }
+
+    const updated = await prisma.inquiries.update({
+      where: { id },
+      data: {
+        documentStatus: status,
+        documentNotes: notes?.trim() || existing.documentNotes,
+        documentVerifiedAt: new Date(),
+        documentVerifiedBy: admin.name || admin.email,
+      },
+    });
+
+    // Record audit log
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          activity: `Death Certificate for inquiry ${existing.APP_ID} marked as "${status}" by ${admin.name}`,
+          category: 'DOCUMENT_VERIFIED',
+          admin: admin.email,
+          status: 'Success',
+          details: `Status: ${status}, Deceased: ${existing.DECEASED || 'N/A'}, Notes: ${notes || 'None'}`,
+        },
+      });
+    } catch (_) {}
+
+    safeRevalidate('/admin/inquiries');
+    return {
+      success: true,
+      record: updated,
+      message: `Document status successfully updated to "${status}".`,
+    };
+  } catch (error: any) {
+    console.error('Failed to verify document:', error);
+    return { success: false, message: error.message || 'Failed to update document status.' };
+  }
+}
+
 

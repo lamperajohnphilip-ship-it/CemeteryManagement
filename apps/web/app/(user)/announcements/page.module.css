@@ -1,8 +1,8 @@
 .announcementsPage {
   position: relative;
   z-index: 1;
-  min-height: calc(100vh - 60px);
-  padding-top: 60px;
+  min-height: calc(100vh - var(--navbar-height, 68px));
+  padding-top: var(--navbar-height, 68px);
   display: flex;
   flex-direction: column;
 }

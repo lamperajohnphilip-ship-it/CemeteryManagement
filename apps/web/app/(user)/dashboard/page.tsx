@@ -480,9 +480,9 @@ export default function Home() {
           {/* Prominent Memorial Search Section */}
           <div className={styles.searchHero} ref={searchContainerRef}>
             <div className={styles.searchLabelRow}>
-              <span className={styles.searchLabelIcon}>🔍</span>
+              <span className={styles.searchDot} aria-hidden="true" />
               <span className={styles.searchLabelText}>Search Memorial Records:</span>
-              <span className={styles.searchLabelSub}>Locate records by deceased name, payor, or plot reference</span>
+              <span className={styles.searchLabelSub}>locate records by deceased name, payor, or plot reference</span>
             </div>
 
             <div className={styles.searchWrap}>
@@ -551,6 +551,25 @@ export default function Home() {
                 </div>
               </div>
             )}
+          </div>
+
+          <div className={styles.desktopStats} aria-label="Cemetery portal highlights">
+            <div className={styles.desktopStat}>
+              <strong>{deceasedRecords.length > 0 ? `${deceasedRecords.length.toLocaleString()}+` : '1,200+'}</strong>
+              <span>Memorial Records</span>
+            </div>
+            <div className={styles.desktopStat}>
+              <strong>100%</strong>
+              <span>Digitized Mapping</span>
+            </div>
+            <div className={styles.desktopStat}>
+              <strong>24 / 7</strong>
+              <span>Public Portal</span>
+            </div>
+            <div className={styles.desktopStat}>
+              <strong>Jasaan</strong>
+              <span>Municipal Cemetery</span>
+            </div>
           </div>
 
           {/* Interactive Memorial Remembrance & Tribute Pavilion */}

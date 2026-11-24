@@ -1,22 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { submitInquiry } from '../../actions/inquiry';
 import { sendEmailOtp, verifyEmailOtp } from '../../actions/otp';
-import { getBookedSchedules, type BookedScheduleItem } from '../../actions/schedule';
 import styles from './page.module.css';
-
-const ALL_TIME_SLOTS = [
-  '8:00 AM \u2013 9:00 AM',
-  '9:00 AM \u2013 10:00 AM',
-  '10:00 AM \u2013 11:00 AM',
-  '11:00 AM \u2013 12:00 PM',
-  '1:00 PM \u2013 2:00 PM',
-  '2:00 PM \u2013 3:00 PM',
-  '3:00 PM \u2013 4:00 PM',
-  '4:00 PM \u2013 5:00 PM',
-];
 
 export default function InquiryPage() {
   const [step, setStep] = useState(1);
@@ -34,19 +22,28 @@ export default function InquiryPage() {
     reason: '',
     deceased: '',
     plot: '',
-    preferredDate: '',
-    preferredTime: '',
     notes: ''
   });
 
   const [errors, setErrors] = useState<Record<string, boolean | string>>({});
-
-  // Schedule availability state
-  const [bookedSlots, setBookedSlots] = useState<BookedScheduleItem[]>([]);
-  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [refNum, setRefNum] = useState('');
+
+  // Death Certificate submission states
+  const [deathCertMethod, setDeathCertMethod] = useState<'UPLOAD' | 'PHYSICAL' | ''>('');
+  const [uploadedFile, setUploadedFile] = useState<{
+    name: string;
+    url: string;
+    mime: string;
+    size?: number;
+  } | null>(null);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [physicalAgreed, setPhysicalAgreed] = useState(false);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Email OTP Verification States
   const [isEmailVerified, setIsEmailVerified] = useState(false);
@@ -92,10 +89,6 @@ export default function InquiryPage() {
   }, [resendCooldown]);
 
   useEffect(() => {
-    const today = new Date().toISOString().split('T')[0] || '';
-    const dateInput = document.getElementById('f-date') as HTMLInputElement;
-    if (dateInput) dateInput.min = today;
-
     // Handle One-Click Secure Verification Link redirect (?email=...&verified=true)
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -122,30 +115,6 @@ export default function InquiryPage() {
     }
   }, []);
 
-  // Fetch booked schedules when date changes
-  const fetchScheduleForDate = useCallback(async (dateStr: string) => {
-    if (!dateStr) { setBookedSlots([]); return; }
-    setIsLoadingSlots(true);
-    try {
-      const month = dateStr.substring(0, 7); // 'YYYY-MM'
-      const res = await getBookedSchedules(month);
-      if (res.success && res.schedules) {
-        setBookedSlots(res.schedules);
-      }
-    } catch (_) {}
-    setIsLoadingSlots(false);
-  }, []);
-
-  const getSlotStatus = (date: string, time: string): 'available' | 'accepted' | 'pending' => {
-    for (const slot of bookedSlots) {
-      if (slot.date === date && slot.time === time) {
-        if (slot.status === 'accepted' || slot.status === 'confirmed') return 'accepted';
-        if (slot.status === 'pending' || slot.status === 'in progress') return 'pending';
-      }
-    }
-    return 'available';
-  };
-
   const handleInputChange = (field: string, value: string | boolean) => {
     if (field === 'email') {
       // If user edits email, require re-verification
@@ -154,22 +123,8 @@ export default function InquiryPage() {
       setOtpCode('');
       setOtpMessage(null);
     }
-    if (field === 'preferredDate' && typeof value === 'string') {
-      fetchScheduleForDate(value);
-      // Reset time when date changes
-      setFormData(prev => ({ ...prev, preferredDate: value, preferredTime: '' }));
-      setErrors(prev => ({ ...prev, preferredDate: false, preferredTime: false, slotBooked: false }));
-      return;
-    }
-    if (field === 'preferredTime' && typeof value === 'string') {
-      const status = getSlotStatus(formData.preferredDate, value);
-      if (status === 'accepted') {
-        setErrors(prev => ({ ...prev, slotBooked: 'This schedule is unavailable. Please select another available date and time.' }));
-        return;
-      }
-    }
     setFormData(prev => ({ ...prev, [field]: value }));
-    setErrors(prev => ({ ...prev, [field]: false, emailNotVerified: false, slotBooked: false }));
+    setErrors(prev => ({ ...prev, [field]: false, emailNotVerified: false }));
   };
 
   // --- Email OTP Verification Handlers ---
@@ -256,6 +211,86 @@ export default function InquiryPage() {
     setOtpMessage(null);
   };
 
+  // --- Death Certificate Handlers ---
+  const handleFileUpload = async (file: File) => {
+    setUploadError(null);
+    if (!file) return;
+
+    const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+    const validExts = ['.pdf', '.jpg', '.jpeg', '.png'];
+    const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+
+    if (!validTypes.includes(file.type.toLowerCase()) && !validExts.includes(ext)) {
+      setUploadError('Invalid format. Please upload a PDF, JPG, or PNG document.');
+      return;
+    }
+
+    if (file.size > 15 * 1024 * 1024) {
+      setUploadError('File exceeds 15MB size limit.');
+      return;
+    }
+
+    // Set local image thumbnail
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (e) => setFilePreviewUrl(e.target?.result as string);
+      reader.readAsDataURL(file);
+    } else {
+      setFilePreviewUrl(null);
+    }
+
+    setIsUploadingFile(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+
+      const res = await fetch('/api/inquiries/upload', {
+        method: 'POST',
+        body: fd,
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        setUploadedFile({
+          name: data.fileName,
+          url: data.url,
+          mime: data.mime,
+          size: data.size,
+        });
+        setDeathCertMethod('UPLOAD');
+        setPhysicalAgreed(false);
+        setErrors(prev => ({ ...prev, deathCert: false }));
+      } else {
+        setUploadError(data.message || 'Failed to upload document.');
+      }
+    } catch (err: any) {
+      setUploadError(err.message || 'Error communicating with upload server.');
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
+
+  const handleRemoveFile = () => {
+    setUploadedFile(null);
+    setFilePreviewUrl(null);
+    setUploadError(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleSelectPhysical = (checked: boolean) => {
+    setPhysicalAgreed(checked);
+    if (checked) {
+      setDeathCertMethod('PHYSICAL');
+      setUploadedFile(null);
+      setFilePreviewUrl(null);
+      setUploadError(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setErrors(prev => ({ ...prev, deathCert: false }));
+    } else {
+      setDeathCertMethod('');
+    }
+  };
+
   const validateStep1 = () => {
     const newErrors: Record<string, boolean | string> = {};
     if (formData.firstName.trim().length < 2) newErrors.firstName = true;
@@ -273,16 +308,15 @@ export default function InquiryPage() {
   const validateStep2 = () => {
     const newErrors: Record<string, boolean | string> = {};
     if (!formData.reason) newErrors.reason = true;
-    if (!formData.preferredDate) newErrors.preferredDate = true;
-    if (!formData.preferredTime) newErrors.preferredTime = true;
 
-    // Check if selected slot is booked
-    if (formData.preferredDate && formData.preferredTime) {
-      const status = getSlotStatus(formData.preferredDate, formData.preferredTime);
-      if (status === 'accepted') {
-        newErrors.slotBooked = 'This schedule is unavailable. Please select another available date and time.';
-        newErrors.preferredTime = true;
-      }
+    // Death Certificate requirement validation:
+    // Must select either Upload (with uploaded file) or Physical submission
+    if (!deathCertMethod) {
+      newErrors.deathCert = 'Please select a Death Certificate option: Upload a copy or bring physical document.';
+    } else if (deathCertMethod === 'UPLOAD' && !uploadedFile?.url) {
+      newErrors.deathCert = 'Please upload a scanned copy or clear photo of the Death Certificate (PDF, JPG, PNG).';
+    } else if (deathCertMethod === 'PHYSICAL' && !physicalAgreed) {
+      newErrors.deathCert = 'Please confirm that you will personally bring the Death Certificate to the Cemetery Office.';
     }
 
     setErrors(newErrors);
@@ -328,9 +362,11 @@ export default function InquiryPage() {
         reason: formData.reason,
         DECEASED: formData.deceased.trim(),
         REQUESTED_PLOT: formData.plot.trim(),
-        BURIAL_DATE: formData.preferredDate,
-        TIME: formData.preferredTime,
-        notes: formData.notes.trim()
+        notes: formData.notes.trim(),
+        deathCertificateMethod: deathCertMethod as 'UPLOAD' | 'PHYSICAL',
+        deathCertificateUrl: deathCertMethod === 'UPLOAD' ? (uploadedFile?.url || undefined) : undefined,
+        deathCertificateFileName: deathCertMethod === 'UPLOAD' ? (uploadedFile?.name || undefined) : undefined,
+        deathCertificateMime: deathCertMethod === 'UPLOAD' ? (uploadedFile?.mime || undefined) : undefined,
       });
 
       if (!res.success) {
@@ -346,7 +382,7 @@ export default function InquiryPage() {
       setSubmitError(e?.message || 'A network error occurred while submitting.');
       return;
     }
-    
+
     // Update local notifications so the admin bell icon works
     const fullName = formData.firstName.trim() + ' ' + formData.lastName.trim();
     let notifications = [];
@@ -434,7 +470,6 @@ export default function InquiryPage() {
     setShowFeedbackModal(false);
   };
 
-  const fmtDate = formData.preferredDate ? new Date(formData.preferredDate + 'T00:00:00').toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) : '—';
   const pct = (step / totalSteps) * 100;
   const currentActiveRating = feedbackHoverRating || feedbackRating;
 
@@ -462,8 +497,14 @@ export default function InquiryPage() {
           <div className={styles.successDetRow}><div className={styles.successDetKey}>NAME</div><div className={styles.successDetVal}>{formData.firstName + ' ' + formData.lastName}</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>EMAIL</div><div className={styles.successDetVal}>{formData.email} (✓ Verified)</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>CATEGORY</div><div className={styles.successDetVal}>{formData.reason}</div></div>
-          <div className={styles.successDetRow}><div className={styles.successDetKey}>DATE</div><div className={styles.successDetVal}>{fmtDate}</div></div>
-          <div className={styles.successDetRow}><div className={styles.successDetKey}>TIME</div><div className={styles.successDetVal}>{formData.preferredTime}</div></div>
+          <div className={styles.successDetRow}>
+            <div className={styles.successDetKey}>DEATH CERTIFICATE</div>
+            <div className={styles.successDetVal}>
+              {deathCertMethod === 'UPLOAD'
+                ? `Uploaded (${uploadedFile?.name || 'File attached'}) · Pending Verification`
+                : 'Physical Submission · To be presented at Cemetery Office'}
+            </div>
+          </div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>STATUS</div><div className={`${styles.successDetVal} ${styles.statusPending}`}>PENDING · Awaiting Admin Confirmation</div></div>
         </div>
 
@@ -606,8 +647,8 @@ export default function InquiryPage() {
       <div className={styles.infoPanel}>
         <div>
           <div className={styles.infoEyebrow}>CEMETERY SERVICES</div>
-          <h1 className={styles.infoTitle}>BOOK AN<br /><em>INQUIRY</em></h1>
-          <p className={styles.infoDesc}>Schedule a burial, grave reservation, records retrieval, or any service with the Jasaan Municipal Cemetery Office.</p>
+          <h1 className={styles.infoTitle}>SUBMIT AN<br /><em>INQUIRY</em></h1>
+          <p className={styles.infoDesc}>Submit a burial, grave reservation, records retrieval, or any service inquiry to the Jasaan Municipal Cemetery Office. No scheduling required — the admin will process your request accordingly.</p>
           <div className={styles.infoDivider}></div>
           <div className={styles.stepsLabel}>HOW IT WORKS</div>
           <div className={styles.stepItem}>
@@ -621,7 +662,7 @@ export default function InquiryPage() {
             <div className={styles.stepNum}>2</div>
             <div>
               <div className={styles.stepTitle}>INQUIRY INFO</div>
-              <div className={styles.stepDesc}>Select the reason, date, and time.</div>
+              <div className={styles.stepDesc}>Select your reason for inquiry and provide deceased details.</div>
             </div>
           </div>
           <div className={styles.stepItem}>
@@ -689,7 +730,7 @@ export default function InquiryPage() {
                     Email Address (Gmail / Personal Email) <span className={styles.req}>*</span>
                     {isEmailVerified && <span style={{ color: '#86efac', marginLeft: 'auto', fontWeight: 'bold' }}>✓ Email Verified</span>}
                   </label>
-                  
+
                   <div className={styles.emailInputWrap}>
                     <input
                       className={`${styles.formInput} ${errors.email || errors.emailNotVerified ? styles.formInputErr : ''}`}
@@ -739,7 +780,7 @@ export default function InquiryPage() {
                       <div className={styles.otpBoxHeader}>
                         <span>✉️ Enter 6-Digit Code Sent to {formData.email}</span>
                       </div>
-                      
+
                       <p style={{ margin: '0 0 10px 0', fontSize: '0.78rem', color: 'rgba(232, 224, 208, 0.7)', lineHeight: 1.4 }}>
                         Check your Gmail inbox (or spam folder) for the 6-digit code, or click the one-click link inside the email to verify instantly.
                       </p>
@@ -845,8 +886,8 @@ export default function InquiryPage() {
         {step === 2 && (
           <div>
             <div className={styles.sectionBadge}><div className={styles.sectionBadgeNum}>2</div> INQUIRY DETAILS</div>
-            <div className={styles.sectionHeading}>Schedule & Purpose</div>
-            <div className={styles.sectionSubheading}>Select your reason for visiting and preferred schedule.</div>
+            <div className={styles.sectionHeading}>Inquiry Purpose</div>
+            <div className={styles.sectionSubheading}>Select your reason for visiting and provide details about the deceased.</div>
             <div className={styles.formCard}>
               <div className={styles.formGrid}>
                 <div className={styles.formGroup}>
@@ -854,7 +895,7 @@ export default function InquiryPage() {
                   <div className={styles.reasonGrid}>
                     {[
                       { icon: '💳', title: 'PAYMENT INQUIRIES', value: 'Payment Inquiries', desc: 'Payment-related questions and concerns' },
-                      { icon: '⚰️', title: 'BURIAL', value: 'Burial', desc: 'Schedule a burial or interment service' },
+                      { icon: '⚰️', title: 'BURIAL', value: 'Burial', desc: 'Burial or interment service assistance' },
                       { icon: '📜', title: 'CERTIFICATE FOR TRANSFER', value: 'Certificate for Transfer', desc: 'Request certificate for transfer of remains' },
                       { icon: '💬', title: 'OTHER INQUIRIES', value: 'Other Inquiries', desc: 'General questions or other concerns' }
                     ].map(r => (
@@ -877,51 +918,165 @@ export default function InquiryPage() {
                     <input className={styles.formInput} type="text" placeholder="e.g. Section A · A-12" value={formData.plot} onChange={e => handleInputChange('plot', e.target.value)} />
                   </div>
                 </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Preferred Date <span className={styles.req}>*</span></label>
-                  <input id="f-date" className={`${styles.formInput} ${errors.preferredDate ? styles.formInputErr : ''}`} type="date" value={formData.preferredDate} onChange={e => handleInputChange('preferredDate', e.target.value)} />
-                  {errors.preferredDate && <div className={styles.errMsg} style={{ display: 'block' }}>Please select a date.</div>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Preferred Time <span className={styles.req}>*</span></label>
-                  {!formData.preferredDate ? (
-                    <div className={styles.slotHint}>Please select a date first to see available time slots.</div>
-                  ) : isLoadingSlots ? (
-                    <div className={styles.slotHint}>⏳ Checking schedule availability…</div>
-                  ) : (
-                    <div className={styles.timeSlotGrid}>
-                      {ALL_TIME_SLOTS.map(slot => {
-                        const status = getSlotStatus(formData.preferredDate, slot);
-                        const isSelected = formData.preferredTime === slot;
-                        const isBooked = status === 'accepted';
-                        const isPending = status === 'pending';
-                        return (
-                          <button
-                            key={slot}
-                            type="button"
-                            className={[
-                              styles.timeSlotBtn,
-                              isSelected ? styles.timeSlotSelected : '',
-                              isBooked ? styles.timeSlotBooked : '',
-                              isPending ? styles.timeSlotPending : '',
-                            ].filter(Boolean).join(' ')}
-                            disabled={isBooked}
-                            onClick={() => handleInputChange('preferredTime', slot)}
-                            title={isBooked ? 'This time slot is unavailable' : isPending ? 'Another inquiry is pending for this slot' : 'Available'}
-                          >
-                            <span className={styles.timeSlotLabel}>{slot}</span>
-                            <span className={styles.timeSlotStatus}>
-                              {isBooked ? 'Unavailable' : isPending ? '⏳ Pending' : '✓ Available'}
-                            </span>
-                          </button>
-                        );
-                      })}
+
+                {/* Required Document: Death Certificate */}
+                <div className={styles.docSection}>
+                  <div className={styles.docSectionHeader}>
+                    <div className={styles.docSectionTitle}>
+                      <span>📜 Required Document: Death Certificate</span>
+                      <span className={styles.req}>*</span>
+                    </div>
+                    <div className={styles.docSectionDesc}>
+                      Please provide proof of the deceased person's death by uploading a scanned copy / photo or by choosing to personally bring the physical document to the Cemetery Office.
+                    </div>
+                  </div>
+
+                  {/* Submission Options Selector */}
+                  <div className={styles.docOptionsGrid}>
+                    <div
+                      className={`${styles.docOptionCard} ${deathCertMethod === 'UPLOAD' ? styles.docOptionCardSelected : ''}`}
+                      onClick={() => {
+                        setDeathCertMethod('UPLOAD');
+                        setPhysicalAgreed(false);
+                      }}
+                      role="button"
+                    >
+                      {deathCertMethod === 'UPLOAD' && <div className={styles.docOptionSelectedBadge}>✓</div>}
+                      <div className={styles.docOptionHeader}>
+                        <span className={styles.docOptionIcon}>📤</span>
+                        <span className={styles.docOptionTitle}>Option A: Upload Copy</span>
+                      </div>
+                      <div className={styles.docOptionDesc}>
+                        Upload a scanned copy or clear photo (PDF, JPG, PNG).
+                      </div>
+                    </div>
+
+                    <div
+                      className={`${styles.docOptionCard} ${deathCertMethod === 'PHYSICAL' ? styles.docOptionCardSelected : ''}`}
+                      onClick={() => {
+                        handleSelectPhysical(true);
+                      }}
+                      role="button"
+                    >
+                      {deathCertMethod === 'PHYSICAL' && <div className={styles.docOptionSelectedBadge}>✓</div>}
+                      <div className={styles.docOptionHeader}>
+                        <span className={styles.docOptionIcon}>🏢</span>
+                        <span className={styles.docOptionTitle}>Option B: Bring Physical Copy</span>
+                      </div>
+                      <div className={styles.docOptionDesc}>
+                        Present physical document to the Cemetery Office.
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Option A: Upload UI */}
+                  {deathCertMethod === 'UPLOAD' && (
+                    <div>
+                      <input
+                        type="file"
+                        ref={fileInputRef}
+                        style={{ display: 'none' }}
+                        accept=".pdf,image/png,image/jpeg,image/jpg"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleFileUpload(file);
+                        }}
+                      />
+
+                      {!uploadedFile ? (
+                        <div
+                          className={`${styles.uploadDropzone} ${isDragOver ? styles.uploadDropzoneActive : ''}`}
+                          onClick={() => fileInputRef.current?.click()}
+                          onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                          onDragLeave={() => setIsDragOver(false)}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDragOver(false);
+                            const file = e.dataTransfer.files?.[0];
+                            if (file) handleFileUpload(file);
+                          }}
+                        >
+                          <div className={styles.uploadIcon}>
+                            {isUploadingFile ? '⏳' : '📁'}
+                          </div>
+                          <div className={styles.uploadPrompt}>
+                            {isUploadingFile ? 'Uploading document to secure storage…' : 'Click to Browse or Drag & Drop Death Certificate'}
+                          </div>
+                          <div className={styles.uploadFormats}>
+                            Supported formats: PDF, JPG, PNG · Maximum size: 15MB
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={styles.uploadedFileCard}>
+                          <div className={styles.uploadedFileLeft}>
+                            {filePreviewUrl ? (
+                              <img src={filePreviewUrl} alt="Death Certificate Preview" className={styles.fileThumbnail} />
+                            ) : (
+                              <div className={styles.filePdfIcon}>PDF</div>
+                            )}
+                            <div className={styles.uploadedFileInfo}>
+                              <div className={styles.uploadedFileName} title={uploadedFile.name}>
+                                {uploadedFile.name}
+                              </div>
+                              <div className={styles.uploadedFileMeta}>
+                                <span>✓ Ready to submit</span>
+                                {uploadedFile.size && (
+                                  <span>· {(uploadedFile.size / 1024 / 1024).toFixed(2)} MB</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className={styles.uploadedFileActions}>
+                            <button
+                              type="button"
+                              className={styles.btnReplaceFile}
+                              onClick={() => fileInputRef.current?.click()}
+                            >
+                              Replace
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.btnRemoveFile}
+                              onClick={handleRemoveFile}
+                            >
+                              ✕ Remove
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {uploadError && (
+                        <div className={styles.errMsg} style={{ display: 'block', color: '#f87171', marginTop: '6px' }}>
+                          ⚠️ {uploadError}
+                        </div>
+                      )}
                     </div>
                   )}
-                  {errors.preferredTime && !errors.slotBooked && <div className={styles.errMsg} style={{ display: 'block' }}>Please select a time slot.</div>}
-                  {errors.slotBooked && (
-                    <div className={styles.errMsg} style={{ display: 'block', color: '#f87171', background: 'rgba(248,113,113,0.08)', padding: '10px 14px', borderRadius: '8px', marginTop: '8px', border: '1px solid rgba(248,113,113,0.2)' }}>
-                      ⚠️ {errors.slotBooked}
+
+                  {/* Option B: Physical Submission UI */}
+                  {deathCertMethod === 'PHYSICAL' && (
+                    <div className={styles.physicalNoticeCard}>
+                      <label className={styles.physicalCheckboxLabel}>
+                        <input
+                          type="checkbox"
+                          className={styles.physicalCheckbox}
+                          checked={physicalAgreed}
+                          onChange={(e) => handleSelectPhysical(e.target.checked)}
+                        />
+                        <span className={styles.physicalCheckboxText}>
+                          "I will personally bring the Death Certificate to the Cemetery Office."
+                        </span>
+                      </label>
+                      <div className={styles.physicalNoticeInfo}>
+                        <strong>⚠️ Notice for Physical Verification:</strong> Please bring the original or certified true copy of the Death Certificate to the Jasaan Cemetery Office (Municipal Hall, MEEDO Office) during official office hours (Mon–Fri, 8:00 AM – 5:00 PM). The cemetery administrator will inspect and confirm the document to complete your inquiry verification.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Validation Error Message */}
+                  {errors.deathCert && (
+                    <div className={styles.errMsg} style={{ display: 'block', color: '#f87171', marginTop: '8px' }}>
+                      ⚠️ {errors.deathCert}
                     </div>
                   )}
                 </div>
@@ -960,8 +1115,24 @@ export default function InquiryPage() {
                 <div className={styles.reviewRow}><div className={styles.reviewKey}>Inquiry Category</div><div className={styles.reviewVal}>{formData.reason}</div></div>
                 <div className={styles.reviewRow}><div className={styles.reviewKey}>Deceased</div><div className={styles.reviewVal}>{formData.deceased || 'Not specified'}</div></div>
                 <div className={styles.reviewRow}><div className={styles.reviewKey}>Plot</div><div className={styles.reviewVal}>{formData.plot || 'Not specified'}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Date</div><div className={styles.reviewVal}>{fmtDate}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Time</div><div className={styles.reviewVal}>{formData.preferredTime}</div></div>
+                <div className={styles.reviewRow}>
+                  <div className={styles.reviewKey}>Death Certificate</div>
+                  <div className={styles.reviewVal}>
+                    {deathCertMethod === 'UPLOAD' ? (
+                      <span style={{ color: '#86efac' }}>📄 Uploaded Copy ({uploadedFile?.name})</span>
+                    ) : (
+                      <span style={{ color: '#93c5fd' }}>🏢 Physical Submission (Will bring to Cemetery Office)</span>
+                    )}
+                  </div>
+                </div>
+                <div className={styles.reviewRow}>
+                  <div className={styles.reviewKey}>Doc Status</div>
+                  <div className={styles.reviewVal}>
+                    {deathCertMethod === 'UPLOAD'
+                      ? 'Pending Verification (To be inspected by Admin)'
+                      : 'For Physical Submission (Bring original to Cemetery Office)'}
+                  </div>
+                </div>
                 <div className={styles.reviewRow}><div className={styles.reviewKey}>Notes</div><div className={styles.reviewVal} style={{ fontSize: '0.8rem' }}>{formData.notes || 'None'}</div></div>
               </div>
             </div>

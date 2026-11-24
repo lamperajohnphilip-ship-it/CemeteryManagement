@@ -4,7 +4,7 @@
   min-height: 100vh;
   display: grid;
   grid-template-columns: 1fr 700px;
-  padding-top: 60px;
+  padding-top: var(--navbar-height, 68px);
 }
 
 .infoPanel {
@@ -14,10 +14,10 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: calc(100vh - 60px);
+  min-height: calc(100vh - var(--navbar-height, 68px));
   position: sticky;
-  top: 60px;
-  height: calc(100vh - 60px);
+  top: var(--navbar-height, 68px);
+  height: calc(100vh - var(--navbar-height, 68px));
   overflow-y: auto;
 }
 
@@ -1830,4 +1830,355 @@
 
 :global(html[data-theme="light"]) .timeSlotStatus {
   color: #16a34a !important;
+}
+
+/* ========================================================
+   DEATH CERTIFICATE SUBMISSION SECTION (ENHANCED MODULE)
+   ======================================================== */
+
+.docSection {
+  margin-top: 1.6rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid rgba(201, 168, 76, 0.15);
+}
+
+.docSectionHeader {
+  margin-bottom: 1rem;
+}
+
+.docSectionTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.05rem;
+  color: var(--cream);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  letter-spacing: 0.04em;
+}
+
+.docSectionDesc {
+  font-size: 0.8rem;
+  color: rgba(232, 224, 208, 0.65);
+  margin-top: 0.3rem;
+  line-height: 1.45;
+}
+
+.docOptionsGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.docOptionCard {
+  border: 1px solid rgba(201, 168, 76, 0.22);
+  border-radius: 8px;
+  padding: 1.1rem;
+  cursor: pointer;
+  background: rgba(26, 24, 20, 0.55);
+  transition: all 0.25s ease;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  backdrop-filter: blur(5px);
+}
+
+.docOptionCard:hover {
+  border-color: rgba(201, 168, 76, 0.5);
+  background: rgba(201, 168, 76, 0.08);
+  transform: translateY(-2px);
+}
+
+.docOptionCardSelected {
+  border-color: var(--gold);
+  background: rgba(201, 168, 76, 0.12);
+  box-shadow: 0 4px 14px rgba(201, 168, 76, 0.15);
+}
+
+.docOptionHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-bottom: 0.4rem;
+}
+
+.docOptionIcon {
+  font-size: 1.35rem;
+}
+
+.docOptionTitle {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cream);
+  text-transform: uppercase;
+}
+
+.docOptionSelectedBadge {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: bold;
+}
+
+.docOptionDesc {
+  font-size: 0.78rem;
+  color: rgba(232, 224, 208, 0.55);
+  line-height: 1.4;
+}
+
+/* Upload Dropzone Area */
+.uploadDropzone {
+  border: 2px dashed rgba(201, 168, 76, 0.35);
+  border-radius: 8px;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  background: rgba(26, 24, 20, 0.35);
+  cursor: pointer;
+  transition: all 0.25s ease;
+  margin-top: 0.5rem;
+}
+
+.uploadDropzone:hover,
+.uploadDropzoneActive {
+  border-color: var(--gold);
+  background: rgba(201, 168, 76, 0.08);
+}
+
+.uploadIcon {
+  font-size: 2rem;
+  margin-bottom: 0.5rem;
+}
+
+.uploadPrompt {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--gold);
+  margin-bottom: 0.3rem;
+}
+
+.uploadFormats {
+  font-size: 0.72rem;
+  color: rgba(232, 224, 208, 0.5);
+  letter-spacing: 0.05em;
+}
+
+/* Uploaded File Preview Card */
+.uploadedFileCard {
+  border: 1px solid rgba(201, 168, 76, 0.4);
+  border-radius: 8px;
+  padding: 1rem;
+  background: rgba(26, 24, 20, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.uploadedFileLeft {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.fileThumbnail {
+  width: 50px;
+  height: 50px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  flex-shrink: 0;
+}
+
+.filePdfIcon {
+  width: 50px;
+  height: 50px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #f87171;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'DM Mono', monospace;
+  font-weight: 700;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.uploadedFileInfo {
+  min-width: 0;
+}
+
+.uploadedFileName {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.uploadedFileMeta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: #86efac;
+  margin-top: 0.2rem;
+}
+
+.uploadedFileActions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.btnReplaceFile {
+  background: rgba(201, 168, 76, 0.1);
+  border: 1px solid rgba(201, 168, 76, 0.3);
+  color: var(--gold);
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btnReplaceFile:hover {
+  background: rgba(201, 168, 76, 0.2);
+  border-color: var(--gold);
+}
+
+.btnRemoveFile {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #f87171;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btnRemoveFile:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: #ef4444;
+}
+
+/* Physical Submission Notice Card */
+.physicalNoticeCard {
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  background: rgba(30, 58, 138, 0.12);
+  border-radius: 8px;
+  padding: 1.1rem;
+  margin-top: 0.5rem;
+}
+
+.physicalCheckboxLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  cursor: pointer;
+}
+
+.physicalCheckbox {
+  margin-top: 0.2rem;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--gold);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.physicalCheckboxText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #bfdbfe;
+  line-height: 1.35;
+}
+
+.physicalNoticeInfo {
+  margin-top: 0.75rem;
+  padding: 0.85rem;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.76rem;
+  color: rgba(232, 224, 208, 0.75);
+  line-height: 1.45;
+}
+
+.physicalNoticeInfo strong {
+  color: #facc15;
+}
+
+/* Light Theme overrides for Death Cert section */
+:global(html[data-theme="light"]) .docSectionTitle {
+  color: var(--admin-header-text);
+}
+
+:global(html[data-theme="light"]) .docOptionCard {
+  background: #ffffff;
+  border-color: rgba(161, 98, 7, 0.2);
+}
+
+:global(html[data-theme="light"]) .docOptionCard:hover {
+  background: rgba(161, 98, 7, 0.05);
+  border-color: var(--gold);
+}
+
+:global(html[data-theme="light"]) .docOptionCardSelected {
+  background: rgba(161, 98, 7, 0.08);
+  border-color: var(--gold);
+}
+
+:global(html[data-theme="light"]) .docOptionTitle {
+  color: #111111;
+}
+
+:global(html[data-theme="light"]) .uploadDropzone {
+  background: #f8fafc;
+  border-color: rgba(161, 98, 7, 0.3);
+}
+
+:global(html[data-theme="light"]) .uploadedFileCard {
+  background: #ffffff;
+  border-color: rgba(161, 98, 7, 0.3);
+}
+
+:global(html[data-theme="light"]) .uploadedFileName {
+  color: #111111;
+}
+
+@media (max-width: 600px) {
+  .docOptionsGrid {
+    grid-template-columns: 1fr;
+  }
+  .uploadedFileCard {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .uploadedFileActions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }

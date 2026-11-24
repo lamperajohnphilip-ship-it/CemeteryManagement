@@ -24,61 +24,45 @@
 /* ---- Stat Cards Row ---- */
 .statsRow {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
   margin-bottom: 24px;
 }
 .statCard {
   background: var(--admin-panel-bg);
   border: 1px solid var(--admin-border);
   border-radius: 12px;
-  padding: 16px 18px;
+  padding: 18px 22px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  transition: all 0.2s ease;
   position: relative;
-  overflow: hidden;
-}
-.statCard::before {
-  content: '';
-  position: absolute;
-  top: 0; left: 0; right: 0;
-  height: 3px;
-  background: var(--card-accent, rgba(200,168,75,0.3));
-  border-radius: 12px 12px 0 0;
 }
 .statCard:hover {
-  border-color: rgba(200, 168, 75, 0.35);
-  background: rgba(200, 168, 75, 0.04);
+  border-color: rgba(200, 168, 75, 0.4);
+  background: rgba(200, 168, 75, 0.03);
+  transform: translateY(-1px);
 }
 .statCardActive {
-  border-color: rgba(200, 168, 75, 0.5);
-  background: rgba(200, 168, 75, 0.07);
+  border-color: #C8A84B;
+  background: rgba(200, 168, 75, 0.06);
+  box-shadow: 0 0 0 1px rgba(200, 168, 75, 0.25);
 }
-.statCard.accentPending   { --card-accent: #e6b064; }
-.statCard.accentAccepted  { --card-accent: #4ade80; }
-.statCard.accentRejected  { --card-accent: #f87171; }
-.statCard.accentInprog    { --card-accent: #facc15; }
-.statCard.accentAll       { --card-accent: #C8A84B; }
 .statCardLabel {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #7A7570;
+  color: #8C857B;
 }
 .statCardCount {
-  font-size: 1.8rem;
+  font-size: 2.2rem;
   font-weight: 700;
   color: #E2C97E;
   line-height: 1;
   font-family: 'Cormorant Garamond', serif;
-}
-.statCardSub {
-  font-size: 0.72rem;
-  color: #5a5650;
 }
 
 /* ---- Panel ---- */
@@ -250,13 +234,13 @@
 
 /* Column widths */
 .table colgroup col:nth-child(1) { width: 110px; }  /* REF */
-.table colgroup col:nth-child(2) { width: 160px; }  /* APPLICANT */
-.table colgroup col:nth-child(3) { width: 80px; }   /* STATUS */
-.table colgroup col:nth-child(4) { width: 140px; }  /* DECEASED */
-.table colgroup col:nth-child(5) { width: 115px; }  /* SCHEDULE */
-.table colgroup col:nth-child(6) { width: 120px; }  /* CONTACT */
-.table colgroup col:nth-child(7) { width: 110px; }  /* REASON */
-.table colgroup col:nth-child(8) { width: 180px; }  /* ACTIONS */
+.table colgroup col:nth-child(2) { width: 155px; }  /* APPLICANT */
+.table colgroup col:nth-child(3) { width: 85px; }   /* STATUS */
+.table colgroup col:nth-child(4) { width: 130px; }  /* DECEASED */
+.table colgroup col:nth-child(5) { width: 115px; }  /* CONTACT */
+.table colgroup col:nth-child(6) { width: 115px; }  /* REASON */
+.table colgroup col:nth-child(7) { width: 220px; }  /* REQUIREMENT */
+.table colgroup col:nth-child(8) { width: 165px; }  /* ACTIONS */
 
 .table tbody tr {
   border-bottom: 1px solid var(--admin-border-subtle);
@@ -835,7 +819,22 @@
   transition: border-color 0.2s;
   box-sizing: border-box;
 }
-.modalTextarea:focus { border-color: rgba(200,168,75,0.5); }
+.modalTextarea:focus,
+.modalInput:focus { border-color: rgba(200,168,75,0.5); }
+
+.modalInput {
+  width: 100%;
+  background: var(--admin-input-bg);
+  border: 1px solid var(--admin-input-border);
+  border-radius: 8px;
+  padding: 9px 13px;
+  color: var(--admin-text-main);
+  font-size: 0.85rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s;
+  box-sizing: border-box;
+}
 
 .modalLabel {
   display: block;
@@ -1058,3 +1057,989 @@
 :global(html[data-theme="light"]) .logsTable td {
   color: var(--admin-text-main) !important;
 }
+
+/* ========================================================
+   DEATH CERTIFICATE VERIFICATION STYLES (ADMIN MODULE)
+   ======================================================== */
+
+.methodTagUpload {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(200, 168, 75, 0.12);
+  color: #c8a84b;
+  border: 1px solid rgba(200, 168, 75, 0.3);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.methodTagPhysical {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.docBadgePending {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.docBadgeVerified {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.docBadgePhysical {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(96, 165, 250, 0.12);
+  color: #93c5fd;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.docBadgeRejected {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.docFileName {
+  font-size: 0.72rem;
+  color: #d1d5db;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+
+.docFileViewLink {
+  color: #c8a84b;
+  text-decoration: none;
+  font-size: 0.78rem;
+  font-weight: bold;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(200, 168, 75, 0.1);
+  border: 1px solid rgba(200, 168, 75, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.docFileViewLink:hover {
+  background: rgba(200, 168, 75, 0.25);
+  color: #fcd34d;
+}
+
+/* ========================================================
+   TABLE REQUIREMENT THUMBNAIL & PREVIEW (HIGH VISIBILITY)
+   ======================================================== */
+
+.tableReqCell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tableThumbBtn {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #0d0f12;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tableThumbBtn:hover {
+  transform: scale(1.08);
+  border-color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+.tableThumbImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tableThumbZoomBadge {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  background: rgba(0, 0, 0, 0.75);
+  font-size: 0.65rem;
+  padding: 1px 3px;
+  border-radius: 3px;
+  line-height: 1;
+}
+
+.tablePdfThumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  background: #181b22;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: #e5e7eb;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.tablePdfThumb:hover {
+  transform: scale(1.06);
+  border-color: #ffffff;
+}
+
+.tablePhysicalThumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  background: #151a22;
+  border: 1px solid rgba(147, 197, 253, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tableReqInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tableReqBadgeRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.badgeReqImage {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #1c2029;
+  color: #ffffff;
+  border: 1px solid #374151;
+  white-space: nowrap;
+}
+
+.badgeReqPdf {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #1c2029;
+  color: #cbd5e1;
+  border: 1px solid #374151;
+  white-space: nowrap;
+}
+
+.badgeReqPhysical {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #141c28;
+  color: #93c5fd;
+  border: 1px solid rgba(147, 197, 253, 0.3);
+  white-space: nowrap;
+}
+
+.tableReqActionRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tableDocName {
+  font-size: 0.72rem;
+  color: #9ca3af;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 95px;
+}
+
+.btnTableReqView {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #232731;
+  color: #ffffff;
+  border: 1px solid #3b4252;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btnTableReqView:hover {
+  background: #323846;
+  border-color: #6b7280;
+}
+
+.tableReqSubtext {
+  font-size: 0.68rem;
+  color: #9ca3af;
+  line-height: 1.2;
+}
+
+.tableReqNone {
+  font-size: 0.72rem;
+  color: #6b7280;
+}
+
+/* ========================================================
+   CLEAN MONOCHROMATIC FORMS & MODALS (HIGH RECOGNITION)
+   ======================================================== */
+
+.cleanModalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 24px;
+  background: #13151a;
+  border-bottom: 1px solid #262932;
+}
+
+.cleanModalPreTitle {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9ca3af;
+  margin-bottom: 3px;
+}
+
+.cleanModalTitle {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cleanRefPill {
+  font-family: monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #e5e7eb;
+  background: #1e222b;
+  border: 1px solid #374151;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.cleanModalClose {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: #1e222b;
+  border: 1px solid #374151;
+  color: #9ca3af;
+  cursor: pointer;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.cleanModalClose:hover {
+  background: #323744;
+  color: #ffffff;
+  border-color: #6b7280;
+}
+
+.cleanMetaBanner {
+  background: #171920;
+  border: 1px solid #262932;
+  border-radius: 10px;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.cleanApplicantName {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 3px;
+}
+
+.cleanSubmittedDate {
+  font-size: 0.76rem;
+  color: #9ca3af;
+}
+
+.cleanSection {
+  margin-bottom: 16px;
+}
+
+.cleanSectionHeader {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #9ca3af;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cleanSectionHeader::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #262932;
+}
+
+.cleanGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.cleanCard {
+  background: #15171d;
+  border: 1px solid #262932;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.cleanCardFull {
+  grid-column: 1 / -1;
+}
+
+.cleanCardLabel {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8e95a5;
+  margin-bottom: 4px;
+  display: block;
+}
+
+.cleanCardValue {
+  font-size: 0.88rem;
+  color: #f3f4f6;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.cleanBadgeVerified {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.cleanBadgeUnverified {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+/* ========================================================
+   STANDOUT REQUIREMENT SECTION (PROMINENT & HIGH CLARITY)
+   ======================================================== */
+
+.cleanSectionRequirement {
+  background: #13151b;
+  border: 1px solid #2d323e;
+  border-radius: 10px;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+
+.cleanReqHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #262932;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cleanReqTitle {
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.cleanReqMetaStrip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.cleanReqMetaItem {
+  background: #181a21;
+  border: 1px solid #262932;
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+/* Document Viewer */
+.cleanDocViewerBox {
+  background: #0b0d10;
+  border: 1px solid #262932;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.cleanDocToolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: #15181f;
+  border-bottom: 1px solid #262932;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cleanDocFileName {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #e5e7eb;
+}
+
+.cleanBtnActionSm {
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #e5e7eb;
+  background: #1f222c;
+  border: 1px solid #374151;
+  border-radius: 5px;
+  text-decoration: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.cleanBtnActionSm:hover {
+  background: #2e3342;
+  color: #ffffff;
+  border-color: #6b7280;
+}
+
+.cleanImageContainer {
+  position: relative;
+  background: #08090b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  cursor: zoom-in;
+  min-height: 280px;
+  max-height: 440px;
+  overflow: hidden;
+}
+
+.cleanDocImage {
+  max-width: 100%;
+  max-height: 410px;
+  object-fit: contain;
+  border-radius: 4px;
+  border: 1px solid #262932;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  transition: transform 0.2s ease;
+}
+
+.cleanImageContainer:hover .cleanDocImage {
+  transform: scale(1.015);
+}
+
+.cleanImageHoverOverlay {
+  position: absolute;
+  bottom: 10px;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+
+.cleanDocIframe {
+  width: 100%;
+  height: 360px;
+  border: none;
+  background: #ffffff;
+}
+
+.cleanPhysicalNoticeBox {
+  background: #141820;
+  border: 1px solid #263042;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.cleanMissingNoticeBox {
+  background: #1f1517;
+  border: 1px solid #381e22;
+  border-radius: 8px;
+  padding: 12px 16px;
+  color: #fca5a5;
+  font-size: 0.82rem;
+  margin-bottom: 14px;
+}
+
+/* Verification Decision Area */
+.cleanVerifyControls {
+  background: #161820;
+  border: 1px solid #262932;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.cleanInput {
+  width: 100%;
+  background: #111317;
+  border: 1px solid #323742;
+  border-radius: 6px;
+  padding: 9px 12px;
+  color: #ffffff;
+  font-size: 0.82rem;
+  margin-bottom: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.cleanInput:focus {
+  border-color: #6b7280;
+  background: #14171d;
+}
+
+.cleanVerifyBtnRow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btnVerifyMarkValid {
+  background: #182b1d;
+  border: 1px solid #22c55e;
+  color: #4ade80;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.btnVerifyMarkValid:hover:not(:disabled) {
+  background: #213c29;
+  color: #86efac;
+}
+
+.btnVerifyMarkReject {
+  background: #2b1719;
+  border: 1px solid #ef4444;
+  color: #f87171;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.btnVerifyMarkReject:hover:not(:disabled) {
+  background: #3b1f23;
+  color: #fca5a5;
+}
+
+.btnVerifyMarkPending {
+  background: #1f222b;
+  border: 1px solid #4b5563;
+  color: #d1d5db;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.btnVerifyMarkPending:hover:not(:disabled) {
+  background: #2a2e3a;
+  color: #ffffff;
+}
+
+.btnVerifyMarkPhysical {
+  background: #17202d;
+  border: 1px solid #3b82f6;
+  color: #93c5fd;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.btnVerifyMarkPhysical:hover:not(:disabled) {
+  background: #1e2b3d;
+  color: #bfdbfe;
+}
+
+/* Modal Footer */
+.cleanModalFooter {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding: 16px 24px;
+  border-top: 1px solid #262932;
+  background: #13151a;
+}
+
+.btnCleanAccept {
+  background: #1a2a1f;
+  border: 1px solid #22c55e;
+  color: #4ade80;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.btnCleanAccept:hover:not(:disabled) {
+  background: #23392a;
+}
+
+.btnCleanReject {
+  background: #2a1a1c;
+  border: 1px solid #ef4444;
+  color: #f87171;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.btnCleanReject:hover:not(:disabled) {
+  background: #392226;
+}
+
+.btnCleanResend {
+  background: #1f222b;
+  border: 1px solid #4b5563;
+  color: #e5e7eb;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.btnCleanResend:hover:not(:disabled) {
+  background: #2a2e3a;
+  color: #ffffff;
+}
+
+.btnCleanClose {
+  background: #1e222b;
+  border: 1px solid #374151;
+  border-radius: 6px;
+  padding: 8px 18px;
+  color: #e5e7eb;
+  font-weight: 600;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btnCleanClose:hover {
+  background: #2a2e3a;
+  color: #ffffff;
+  border-color: #6b7280;
+}
+
+.cleanStatusChoice {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid #374151;
+  background: #181a21;
+  color: #e5e7eb;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.cleanStatusChoice:hover {
+  border-color: #6b7280;
+  background: #222530;
+}
+
+.cleanStatusChoice[data-selected="true"] {
+  background: #282c38;
+  border-color: #9ca3af;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px #9ca3af;
+}
+
+/* ========================================================
+   LIGHTBOX MODAL (FULLSCREEN INSPECTION)
+   ======================================================== */
+
+.lightboxOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  padding: 24px;
+}
+
+.lightboxContainer {
+  background: #13151a;
+  border: 1px solid #374151;
+  border-radius: 12px;
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+}
+
+.lightboxHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px;
+  background: #171920;
+  border-bottom: 1px solid #262932;
+  gap: 12px;
+}
+
+.lightboxTitle {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lightboxBtnLink {
+  padding: 5px 12px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #e5e7eb;
+  background: #1e222b;
+  border: 1px solid #374151;
+  border-radius: 5px;
+  text-decoration: none;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.lightboxBtnLink:hover {
+  background: #2a2e3a;
+  color: #ffffff;
+}
+
+.lightboxBtnClose {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: #1e222b;
+  border: 1px solid #374151;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.lightboxBtnClose:hover {
+  background: #ef4444;
+  border-color: #ef4444;
+}
+
+.lightboxBody {
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  max-height: calc(92vh - 70px);
+  background: #08090b;
+}
+
+.lightboxImg {
+  max-width: 100%;
+  max-height: calc(92vh - 100px);
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.8);
+}
+
+/* Light Mode Overrides */
+:global(html[data-theme="light"]) .cleanModalHeader { background: #f8fafc; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanModalTitle { color: #0f172a; }
+:global(html[data-theme="light"]) .cleanRefPill { background: #f1f5f9; border-color: #cbd5e1; color: #1e293b; }
+:global(html[data-theme="light"]) .cleanModalClose { background: #f1f5f9; border-color: #cbd5e1; color: #64748b; }
+:global(html[data-theme="light"]) .cleanMetaBanner { background: #f8fafc; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanApplicantName { color: #0f172a; }
+:global(html[data-theme="light"]) .cleanCard { background: #ffffff; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanCardValue { color: #1e293b; }
+:global(html[data-theme="light"]) .cleanSectionRequirement { background: #f8fafc; border-color: #cbd5e1; }
+:global(html[data-theme="light"]) .cleanReqTitle { color: #0f172a; }
+:global(html[data-theme="light"]) .cleanReqMetaItem { background: #ffffff; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanDocViewerBox { background: #f1f5f9; border-color: #cbd5e1; }
+:global(html[data-theme="light"]) .cleanDocToolbar { background: #ffffff; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanDocFileName { color: #1e293b; }
+:global(html[data-theme="light"]) .cleanBtnActionSm { background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
+:global(html[data-theme="light"]) .cleanImageContainer { background: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanVerifyControls { background: #ffffff; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .cleanInput { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+:global(html[data-theme="light"]) .cleanModalFooter { background: #f8fafc; border-color: #e2e8f0; }
+:global(html[data-theme="light"]) .btnCleanClose { background: #f1f5f9; border-color: #cbd5e1; color: #1e293b; }
+:global(html[data-theme="light"]) .cleanStatusChoice { background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
+:global(html[data-theme="light"]) .cleanStatusChoice[data-selected="true"] { background: #e2e8f0; border-color: #64748b; color: #0f172a; }
+:global(html[data-theme="light"]) .tableThumbBtn { background: #f1f5f9; border-color: #cbd5e1; }
+:global(html[data-theme="light"]) .badgeReqImage { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+:global(html[data-theme="light"]) .btnTableReqView { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+:global(html[data-theme="light"]) .btnTableReqView:hover { background: #e2e8f0; }
+

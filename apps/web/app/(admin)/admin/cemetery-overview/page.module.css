@@ -32,9 +32,9 @@
 /* ---- Stats Row ---- */
 .statsRow {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 @media (max-width: 1200px) {
@@ -49,6 +49,37 @@
   .statsRow { grid-template-columns: 1fr; }
 }
 
+/* ---- Alert Banner ---- */
+.alertBanner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(248, 113, 113, 0.07);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  border-radius: 10px;
+  padding: 12px 18px;
+  margin-bottom: 24px;
+  font-size: 0.84rem;
+  color: #f8a4a4;
+  flex-wrap: wrap;
+}
+
+.alertLink {
+  margin-left: auto;
+  color: #E2C97E;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.82rem;
+  padding: 5px 12px;
+  border: 1px solid rgba(226, 201, 126, 0.4);
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+.alertLink:hover {
+  background: rgba(226, 201, 126, 0.1);
+  border-color: #E2C97E;
+}
+
 .statCard {
   background: var(--admin-panel-bg);
   border: 1px solid var(--admin-border);
@@ -59,20 +90,11 @@
   gap: 6px;
   position: relative;
   overflow: hidden;
-  transition: border-color 0.2s, background 0.2s, transform 0.2s;
-}
-
-.statCard::before {
-  content: '';
-  position: absolute;
-  top: 0; left: 0; right: 0;
-  height: 3px;
-  background: rgba(200, 168, 75, 0.4);
-  border-radius: 12px 12px 0 0;
+  transition: all 0.2s ease;
 }
 
 .statCard:hover {
-  border-color: rgba(200, 168, 75, 0.35);
+  border-color: rgba(200, 168, 75, 0.4);
   background: rgba(200, 168, 75, 0.03);
   transform: translateY(-2px);
 }
