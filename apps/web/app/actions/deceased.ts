@@ -165,32 +165,31 @@ export async function addDeceasedRecord(data: {
         },
       });
 
-      if (paid > 0) {
-        const paymentRef = `PAY-${refNo.replace(/^REF-/, '')}`;
-        await tx.paymentRecord.create({
-          data: {
-            REF_NO: paymentRef,
-            PAYORS_NAME: resolvedPayorName,
-            CONTACT_NO: resolvedContact,
-            NAME_OF_DECEASED: data.NAME_OF_DECEASED.trim(),
-            ADDRESS: resolvedAddress,
-            DATE_OF_BIRTH: new Date(data.DATE_OF_BIRTH),
-            DATE_OF_DEATH: new Date(data.DATE_OF_DEATH),
-            YEAR: year,
-            TOTAL_DUE: totalDue,
-            PAID: paid,
-            BALANCE: balance,
-            STATUS: status,
-            REMARKS: data.REMARKS || 'Initial burial registration payment',
-            METHOD: 'Cash',
-            DATE_PAID: new Date().toISOString().split('T')[0],
-            deceasedRecordId: decRecord.id,
-            payorId: resolvedPayorId,
-            graveLocation: decRecord.graveLocation,
-            relationship: decRecord.relationship,
-          },
-        });
-      }
+      // Always create connected PaymentRecord so Deceased Information and Payment Records are 100% synchronized
+      const paymentRef = `PAY-${refNo.replace(/^REF-/, '')}`;
+      await tx.paymentRecord.create({
+        data: {
+          REF_NO: paymentRef,
+          PAYORS_NAME: resolvedPayorName,
+          CONTACT_NO: resolvedContact,
+          NAME_OF_DECEASED: data.NAME_OF_DECEASED.trim(),
+          ADDRESS: resolvedAddress,
+          DATE_OF_BIRTH: new Date(data.DATE_OF_BIRTH),
+          DATE_OF_DEATH: new Date(data.DATE_OF_DEATH),
+          YEAR: year,
+          TOTAL_DUE: totalDue,
+          PAID: paid,
+          BALANCE: balance,
+          STATUS: status,
+          REMARKS: data.REMARKS || (paid > 0 ? 'Initial burial registration payment' : 'Initial burial registration & plot fee'),
+          METHOD: 'Cash',
+          DATE_PAID: paid > 0 ? new Date().toISOString().split('T')[0] : '',
+          deceasedRecordId: decRecord.id,
+          payorId: resolvedPayorId,
+          graveLocation: decRecord.graveLocation,
+          relationship: decRecord.relationship,
+        },
+      });
 
       return decRecord;
     });

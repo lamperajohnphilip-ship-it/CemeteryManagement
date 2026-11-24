@@ -44,10 +44,82 @@ async function generatePaymentRefNo() {
 export async function getPaymentRecords() {
   try {
     await requireAdmin();
+
+    // Clean up any rogue test records
+    await (prisma as any).paymentRecord.deleteMany({
+      where: {
+        OR: [
+          { id: 's' },
+          { NAME_OF_DECEASED: 's' },
+          { REF_NO: 's' },
+        ],
+      },
+    });
+
+    // Auto-sync: Ensure any deceased record missing a payment record gets an entry
+    const missingDeceased = await (prisma as any).deceasedRecord.findMany({
+      where: {
+        NOT: { isArchived: true },
+        payments: { none: { NOT: { isArchived: true } } },
+      },
+      include: { payor: true },
+    });
+
+    if (missingDeceased.length > 0) {
+      for (const dec of missingDeceased) {
+        const dateStr = (dec.createdAt ? new Date(dec.createdAt) : new Date())
+          .toISOString()
+          .slice(0, 10)
+          .replace(/-/g, '');
+        const randStr = Math.floor(1000 + Math.random() * 9000).toString();
+        let refNo = `PAY-${dateStr}-${randStr}`;
+
+        let exists = await (prisma as any).paymentRecord.findUnique({ where: { REF_NO: refNo } });
+        while (exists) {
+          const newRand = Math.floor(1000 + Math.random() * 9000).toString();
+          refNo = `PAY-${dateStr}-${newRand}`;
+          exists = await (prisma as any).paymentRecord.findUnique({ where: { REF_NO: refNo } });
+        }
+
+        const totalDue = dec.TOTAL_DUE || 0;
+        const paid = dec.PAID || 0;
+        const balance = typeof dec.BALANCE === 'number' ? dec.BALANCE : Math.max(0, totalDue - paid);
+        let status = dec.STATUS || 'UNPAID';
+        if (paid >= totalDue && totalDue > 0) status = 'PAID';
+        else if (paid > 0) status = 'PARTIAL';
+        else status = 'UNPAID';
+
+        await (prisma as any).paymentRecord.create({
+          data: {
+            REF_NO: refNo,
+            PAYORS_NAME: dec.PAYORS_NAME || dec.payor?.name || 'Unassigned',
+            CONTACT_NO: dec.CONTACT_NO || dec.payor?.contactNo || null,
+            NAME_OF_DECEASED: dec.NAME_OF_DECEASED,
+            ADDRESS: dec.ADDRESS || dec.payor?.address || null,
+            DATE_OF_BIRTH: dec.DATE_OF_BIRTH,
+            DATE_OF_DEATH: dec.DATE_OF_DEATH,
+            YEAR: dec.YEAR || (dec.DATE_OF_DEATH ? new Date(dec.DATE_OF_DEATH).getFullYear() : new Date().getFullYear()),
+            TOTAL_DUE: totalDue,
+            PAID: paid,
+            BALANCE: balance,
+            STATUS: status,
+            REMARKS: dec.REMARKS || 'Burial & plot registration',
+            METHOD: 'Cash',
+            DATE_PAID: paid > 0 ? (dec.lastPaymentDate ? new Date(dec.lastPaymentDate).toISOString().split('T')[0] : (dec.createdAt ? new Date(dec.createdAt).toISOString().split('T')[0] : '')) : '',
+            deceasedRecordId: dec.id,
+            payorId: dec.payorId || null,
+            graveLocation: dec.graveLocation || dec.REMARKS || 'Unassigned Plot',
+            relationship: dec.relationship || 'Relative',
+          },
+        });
+      }
+    }
+
     const records = await (prisma as any).paymentRecord.findMany({
       where: { NOT: { isArchived: true } },
       include: {
         deceasedRecord: true,
+        payor: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -285,8 +357,27 @@ export async function updatePaymentRecord(
       data: updateData,
     });
 
+    // Synchronize the associated deceasedRecord so balances stay 100% interconnected
+    if (existing.deceasedRecordId) {
+      await (prisma as any).deceasedRecord.update({
+        where: { id: existing.deceasedRecordId },
+        data: {
+          TOTAL_DUE: totalDue,
+          PAID: paid,
+          BALANCE: balance,
+          STATUS: status,
+          ...(paid > 0 ? { lastPaymentDate: new Date() } : {}),
+          ...(updateData.PAYORS_NAME ? { PAYORS_NAME: updateData.PAYORS_NAME } : {}),
+          ...(updateData.NAME_OF_DECEASED ? { NAME_OF_DECEASED: updateData.NAME_OF_DECEASED } : {}),
+          ...(updateData.CONTACT_NO ? { CONTACT_NO: updateData.CONTACT_NO } : {}),
+          ...(updateData.ADDRESS ? { ADDRESS: updateData.ADDRESS } : {}),
+        },
+      });
+    }
+
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/payors');
     revalidatePath('/admin/cemetery-overview');
     return { success: true, record };
   } catch (error: any) {

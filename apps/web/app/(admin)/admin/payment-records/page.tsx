@@ -147,9 +147,11 @@ export default function PaymentsPage() {
       }
 
       let allRecords: PaymentRecord[] = [];
+      const representedDeceasedIds = new Set<string>();
 
       if (payRes.success && payRes.records && payRes.records.length > 0) {
         allRecords = payRes.records.map((r: any) => {
+          if (r.deceasedRecordId) representedDeceasedIds.add(r.deceasedRecordId);
           const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
           const paid = parseFloat(r.PAID as any) || 0;
           const balance = typeof r.BALANCE === 'number' ? r.BALANCE : Math.max(0, totalDue - paid);
@@ -174,10 +176,10 @@ export default function PaymentsPage() {
           return {
             id: r.id,
             ref: r.REF_NO || `PAY-${r.id.slice(0, 6)}`,
-            payorName: r.PAYORS_NAME || 'Unknown Payor',
-            contactNo: r.CONTACT_NO || r.deceasedRecord?.CONTACT_NO || '—',
+            payorName: r.PAYORS_NAME || r.payor?.name || 'Unknown Payor',
+            contactNo: r.CONTACT_NO || r.payor?.contactNo || r.deceasedRecord?.CONTACT_NO || '—',
             deceasedName: r.NAME_OF_DECEASED || 'Unknown Deceased',
-            address: r.ADDRESS || r.deceasedRecord?.ADDRESS || '—',
+            address: r.ADDRESS || r.payor?.address || r.deceasedRecord?.ADDRESS || '—',
             birthDate: birthDateStr || '—',
             deathDate: deathDateStr || '—',
             yearCovered: r.YEAR ? r.YEAR.toString() : new Date().getFullYear().toString(),
@@ -193,52 +195,56 @@ export default function PaymentsPage() {
             deceasedRecordId: r.deceasedRecordId || undefined,
           };
         });
-      } else if (decRes.success && decRes.records && decRes.records.length > 0) {
-        // If payment_records table is fresh, display deceased records as base entries
-        allRecords = decRes.records.map((r: any) => {
-          const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
-          const paid = parseFloat(r.PAID as any) || 0;
-          const balance = typeof r.BALANCE === 'number' ? r.BALANCE : Math.max(0, totalDue - paid);
-          const statusLower = (r.STATUS || '').toLowerCase();
-          
-          let computedStatus = 'pending';
-          if (paid >= totalDue && totalDue > 0) {
-            computedStatus = 'paid';
-          } else if (paid > 0 && paid < totalDue) {
-            computedStatus = 'overdue';
-          } else if (statusLower === 'paid') {
-            computedStatus = 'paid';
-          } else if (statusLower === 'partial' || statusLower === 'overdue') {
-            computedStatus = 'overdue';
-          } else {
-            computedStatus = 'pending';
+      }
+
+      // If any active deceased record is not yet in payment records, seamlessly include it so every deceased record is connected!
+      if (decRes.success && decRes.records && decRes.records.length > 0) {
+        for (const r of decRes.records) {
+          if (!representedDeceasedIds.has(r.id)) {
+            const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
+            const paid = parseFloat(r.PAID as any) || 0;
+            const balance = typeof r.BALANCE === 'number' ? r.BALANCE : Math.max(0, totalDue - paid);
+            const statusLower = (r.STATUS || '').toLowerCase();
+
+            let computedStatus = 'pending';
+            if (paid >= totalDue && totalDue > 0) {
+              computedStatus = 'paid';
+            } else if (paid > 0 && paid < totalDue) {
+              computedStatus = 'overdue';
+            } else if (statusLower === 'paid') {
+              computedStatus = 'paid';
+            } else if (statusLower === 'partial' || statusLower === 'overdue') {
+              computedStatus = 'overdue';
+            } else {
+              computedStatus = 'pending';
+            }
+
+            const birthDateStr = r.DATE_OF_BIRTH ? new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] : '';
+            const deathDateStr = r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] : '';
+
+            allRecords.push({
+              id: r.id,
+              ref: r.REF_NO ? `PAY-${r.REF_NO.replace(/^REF-/, '')}` : `REF-${r.id.slice(0, 6)}`,
+              payorName: r.PAYORS_NAME || 'Unknown Payor',
+              contactNo: r.CONTACT_NO || '—',
+              deceasedName: r.NAME_OF_DECEASED || 'Unknown Deceased',
+              address: r.ADDRESS || '—',
+              birthDate: birthDateStr || '—',
+              deathDate: deathDateStr || '—',
+              yearCovered: r.YEAR ? r.YEAR.toString() : new Date().getFullYear().toString(),
+              amountDue: totalDue,
+              amountPaid: paid,
+              balance: balance,
+              orNo: '',
+              datePaid: (r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '') || '',
+              method: 'Cash',
+              dueDate: '',
+              remarks: r.REMARKS || 'Burial registration & fee',
+              status: computedStatus,
+              deceasedRecordId: r.id,
+            });
           }
-
-          const birthDateStr = r.DATE_OF_BIRTH ? new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] : '';
-          const deathDateStr = r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] : '';
-
-          return {
-            id: r.id,
-            ref: r.REF_NO || `REF-${r.id.slice(0, 6)}`,
-            payorName: r.PAYORS_NAME || 'Unknown Payor',
-            contactNo: r.CONTACT_NO || '—',
-            deceasedName: r.NAME_OF_DECEASED || 'Unknown Deceased',
-            address: r.ADDRESS || '—',
-            birthDate: birthDateStr || '—',
-            deathDate: deathDateStr || '—',
-            yearCovered: r.YEAR ? r.YEAR.toString() : new Date().getFullYear().toString(),
-            amountDue: totalDue,
-            amountPaid: paid,
-            balance: balance,
-            orNo: '',
-            datePaid: (r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '') || '',
-            method: 'Cash',
-            dueDate: '',
-            remarks: r.REMARKS || '—',
-            status: computedStatus,
-            deceasedRecordId: r.id,
-          };
-        });
+        }
       }
 
       setPayments(allRecords);
