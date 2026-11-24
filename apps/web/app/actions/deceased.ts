@@ -42,23 +42,28 @@ async function generateRefNo() {
 }
 
 export async function addDeceasedRecord(data: {
-  PAYORS_NAME: string;
-  CONTACT_NO: string;
+  PAYORS_NAME?: string;
+  CONTACT_NO?: string;
   NAME_OF_DECEASED: string;
-  ADDRESS: string;
+  ADDRESS?: string;
   DATE_OF_BIRTH: string;
   DATE_OF_DEATH: string;
-  YEAR: number;
-  TOTAL_DUE: number;
-  PAID: number;
+  YEAR?: number;
+  TOTAL_DUE?: number;
+  PAID?: number;
   REMARKS?: string;
+  payorId?: string | null;
+  graveLocation?: string;
+  relationship?: string;
+  annualRentalRate?: number;
+  lastPaymentYear?: number;
 }) {
   try {
     const admin = await requireAdmin();
 
     // 1. Validation
-    if (!data.PAYORS_NAME || !data.CONTACT_NO || !data.NAME_OF_DECEASED || !data.ADDRESS) {
-      throw new Error('Missing required string fields.');
+    if (!data.NAME_OF_DECEASED || !data.NAME_OF_DECEASED.trim()) {
+      throw new Error('Deceased person name is required.');
     }
     if (!data.DATE_OF_BIRTH || !data.DATE_OF_DEATH) {
       throw new Error('Missing birth or death dates.');
@@ -82,15 +87,67 @@ export async function addDeceasedRecord(data: {
     // 3. Generate REF_NO
     const refNo = await generateRefNo();
 
-    // 4. Atomic Database Transaction: Insert DeceasedRecord AND initial PaymentRecord if paid > 0
+    // 4. Resolve Payor association
+    // Requirement 4: Creating a deceased record registers it in Payor Management,
+    // but should NOT automatically create a separate payor or assign payment responsibility
+    // without the admin specifying the responsible payor.
+    let resolvedPayorId: string | null = null;
+    let resolvedPayorName = 'Unassigned';
+    let resolvedContact = data.CONTACT_NO?.trim() || 'N/A';
+    let resolvedAddress = data.ADDRESS?.trim() || 'Jasaan, Misamis Oriental';
+
+    if (data.payorId && data.payorId.trim() && data.payorId !== 'unassigned') {
+      const existingPayor = await (prisma as any).payor.findUnique({
+        where: { id: data.payorId.trim() },
+      });
+      if (existingPayor) {
+        resolvedPayorId = existingPayor.id;
+        resolvedPayorName = existingPayor.name;
+        if (existingPayor.contactNo && resolvedContact === 'N/A') resolvedContact = existingPayor.contactNo;
+        if (existingPayor.address && resolvedAddress === 'Jasaan, Misamis Oriental') resolvedAddress = existingPayor.address;
+      }
+    } else if (data.PAYORS_NAME && data.PAYORS_NAME.trim()) {
+      const rawPayorName = data.PAYORS_NAME.trim();
+      const lower = rawPayorName.toLowerCase();
+      const isUnassignedPlaceholder =
+        lower === 'unassigned' ||
+        lower === 'none' ||
+        lower === 'unknown' ||
+        lower === 'n/a' ||
+        lower === 'no payor' ||
+        lower === 'to be assigned';
+
+      if (!isUnassignedPlaceholder) {
+        resolvedPayorName = rawPayorName;
+        // Find existing payor or create new one if explicitly provided by name
+        let payor = await (prisma as any).payor.findUnique({ where: { name: rawPayorName } });
+        if (!payor) {
+          payor = await (prisma as any).payor.create({
+            data: {
+              name: rawPayorName,
+              contactNo: data.CONTACT_NO?.trim() || null,
+              address: data.ADDRESS?.trim() || null,
+            },
+          });
+        }
+        resolvedPayorId = payor?.id || null;
+      }
+    }
+
+    const graveLoc = data.graveLocation?.trim() || data.REMARKS?.trim() || 'Unassigned Plot';
+    const rel = data.relationship?.trim() || 'Relative';
+    const annualRate = data.annualRentalRate ? parseFloat(data.annualRentalRate as any) : 500;
+    const lastPayYear = data.lastPaymentYear ? parseInt(data.lastPaymentYear as any) : year;
+
+    // 5. Atomic Database Transaction: Insert DeceasedRecord AND optional initial PaymentRecord
     const record = await prisma.$transaction(async (tx) => {
       const decRecord = await tx.deceasedRecord.create({
         data: {
           REF_NO: refNo,
-          PAYORS_NAME: data.PAYORS_NAME.trim(),
-          CONTACT_NO: data.CONTACT_NO.trim(),
+          PAYORS_NAME: resolvedPayorName,
+          CONTACT_NO: resolvedContact,
           NAME_OF_DECEASED: data.NAME_OF_DECEASED.trim(),
-          ADDRESS: data.ADDRESS.trim(),
+          ADDRESS: resolvedAddress,
           DATE_OF_BIRTH: new Date(data.DATE_OF_BIRTH),
           DATE_OF_DEATH: new Date(data.DATE_OF_DEATH),
           YEAR: year,
@@ -99,6 +156,12 @@ export async function addDeceasedRecord(data: {
           BALANCE: balance,
           STATUS: status,
           REMARKS: data.REMARKS ? data.REMARKS.trim() : null,
+          payorId: resolvedPayorId,
+          annualRentalRate: annualRate,
+          lastPaymentYear: lastPayYear,
+          lastPaymentDate: paid > 0 ? new Date() : null,
+          graveLocation: graveLoc,
+          relationship: rel,
         },
       });
 
@@ -107,10 +170,10 @@ export async function addDeceasedRecord(data: {
         await tx.paymentRecord.create({
           data: {
             REF_NO: paymentRef,
-            PAYORS_NAME: data.PAYORS_NAME.trim(),
-            CONTACT_NO: data.CONTACT_NO.trim(),
+            PAYORS_NAME: resolvedPayorName,
+            CONTACT_NO: resolvedContact,
             NAME_OF_DECEASED: data.NAME_OF_DECEASED.trim(),
-            ADDRESS: data.ADDRESS.trim(),
+            ADDRESS: resolvedAddress,
             DATE_OF_BIRTH: new Date(data.DATE_OF_BIRTH),
             DATE_OF_DEATH: new Date(data.DATE_OF_DEATH),
             YEAR: year,
@@ -122,6 +185,9 @@ export async function addDeceasedRecord(data: {
             METHOD: 'Cash',
             DATE_PAID: new Date().toISOString().split('T')[0],
             deceasedRecordId: decRecord.id,
+            payorId: resolvedPayorId,
+            graveLocation: decRecord.graveLocation,
+            relationship: decRecord.relationship,
           },
         });
       }
@@ -148,6 +214,7 @@ export async function addDeceasedRecord(data: {
 
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/payors');
     revalidatePath('/admin/cemetery-overview');
     revalidatePath('/admin/sms');
     return { success: true, record };
@@ -197,6 +264,11 @@ export async function updateDeceasedRecord(
     TOTAL_DUE: number;
     PAID: number;
     REMARKS: string;
+    payorId: string | null;
+    graveLocation: string;
+    relationship: string;
+    annualRentalRate: number;
+    lastPaymentYear: number;
   }>
 ) {
   try {
@@ -221,7 +293,53 @@ export async function updateDeceasedRecord(
       STATUS: status,
     };
 
-    if (data.PAYORS_NAME !== undefined) updateData.PAYORS_NAME = data.PAYORS_NAME.trim();
+    // Payor resolution
+    if (data.payorId !== undefined) {
+      if (data.payorId === null || data.payorId === '' || data.payorId === 'unassigned') {
+        updateData.payorId = null;
+        updateData.PAYORS_NAME = 'Unassigned';
+      } else {
+        const payor = await (prisma as any).payor.findUnique({ where: { id: data.payorId.trim() } });
+        if (payor) {
+          updateData.payorId = payor.id;
+          updateData.PAYORS_NAME = payor.name;
+          if (payor.contactNo && !data.CONTACT_NO) updateData.CONTACT_NO = payor.contactNo;
+          if (payor.address && !data.ADDRESS) updateData.ADDRESS = payor.address;
+        }
+      }
+    } else if (data.PAYORS_NAME !== undefined) {
+      const cleanPayor = data.PAYORS_NAME.trim();
+      const lower = cleanPayor.toLowerCase();
+      const isUnassignedPlaceholder =
+        lower === 'unassigned' ||
+        lower === 'none' ||
+        lower === 'unknown' ||
+        lower === 'n/a' ||
+        lower === 'no payor' ||
+        lower === 'to be assigned' ||
+        cleanPayor === '';
+
+      if (isUnassignedPlaceholder) {
+        updateData.payorId = null;
+        updateData.PAYORS_NAME = 'Unassigned';
+      } else {
+        updateData.PAYORS_NAME = cleanPayor;
+        let payor = await (prisma as any).payor.findUnique({ where: { name: cleanPayor } });
+        if (!payor) {
+          payor = await (prisma as any).payor.create({
+            data: {
+              name: cleanPayor,
+              contactNo: data.CONTACT_NO !== undefined ? data.CONTACT_NO.trim() : existing.CONTACT_NO,
+              address: data.ADDRESS !== undefined ? data.ADDRESS.trim() : existing.ADDRESS,
+            },
+          });
+        }
+        if (payor) {
+          updateData.payorId = payor.id;
+        }
+      }
+    }
+
     if (data.CONTACT_NO !== undefined) updateData.CONTACT_NO = data.CONTACT_NO.trim();
     if (data.NAME_OF_DECEASED !== undefined) updateData.NAME_OF_DECEASED = data.NAME_OF_DECEASED.trim();
     if (data.ADDRESS !== undefined) updateData.ADDRESS = data.ADDRESS.trim();
@@ -229,19 +347,70 @@ export async function updateDeceasedRecord(
     if (data.DATE_OF_DEATH !== undefined) updateData.DATE_OF_DEATH = new Date(data.DATE_OF_DEATH);
     if (data.YEAR !== undefined) updateData.YEAR = parseInt(data.YEAR as any);
     if (data.REMARKS !== undefined) updateData.REMARKS = data.REMARKS.trim();
+    if (data.graveLocation !== undefined) updateData.graveLocation = data.graveLocation.trim();
+    if (data.relationship !== undefined) updateData.relationship = data.relationship.trim();
+    if (data.annualRentalRate !== undefined) updateData.annualRentalRate = parseFloat(data.annualRentalRate as any);
+    if (data.lastPaymentYear !== undefined) updateData.lastPaymentYear = parseInt(data.lastPaymentYear as any);
 
     const record = await prisma.deceasedRecord.update({
       where: { id },
       data: updateData,
     });
 
+    // Synchronize connected payment records so payor / grave changes stay consistent
+    await (prisma as any).paymentRecord.updateMany({
+      where: { deceasedRecordId: id },
+      data: {
+        ...(updateData.payorId !== undefined ? { payorId: updateData.payorId } : {}),
+        ...(updateData.PAYORS_NAME !== undefined ? { PAYORS_NAME: updateData.PAYORS_NAME } : {}),
+        ...(updateData.NAME_OF_DECEASED !== undefined ? { NAME_OF_DECEASED: updateData.NAME_OF_DECEASED } : {}),
+        ...(updateData.graveLocation !== undefined ? { graveLocation: updateData.graveLocation } : {}),
+        ...(updateData.relationship !== undefined ? { relationship: updateData.relationship } : {}),
+      },
+    });
+
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/payors');
     revalidatePath('/admin/cemetery-overview');
     return { success: true, record };
   } catch (error: any) {
     console.error('Error updating deceased record:', error);
     return { success: false, error: error.message };
+  }
+}
+
+/**
+ * Fetch list of registered Payors for dropdowns and selection in Deceased Information
+ */
+export async function getExistingPayorsForSelect() {
+  try {
+    const payors = await (prisma as any).payor.findMany({
+      select: {
+        id: true,
+        name: true,
+        contactNo: true,
+        address: true,
+        _count: {
+          select: { deceasedRecords: { where: { NOT: { isArchived: true } } } },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    return {
+      success: true,
+      payors: payors.map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        contactNo: p.contactNo || '',
+        address: p.address || '',
+        deceasedCount: p._count?.deceasedRecords || 0,
+      })),
+    };
+  } catch (err: any) {
+    console.error('Error fetching payors for select:', err);
+    return { success: false, payors: [] };
   }
 }
 

@@ -11,6 +11,9 @@ export interface DeceasedRelativeItem {
   id: string;
   ref: string;
   name: string;
+  payorId?: string | null;
+  payorName?: string;
+  payorContact?: string;
   relationship: string;
   graveLocation: string;
   birthDate?: string;
@@ -24,7 +27,7 @@ export interface DeceasedRelativeItem {
   unpaidYearsCount: number;
   unpaidYearsRange: string;
   outstandingBalance: number;
-  paymentStatus: 'Paid' | 'Overdue' | 'Partial';
+  paymentStatus: 'Paid' | 'Partially Paid' | 'Unpaid' | 'Overdue';
   payments: Array<{
     id: string;
     ref: string;
@@ -50,7 +53,7 @@ export interface PayorRecordItem {
   totalUnpaidYears: number;
   latestPaymentYear: number;
   lastPaymentDate?: string;
-  paymentStatus: 'Paid' | 'Overdue' | 'Partial';
+  paymentStatus: 'Paid' | 'Partially Paid' | 'Unpaid' | 'Overdue';
   paymentHistory: Array<{
     id: string;
     ref: string;
@@ -73,10 +76,10 @@ function computeDeceasedRentalStatus(
   payments: any[]
 ): DeceasedRelativeItem {
   const annualRate = d.annualRentalRate && d.annualRentalRate > 0 ? d.annualRentalRate : DEFAULT_ANNUAL_RENTAL_RATE;
-  
+
   // Determine the last year covered by payments
   let lastYear = d.lastPaymentYear || d.YEAR || (d.DATE_OF_DEATH ? new Date(d.DATE_OF_DEATH).getFullYear() : CURRENT_YEAR);
-  
+
   // Check if any payment records indicate a more recent covered year
   for (const p of payments) {
     if (p.YEAR && p.YEAR > lastYear && (p.STATUS === 'PAID' || p.PAID >= annualRate)) {
@@ -100,11 +103,14 @@ function computeDeceasedRentalStatus(
   const outstandingBalance = unpaidYearsCount * annualRate;
   const totalPaid = payments.reduce((sum, p) => sum + (parseFloat(p.PAID as any) || 0), 0) + (d.PAID || 0);
 
-  let status: 'Paid' | 'Overdue' | 'Partial' = 'Paid';
+  // Requirement 5: Payment status (Paid, Partially Paid, or Unpaid)
+  let status: 'Paid' | 'Partially Paid' | 'Unpaid' = 'Paid';
   if (unpaidYearsCount > 0) {
-    status = 'Overdue';
+    status = 'Unpaid';
   } else if (d.STATUS === 'PARTIAL' || (d.BALANCE && d.BALANCE > 0)) {
-    status = 'Partial';
+    status = 'Partially Paid';
+  } else {
+    status = 'Paid';
   }
 
   const birthDateStr = d.DATE_OF_BIRTH ? new Date(d.DATE_OF_BIRTH).toISOString().split('T')[0] : undefined;
@@ -115,6 +121,9 @@ function computeDeceasedRentalStatus(
     id: d.id,
     ref: d.REF_NO,
     name: d.NAME_OF_DECEASED,
+    payorId: d.payorId || null,
+    payorName: d.PAYORS_NAME || (d.payor ? d.payor.name : 'Unassigned'),
+    payorContact: d.CONTACT_NO || (d.payor ? d.payor.contactNo : undefined),
     relationship: d.relationship || 'Relative',
     graveLocation: d.graveLocation || 'Unassigned Plot',
     birthDate: birthDateStr,
@@ -148,39 +157,60 @@ export async function getPayorSummaryStats() {
   try {
     await requireAdmin();
 
-    const payors = await (prisma as any).payor.findMany({
-      include: {
-        deceasedRecords: {
-          where: { NOT: { isArchived: true } },
-          include: {
-            payments: {
-              where: { NOT: { isArchived: true } },
-              orderBy: { createdAt: 'desc' },
+    const [payors, allActiveDeceased] = await Promise.all([
+      (prisma as any).payor.findMany({
+        include: {
+          deceasedRecords: {
+            where: { NOT: { isArchived: true } },
+            include: {
+              payments: {
+                where: { NOT: { isArchived: true } },
+                orderBy: { createdAt: 'desc' },
+              },
             },
           },
         },
-      },
-    });
+      }),
+      (prisma as any).deceasedRecord.findMany({
+        where: { NOT: { isArchived: true } },
+        include: {
+          payments: {
+            where: { NOT: { isArchived: true } },
+            orderBy: { createdAt: 'desc' },
+          },
+          payor: true,
+        },
+      }),
+    ]);
 
     let totalPayors = payors.length;
-    let totalDeceasedUnderPayors = 0;
+    let totalDeceasedPersons = allActiveDeceased.length;
+    let assignedDeceasedCount = 0;
+    let unassignedDeceasedCount = 0;
     let overduePayorsCount = 0;
     let totalOutstandingRentalBalances = 0;
     let totalRentalCollected = 0;
 
-    for (const p of payors) {
-      totalDeceasedUnderPayors += p.deceasedRecords.length;
-      let payorHasOverdue = false;
+    for (const d of allActiveDeceased) {
+      if (d.payorId) {
+        assignedDeceasedCount++;
+      } else {
+        unassignedDeceasedCount++;
+      }
+      const computed = computeDeceasedRentalStatus(d, d.payments || []);
+      totalOutstandingRentalBalances += computed.outstandingBalance;
+      totalRentalCollected += computed.totalPaid;
+    }
 
+    for (const p of payors) {
+      let payorHasOverdue = false;
       for (const d of p.deceasedRecords) {
         const computed = computeDeceasedRentalStatus(d, d.payments || []);
-        totalOutstandingRentalBalances += computed.outstandingBalance;
-        totalRentalCollected += computed.totalPaid;
-        if (computed.paymentStatus === 'Overdue') {
+        if (computed.paymentStatus === 'Unpaid' || (computed.paymentStatus as any) === 'Overdue') {
           payorHasOverdue = true;
+          break;
         }
       }
-
       if (payorHasOverdue) {
         overduePayorsCount++;
       }
@@ -190,7 +220,10 @@ export async function getPayorSummaryStats() {
       success: true,
       stats: {
         totalPayors,
-        totalDeceasedUnderPayors,
+        totalDeceasedPersons,
+        totalDeceasedUnderPayors: assignedDeceasedCount,
+        assignedDeceasedCount,
+        unassignedDeceasedCount,
         overduePayorsCount,
         totalOutstandingRentalBalances,
         totalRentalCollected,
@@ -203,7 +236,10 @@ export async function getPayorSummaryStats() {
       error: error.message || 'Failed to fetch payor statistics.',
       stats: {
         totalPayors: 0,
+        totalDeceasedPersons: 0,
         totalDeceasedUnderPayors: 0,
+        assignedDeceasedCount: 0,
+        unassignedDeceasedCount: 0,
         overduePayorsCount: 0,
         totalOutstandingRentalBalances: 0,
         totalRentalCollected: 0,
@@ -217,30 +253,49 @@ export async function getPayorSummaryStats() {
  */
 export async function getPayors(options?: {
   search?: string;
-  statusFilter?: string; // 'all' | 'overdue' | 'paid'
+  statusFilter?: string; // 'all' | 'unpaid' | 'overdue' | 'paid' | 'partially paid'
 }) {
   try {
     await requireAdmin();
 
-    const payors = await (prisma as any).payor.findMany({
-      include: {
-        deceasedRecords: {
-          where: { NOT: { isArchived: true } },
-          include: {
-            payments: {
-              where: { NOT: { isArchived: true } },
-              orderBy: { createdAt: 'desc' },
+    const [payors, unassignedRaw] = await Promise.all([
+      (prisma as any).payor.findMany({
+        include: {
+          deceasedRecords: {
+            where: { NOT: { isArchived: true } },
+            include: {
+              payments: {
+                where: { NOT: { isArchived: true } },
+                orderBy: { createdAt: 'desc' },
+              },
             },
+            orderBy: { createdAt: 'desc' },
           },
-          orderBy: { createdAt: 'desc' },
+          paymentRecords: {
+            where: { NOT: { isArchived: true } },
+            orderBy: { createdAt: 'desc' },
+          },
         },
-        paymentRecords: {
-          where: { NOT: { isArchived: true } },
-          orderBy: { createdAt: 'desc' },
+        orderBy: { name: 'asc' },
+      }),
+      (prisma as any).deceasedRecord.findMany({
+        where: {
+          NOT: { isArchived: true },
+          payorId: null,
         },
-      },
-      orderBy: { name: 'asc' },
-    });
+        include: {
+          payments: {
+            where: { NOT: { isArchived: true } },
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+        orderBy: { NAME_OF_DECEASED: 'asc' },
+      }),
+    ]);
+
+    const unassignedDeceased: DeceasedRelativeItem[] = unassignedRaw.map((d: any) =>
+      computeDeceasedRentalStatus(d, d.payments || [])
+    );
 
     let result: PayorRecordItem[] = [];
 
@@ -269,16 +324,16 @@ export async function getPayors(options?: {
         if (computed.lastPaymentDate && (!latestPaymentDate || computed.lastPaymentDate > latestPaymentDate)) {
           latestPaymentDate = computed.lastPaymentDate;
         }
-        if (computed.paymentStatus === 'Overdue') {
+        if (computed.paymentStatus === 'Unpaid' || (computed.paymentStatus as any) === 'Overdue') {
           hasOverdue = true;
         }
       }
 
-      const overallStatus: 'Paid' | 'Overdue' | 'Partial' = hasOverdue
-        ? 'Overdue'
+      const overallStatus: 'Paid' | 'Partially Paid' | 'Unpaid' = hasOverdue
+        ? 'Unpaid'
         : totalOutstandingBalance === 0
-        ? 'Paid'
-        : 'Partial';
+          ? 'Paid'
+          : 'Partially Paid';
 
       const paymentHistory = (p.paymentRecords || []).map((pay: any) => ({
         id: pay.id,
@@ -324,13 +379,19 @@ export async function getPayors(options?: {
 
     if (options?.statusFilter && options.statusFilter !== 'all') {
       const sf = options.statusFilter.toLowerCase();
-      result = result.filter(p => p.paymentStatus.toLowerCase() === sf);
+      result = result.filter(p => {
+        const ps = p.paymentStatus.toLowerCase();
+        if (sf === 'unpaid' || sf === 'overdue') return ps === 'unpaid' || ps === 'overdue';
+        if (sf === 'partially paid' || sf === 'partial') return ps === 'partially paid' || ps === 'partial';
+        if (sf === 'paid') return ps === 'paid';
+        return ps === sf;
+      });
     }
 
-    return { success: true, payors: result };
+    return { success: true, payors: result, unassignedDeceased };
   } catch (error: any) {
     console.error('Error fetching payors:', error);
-    return { success: false, error: error.message || 'Failed to fetch payor records.', payors: [] };
+    return { success: false, error: error.message || 'Failed to fetch payor records.', payors: [], unassignedDeceased: [] };
   }
 }
 
@@ -536,4 +597,344 @@ export async function updateDeceasedGraveAndRelationship(
     console.error('Error updating grave and relationship:', error);
     return { success: false, error: error.message || 'Failed to update record.' };
   }
+}
+
+/**
+ * Manually Create a New Payor
+ */
+export async function createPayor(data: {
+  name: string;
+  contactNo?: string;
+  address?: string;
+  email?: string;
+  notes?: string;
+}) {
+  try {
+    await requireAdmin();
+
+    const cleanName = data.name?.trim();
+    if (!cleanName) {
+      return { success: false, error: 'Payor name is required.' };
+    }
+
+    // Check duplicate
+    const existing = await (prisma as any).payor.findUnique({
+      where: { name: cleanName },
+    });
+    if (existing) {
+      return { success: false, error: `Payor "${cleanName}" already exists in the system.` };
+    }
+
+    const payor = await (prisma as any).payor.create({
+      data: {
+        name: cleanName,
+        contactNo: data.contactNo?.trim() || null,
+        address: data.address?.trim() || null,
+        email: data.email?.trim() || null,
+        notes: data.notes?.trim() || null,
+      },
+    });
+
+    revalidatePath('/admin/payors');
+    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/deceased-information');
+    return { success: true, payor };
+  } catch (error: any) {
+    console.error('Error creating payor:', error);
+    return { success: false, error: error.message || 'Failed to create payor.' };
+  }
+}
+
+/**
+ * Delete a Payor (safely unlinks any deceased records first)
+ */
+export async function deletePayor(payorId: string) {
+  try {
+    await requireAdmin();
+
+    const payor = await (prisma as any).payor.findUnique({
+      where: { id: payorId },
+    });
+    if (!payor) {
+      return { success: false, error: 'Payor not found.' };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // Unlink deceased records
+      await (tx as any).deceasedRecord.updateMany({
+        where: { payorId },
+        data: { payorId: null },
+      });
+      // Unlink payment records
+      await (tx as any).paymentRecord.updateMany({
+        where: { payorId },
+        data: { payorId: null },
+      });
+      // Delete the payor
+      await (tx as any).payor.delete({
+        where: { id: payorId },
+      });
+    });
+
+    revalidatePath('/admin/payors');
+    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/deceased-information');
+    return { success: true };
+  } catch (error: any) {
+    console.error('Error deleting payor:', error);
+    return { success: false, error: error.message || 'Failed to delete payor.' };
+  }
+}
+
+/**
+ * Link an existing Deceased Record to a Payor
+ */
+export async function linkExistingDeceasedToPayor(data: {
+  payorId: string;
+  deceasedRecordId: string;
+  relationship?: string;
+  graveLocation?: string;
+  annualRentalRate?: number;
+  lastPaymentYear?: number;
+}) {
+  try {
+    await requireAdmin();
+
+    const payor = await (prisma as any).payor.findUnique({
+      where: { id: data.payorId },
+    });
+    if (!payor) {
+      return { success: false, error: 'Payor not found.' };
+    }
+
+    const deceased = await (prisma as any).deceasedRecord.findUnique({
+      where: { id: data.deceasedRecordId },
+    });
+    if (!deceased) {
+      return { success: false, error: 'Deceased record not found.' };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // Update deceased record
+      await (tx as any).deceasedRecord.update({
+        where: { id: data.deceasedRecordId },
+        data: {
+          payorId: payor.id,
+          PAYORS_NAME: payor.name,
+          CONTACT_NO: payor.contactNo || deceased.CONTACT_NO,
+          relationship: data.relationship?.trim() || deceased.relationship || 'Relative',
+          graveLocation: data.graveLocation?.trim() || deceased.graveLocation || 'Unassigned Plot',
+          annualRentalRate: data.annualRentalRate ? parseFloat(data.annualRentalRate as any) : (deceased.annualRentalRate || 500),
+          lastPaymentYear: data.lastPaymentYear ? parseInt(data.lastPaymentYear as any) : deceased.lastPaymentYear,
+        },
+      });
+
+      // Link any payment records for this deceased record to this payor
+      await (tx as any).paymentRecord.updateMany({
+        where: { deceasedRecordId: data.deceasedRecordId },
+        data: {
+          payorId: payor.id,
+          PAYORS_NAME: payor.name,
+        },
+      });
+    });
+
+    revalidatePath('/admin/payors');
+    revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/cemetery-overview');
+    return { success: true };
+  } catch (error: any) {
+    console.error('Error linking deceased to payor:', error);
+    return { success: false, error: error.message || 'Failed to link deceased record.' };
+  }
+}
+
+/**
+ * Create a Brand New Deceased Relative directly under a Payor
+ */
+export async function createNewDeceasedUnderPayor(data: {
+  payorId: string;
+  name: string;
+  relationship?: string;
+  graveLocation?: string;
+  birthDate?: string;
+  deathDate?: string;
+  annualRentalRate?: number;
+  lastPaymentYear?: number;
+  remarks?: string;
+}) {
+  try {
+    await requireAdmin();
+
+    const cleanName = data.name?.trim();
+    if (!cleanName) {
+      return { success: false, error: 'Deceased person name is required.' };
+    }
+
+    const payor = await (prisma as any).payor.findUnique({
+      where: { id: data.payorId },
+    });
+    if (!payor) {
+      return { success: false, error: 'Payor not found.' };
+    }
+
+    // Generate unique REF_NO
+    const date = new Date();
+    const yyyy = date.getFullYear();
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const dd = String(date.getDate()).padStart(2, '0');
+    const randomStr = Math.floor(1000 + Math.random() * 9000).toString();
+    const refNo = `REF-${yyyy}${mm}${dd}-${randomStr}`;
+
+    const burialYear = data.deathDate ? new Date(data.deathDate).getFullYear() : CURRENT_YEAR;
+    const lastPayYear = data.lastPaymentYear ? parseInt(data.lastPaymentYear as any) : burialYear;
+    const rate = data.annualRentalRate ? parseFloat(data.annualRentalRate as any) : DEFAULT_ANNUAL_RENTAL_RATE;
+
+    const newDeceased = await (prisma as any).deceasedRecord.create({
+      data: {
+        REF_NO: refNo,
+        PAYORS_NAME: payor.name,
+        CONTACT_NO: payor.contactNo || 'N/A',
+        NAME_OF_DECEASED: cleanName,
+        ADDRESS: payor.address || 'Jasaan, Misamis Oriental',
+        DATE_OF_BIRTH: data.birthDate ? new Date(data.birthDate) : new Date('1950-01-01'),
+        DATE_OF_DEATH: data.deathDate ? new Date(data.deathDate) : new Date(),
+        YEAR: burialYear,
+        TOTAL_DUE: 0,
+        PAID: 0,
+        BALANCE: 0,
+        STATUS: 'PAID',
+        REMARKS: data.remarks?.trim() || `Added under payor ${payor.name}`,
+        payorId: payor.id,
+        relationship: data.relationship?.trim() || 'Relative',
+        graveLocation: data.graveLocation?.trim() || 'Unassigned Plot',
+        annualRentalRate: rate,
+        lastPaymentYear: lastPayYear,
+      },
+    });
+
+    revalidatePath('/admin/payors');
+    revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/cemetery-overview');
+    return { success: true, record: newDeceased };
+  } catch (error: any) {
+    console.error('Error creating deceased under payor:', error);
+    return { success: false, error: error.message || 'Failed to create deceased person.' };
+  }
+}
+
+/**
+ * Unlink a Deceased Person from a Payor
+ */
+export async function unlinkDeceasedFromPayor(deceasedRecordId: string) {
+  try {
+    await requireAdmin();
+
+    await (prisma as any).deceasedRecord.update({
+      where: { id: deceasedRecordId },
+      data: {
+        payorId: null,
+      },
+    });
+
+    revalidatePath('/admin/payors');
+    revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/cemetery-overview');
+    return { success: true };
+  } catch (error: any) {
+    console.error('Error unlinking deceased from payor:', error);
+    return { success: false, error: error.message || 'Failed to unlink deceased person.' };
+  }
+}
+
+/**
+ * Fetch all Deceased Records for selection dropdown in Link Modal
+ */
+export async function getAllDeceasedForSelection() {
+  try {
+    await requireAdmin();
+
+    const records = await (prisma as any).deceasedRecord.findMany({
+      where: { NOT: { isArchived: true } },
+      select: {
+        id: true,
+        REF_NO: true,
+        NAME_OF_DECEASED: true,
+        PAYORS_NAME: true,
+        payorId: true,
+        graveLocation: true,
+        relationship: true,
+        DATE_OF_DEATH: true,
+      },
+      orderBy: { NAME_OF_DECEASED: 'asc' },
+    });
+
+    return {
+      success: true,
+      records: records.map((r: any) => ({
+        id: r.id,
+        ref: r.REF_NO,
+        name: r.NAME_OF_DECEASED,
+        currentPayor: r.PAYORS_NAME,
+        payorId: r.payorId,
+        graveLocation: r.graveLocation || 'Unassigned Plot',
+        relationship: r.relationship || 'Relative',
+        deathDate: r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] : '',
+        isAssigned: !!r.payorId,
+      })),
+    };
+  } catch (error: any) {
+    console.error('Error fetching deceased for selection:', error);
+    return { success: false, records: [] };
+  }
+}
+
+/**
+ * Get all active deceased persons with rental calculation & payor assignment
+ * Used for comprehensive monitoring and unassigned deceased assignment
+ */
+export async function getAllDeceasedPersonsMonitoring() {
+  try {
+    await requireAdmin();
+
+    const records = await (prisma as any).deceasedRecord.findMany({
+      where: { NOT: { isArchived: true } },
+      include: {
+        payments: {
+          where: { NOT: { isArchived: true } },
+          orderBy: { createdAt: 'desc' },
+        },
+        payor: true,
+      },
+      orderBy: { NAME_OF_DECEASED: 'asc' },
+    });
+
+    const items: DeceasedRelativeItem[] = records.map((d: any) =>
+      computeDeceasedRentalStatus(d, d.payments || [])
+    );
+
+    return { success: true, items };
+  } catch (err: any) {
+    console.error('Error in getAllDeceasedPersonsMonitoring:', err);
+    return { success: false, items: [], error: err.message };
+  }
+}
+
+/**
+ * Assign or reassign a Payor to a Deceased Record
+ */
+export async function assignPayorToDeceased(data: {
+  deceasedRecordId: string;
+  payorId: string;
+  relationship?: string;
+  graveLocation?: string;
+  annualRentalRate?: number;
+  lastPaymentYear?: number;
+}) {
+  return linkExistingDeceasedToPayor(data);
 }

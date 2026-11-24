@@ -654,6 +654,121 @@
   gap: 12px;
 }
 
+.btnAddPayor {
+  background: #16a34a;
+  color: #ffffff;
+  border: 1px solid #22c55e;
+  border-radius: 7px;
+  padding: 8px 16px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.btnAddPayor:hover {
+  background: #15803d;
+  border-color: #16a34a;
+  transform: translateY(-1px);
+}
+
+.btnActionEdit {
+  color: #60a5fa !important;
+  border-color: rgba(96, 165, 250, 0.3) !important;
+}
+
+.btnActionEdit:hover {
+  background: rgba(96, 165, 250, 0.1) !important;
+  border-color: #60a5fa !important;
+}
+
+.btnActionDanger {
+  color: #f87171 !important;
+  border-color: rgba(248, 113, 113, 0.3) !important;
+}
+
+.btnActionDanger:hover {
+  background: rgba(248, 113, 113, 0.1) !important;
+  border-color: #f87171 !important;
+}
+
+.modeToggleGroup {
+  display: flex;
+  gap: 8px;
+  background: #101216;
+  border: 1px solid #282b33;
+  border-radius: 8px;
+  padding: 4px;
+  margin-bottom: 16px;
+}
+
+.modeToggleBtn {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  color: #9ca3af;
+  border: none;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.modeToggleBtnActive {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+}
+
+.selectDropdown {
+  width: 100%;
+  background: #111317;
+  border: 1px solid #323742;
+  border-radius: 6px;
+  padding: 9px 12px;
+  color: #ffffff;
+  font-size: 0.82rem;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.selectDropdown:focus {
+  border-color: #6b7280;
+}
+
+.infoBanner {
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 0.78rem;
+  color: #93c5fd;
+  margin-bottom: 14px;
+  line-height: 1.4;
+}
+
+.emptyDeceasedBox {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed #323742;
+  border-radius: 8px;
+  padding: 32px 20px;
+  text-align: center;
+  color: #9ca3af;
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
 /* Light Theme Overrides */
 :global(html[data-theme="light"]) .statCard {
   background: #ffffff;
@@ -726,4 +841,135 @@
   background: #f8fafc;
   border-color: #cbd5e1;
   color: #0f172a;
+}
+
+/* ── View Switcher & Unassigned Alert ── */
+.viewTabs {
+  display: flex;
+  gap: 10px;
+  border-bottom: 1px solid #282b33;
+  padding-bottom: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.viewTab {
+  background: #15181f;
+  color: #9ca3af;
+  border: 1px solid #282b33;
+  padding: 9px 18px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.2s ease;
+}
+
+.viewTab:hover {
+  background: #1c202a;
+  color: #ffffff;
+  border-color: #3b4252;
+}
+
+.viewTabActive {
+  background: #1c2333;
+  color: #E2C97E;
+  border-color: #E2C97E;
+  box-shadow: 0 0 12px rgba(226, 201, 126, 0.15);
+}
+
+.tabBadgeWarning {
+  background: #f59e0b;
+  color: #000000;
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.alertBanner {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 10px;
+  padding: 12px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: #fde68a;
+  font-size: 0.86rem;
+}
+
+.btnBannerAction {
+  background: #f59e0b;
+  color: #000000;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  white-space: nowrap;
+}
+
+.btnBannerAction:hover {
+  background: #d97706;
+}
+
+.badgeUnpaid {
+  background: #2b1719;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  color: #f87171;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-block;
+}
+
+.badgePartial {
+  background: #272115;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-block;
+}
+
+.filterPillsRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.filterPillBtn {
+  background: #111317;
+  border: 1px solid #282b33;
+  color: #9ca3af;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filterPillBtn:hover {
+  border-color: #4b5563;
+  color: #ffffff;
+}
+
+.filterPillBtnActive {
+  background: #1e2535;
+  border-color: #3b82f6;
+  color: #93c5fd;
 }

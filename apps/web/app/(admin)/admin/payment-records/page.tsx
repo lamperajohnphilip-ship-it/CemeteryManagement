@@ -699,9 +699,25 @@ export default function PaymentsPage() {
                 return (
                   <tr key={p.id}>
                     <td><span className={styles.refBadge}>{p.ref}</span></td>
-                    <td><strong>{p.payorName}</strong></td>
+                    <td>
+                      <Link
+                        href={`/admin/payors?search=${encodeURIComponent(p.payorName)}`}
+                        title={`View ${p.payorName} in Payor Management`}
+                        style={{ color: '#E2C97E', textDecoration: 'none', fontWeight: 'bold' }}
+                      >
+                        {p.payorName}
+                      </Link>
+                    </td>
                     <td>{p.contactNo || '—'}</td>
-                    <td>{p.deceasedName}</td>
+                    <td>
+                      <Link
+                        href={`/admin/deceased-information?search=${encodeURIComponent(p.deceasedName)}`}
+                        title={`View ${p.deceasedName} in Deceased Inventory`}
+                        style={{ color: '#f0ede6', textDecoration: 'none' }}
+                      >
+                        {p.deceasedName}
+                      </Link>
+                    </td>
                     <td title={p.address}>{p.address || '—'}</td>
                     <td>{p.birthDate || '—'}</td>
                     <td>{p.deathDate || '—'}</td>

@@ -104,14 +104,34 @@ export async function addPaymentRecord(data: {
     const { balance, status } = calculateStatusAndBalance(totalDue, paid);
     const refNo = await generatePaymentRefNo();
 
-    // Atomic Database Transaction: Record payment and atomically sync deceased record
+    const cleanPayorName = data.PAYORS_NAME.trim();
+
+    // Atomic Database Transaction: Record payment, link Payor, and atomically sync deceased record
     const record = await prisma.$transaction(async (tx) => {
+      // Find or create the Payor
+      let payor = await (tx as any).payor.findUnique({ where: { name: cleanPayorName } });
+      if (!payor && cleanPayorName !== 'Unknown') {
+        payor = await (tx as any).payor.create({
+          data: {
+            name: cleanPayorName,
+            contactNo: data.CONTACT_NO?.trim() || null,
+            address: data.ADDRESS?.trim() || null,
+          },
+        });
+      }
+
+      let deceasedGrave: string | null = null;
+      let deceasedRel: string | null = null;
+
       if (data.deceasedRecordId) {
         const deceased = await tx.deceasedRecord.findUnique({
           where: { id: data.deceasedRecordId },
         });
 
         if (deceased) {
+          deceasedGrave = deceased.graveLocation || null;
+          deceasedRel = deceased.relationship || null;
+
           const remaining = Math.max(0, deceased.TOTAL_DUE - deceased.PAID);
           if (paid > remaining && remaining > 0) {
             throw new Error(
@@ -125,12 +145,17 @@ export async function addPaymentRecord(data: {
             updatedPaid
           );
 
+          const newLastPaymentYear = Math.max(deceased.lastPaymentYear || 0, year);
+
           await tx.deceasedRecord.update({
             where: { id: data.deceasedRecordId },
             data: {
               PAID: updatedPaid,
               BALANCE: decBal,
               STATUS: decStatus,
+              payorId: deceased.payorId || payor?.id || null,
+              lastPaymentYear: newLastPaymentYear,
+              lastPaymentDate: new Date(),
             },
           });
         }
@@ -139,7 +164,7 @@ export async function addPaymentRecord(data: {
       return await (tx as any).paymentRecord.create({
         data: {
           REF_NO: refNo,
-          PAYORS_NAME: data.PAYORS_NAME.trim(),
+          PAYORS_NAME: cleanPayorName,
           CONTACT_NO: data.CONTACT_NO?.trim() || null,
           NAME_OF_DECEASED: data.NAME_OF_DECEASED.trim(),
           ADDRESS: data.ADDRESS?.trim() || null,
@@ -156,6 +181,9 @@ export async function addPaymentRecord(data: {
           METHOD: data.METHOD || 'Cash',
           DUE_DATE: data.DUE_DATE || null,
           deceasedRecordId: data.deceasedRecordId || null,
+          payorId: payor?.id || null,
+          graveLocation: deceasedGrave,
+          relationship: deceasedRel,
         },
       });
     });
@@ -179,6 +207,7 @@ export async function addPaymentRecord(data: {
 
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/payors');
     revalidatePath('/admin/cemetery-overview');
     revalidatePath('/admin/sms');
     return { success: true, record };

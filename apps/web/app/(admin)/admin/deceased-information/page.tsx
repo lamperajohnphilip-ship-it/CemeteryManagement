@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import styles from './page.module.css';
-import { addDeceasedRecord, getDeceasedRecords, updateDeceasedRecord, archiveDeceasedRecord } from '../../../actions/deceased';
+import { addDeceasedRecord, getDeceasedRecords, updateDeceasedRecord, archiveDeceasedRecord, getExistingPayorsForSelect } from '../../../actions/deceased';
 
 interface PaymentHistory {
   date: string;
@@ -17,6 +18,7 @@ interface InventoryRecord {
   id: string;
   ref: string;
   payor: string;
+  payorId?: string | null;
   deceased: string;
   gender: string;
   address: string;
@@ -35,6 +37,8 @@ interface InventoryRecord {
   orNo: string;
   datePaid: string;
   remarks: string;
+  relationship?: string;
+  graveLocation?: string;
   verified: boolean;
 }
 
@@ -78,9 +82,13 @@ export default function DeceasedInventoryPage() {
   // Focus ref for edits
   const editableRefs = useRef<{ [key: string]: HTMLTableCellElement | null }>({});
 
+  // Payors list for dropdown selection
+  const [existingPayors, setExistingPayors] = useState<Array<{ id: string; name: string; contactNo: string; address: string; deceasedCount: number }>>([]);
+  const [payorSelectMode, setPayorSelectMode] = useState<'existing' | 'new' | 'unassigned'>('existing');
+
   // Record Form state
   const [formState, setFormState] = useState({
-    id: '', ref: '', payor: '', deceased: '', gender: 'Male', address: '', contact: '',
+    id: '', ref: '', payor: '', payorId: '', relationship: 'Relative', graveLocation: '', deceased: '', gender: 'Male', address: '', contact: '',
     birthDate: '', deathDate: '', yearPaid: new Date().getFullYear().toString(), totalAmount: '', amountPaid: '', duePaymentSchedule: '', civilStatus: 'Single', remarks: ''
   });
 
@@ -118,12 +126,21 @@ export default function DeceasedInventoryPage() {
   const loadInventory = async () => {
     // Try to load from DB first
     try {
-      const res = await getDeceasedRecords();
+      const [res, pRes] = await Promise.all([
+        getDeceasedRecords(),
+        getExistingPayorsForSelect(),
+      ]);
+
+      if (pRes.success && pRes.payors) {
+        setExistingPayors(pRes.payors);
+      }
+
       if (res.success && res.records) {
         const dbRecords: InventoryRecord[] = res.records.map((r: any) => ({
           id: r.id,
           ref: r.REF_NO,
           payor: r.PAYORS_NAME,
+          payorId: r.payorId || null,
           contact: r.CONTACT_NO,
           deceased: r.NAME_OF_DECEASED,
           address: r.ADDRESS,
@@ -135,6 +152,8 @@ export default function DeceasedInventoryPage() {
           balance: r.BALANCE,
           paymentStatus: (r.STATUS || 'pending').toLowerCase() as any,
           remarks: r.REMARKS || '',
+          relationship: r.relationship || 'Relative',
+          graveLocation: r.graveLocation || r.REMARKS || 'Unassigned Plot',
           gender: 'Male', civilStatus: 'Single', nationality: 'Filipino', payments: [], orNo: '', datePaid: '', verified: true
         }));
         
@@ -259,9 +278,27 @@ export default function DeceasedInventoryPage() {
 
   const openNewRecord = () => {
     setErrors({});
+    setPayorSelectMode(existingPayors.length > 0 ? 'existing' : 'new');
+    const firstPayor = existingPayors[0];
     setFormState({
-      id: '', ref: `${new Date().getFullYear()}-000`, payor: '', deceased: '', gender: 'Male', address: '', contact: '',
-      birthDate: '', deathDate: '', yearPaid: new Date().getFullYear().toString(), totalAmount: '', amountPaid: '', duePaymentSchedule: '', civilStatus: 'Single', remarks: ''
+      id: '',
+      ref: `${new Date().getFullYear()}-000`,
+      payor: firstPayor ? firstPayor.name : '',
+      payorId: firstPayor ? firstPayor.id : '',
+      relationship: 'Relative',
+      graveLocation: '',
+      deceased: '',
+      gender: 'Male',
+      address: firstPayor ? firstPayor.address : '',
+      contact: firstPayor ? firstPayor.contactNo : '',
+      birthDate: '',
+      deathDate: '',
+      yearPaid: new Date().getFullYear().toString(),
+      totalAmount: '',
+      amountPaid: '',
+      duePaymentSchedule: '',
+      civilStatus: 'Single',
+      remarks: ''
     });
     setShowRecordModal(true);
   };
@@ -270,10 +307,36 @@ export default function DeceasedInventoryPage() {
     const r = inventory.find(x => x.id === id);
     if (!r) return;
     setErrors({});
+    const isUnassigned = !r.payor || r.payor.toLowerCase() === 'unassigned';
+    const matchPayor = existingPayors.find(p => p.id === r.payorId || p.name.toLowerCase() === (r.payor || '').toLowerCase());
+    
+    if (isUnassigned) {
+      setPayorSelectMode('unassigned');
+    } else if (matchPayor) {
+      setPayorSelectMode('existing');
+    } else {
+      setPayorSelectMode('new');
+    }
+
     setFormState({
-      id: r.id, ref: r.ref, payor: r.payor, deceased: r.deceased, gender: r.gender || 'Male',
-      address: r.address, contact: r.contact, birthDate: r.birthDate || '', deathDate: r.deathDate, yearPaid: r.yearPaid,
-      totalAmount: r.totalAmount?.toString() || '', amountPaid: r.amountPaid?.toString() || '', duePaymentSchedule: r.duePaymentSchedule || '', civilStatus: r.civilStatus || 'Single', remarks: r.remarks
+      id: r.id,
+      ref: r.ref,
+      payor: r.payor || '',
+      payorId: r.payorId || matchPayor?.id || '',
+      relationship: r.relationship || 'Relative',
+      graveLocation: r.graveLocation || r.remarks || '',
+      deceased: r.deceased,
+      gender: r.gender || 'Male',
+      address: r.address || '',
+      contact: r.contact || '',
+      birthDate: r.birthDate || '',
+      deathDate: r.deathDate,
+      yearPaid: r.yearPaid,
+      totalAmount: r.totalAmount?.toString() || '',
+      amountPaid: r.amountPaid?.toString() || '',
+      duePaymentSchedule: r.duePaymentSchedule || '',
+      civilStatus: r.civilStatus || 'Single',
+      remarks: r.remarks || ''
     });
     setShowRecordModal(true);
   };
@@ -281,16 +344,32 @@ export default function DeceasedInventoryPage() {
   const saveRecord = async () => {
     const newErrors: {[key: string]: string} = {};
     if (!formState.ref?.trim()) newErrors.ref = 'Please enter reference number.';
-    if (!formState.payor?.trim()) newErrors.payor = "Please enter payor's name.";
-    if (!formState.contact?.trim()) newErrors.contact = 'Please enter a valid phone number.';
-    if (!formState.address?.trim()) newErrors.address = 'Please enter address.';
+    
+    // Payor validation based on mode
+    if (payorSelectMode === 'existing') {
+      if (!formState.payor?.trim() && !formState.payorId) {
+        newErrors.payor = 'Please select a registered payor from the list.';
+      }
+    } else if (payorSelectMode === 'new') {
+      if (!formState.payor?.trim()) {
+        newErrors.payor = "Please enter payor's name.";
+      }
+      if (!formState.contact?.trim()) {
+        newErrors.contact = 'Please enter a valid phone number.';
+      }
+      if (!formState.address?.trim()) {
+        newErrors.address = 'Please enter address.';
+      }
+    }
+    // If payorSelectMode === 'unassigned', payor, contact and address are not required!
+
     if (!formState.deceased?.trim()) newErrors.deceased = 'Please enter name of deceased.';
     if (!formState.birthDate) newErrors.birthDate = 'Please enter date of birth.';
     if (!formState.deathDate) newErrors.deathDate = 'Please enter date of death.';
     if (formState.totalAmount === '') newErrors.totalAmount = 'Please enter total amount due.';
     if (formState.amountPaid === '') newErrors.amountPaid = 'Please enter initial payment.';
     if (!formState.duePaymentSchedule) newErrors.duePaymentSchedule = 'Please select due date.';
-    if (!formState.remarks?.trim()) newErrors.remarks = 'Please enter remarks / lot no.';
+    if (!formState.remarks?.trim() && !formState.graveLocation?.trim()) newErrors.remarks = 'Please enter remarks / lot no.';
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
@@ -298,103 +377,37 @@ export default function DeceasedInventoryPage() {
     }
     setErrors({});
 
-    let newInv = [...inventory];
     const totalAmount = parseFloat(formState.totalAmount) || 0;
     const amountPaid = parseFloat(formState.amountPaid) || 0;
 
+    const resolvedPayorName = payorSelectMode === 'unassigned' ? 'Unassigned' : (formState.payor?.trim() || 'Unassigned');
+    const resolvedPayorId = payorSelectMode === 'unassigned' ? null : (formState.payorId || null);
+    const resolvedGraveLocation = formState.graveLocation?.trim() || formState.remarks?.trim() || 'Unassigned Plot';
+
     // Save to PostgreSQL Backend
     const dbData = {
-      PAYORS_NAME: formState.payor || 'Unknown',
-      CONTACT_NO: formState.contact || 'N/A',
-      NAME_OF_DECEASED: formState.deceased,
-      ADDRESS: formState.address || 'N/A',
+      PAYORS_NAME: resolvedPayorName,
+      CONTACT_NO: formState.contact?.trim() || 'N/A',
+      NAME_OF_DECEASED: formState.deceased.trim(),
+      ADDRESS: formState.address?.trim() || 'Jasaan, Misamis Oriental',
       DATE_OF_BIRTH: formState.birthDate || (new Date().toISOString().split('T')[0] as string),
       DATE_OF_DEATH: formState.deathDate || (new Date().toISOString().split('T')[0] as string),
       YEAR: parseInt(formState.yearPaid) || new Date().getFullYear(),
       TOTAL_DUE: totalAmount,
       PAID: amountPaid,
-      REMARKS: formState.remarks || ''
+      REMARKS: formState.remarks?.trim() || resolvedGraveLocation,
+      payorId: resolvedPayorId,
+      graveLocation: resolvedGraveLocation,
+      relationship: formState.relationship || 'Relative',
     };
     
     if (formState.id && formState.id.length > 20) {
-      // Assuming long IDs are from DB (CUID is 25 chars)
+      // DB record update
       await updateDeceasedRecord(formState.id, dbData);
     } else if (!formState.id) {
       await addDeceasedRecord(dbData);
     }
 
-    if (formState.id) {
-      const idx = newInv.findIndex(r => r.id === formState.id);
-      if (idx > -1) {
-        newInv[idx] = { ...newInv[idx], ...formState, totalAmount } as any;
-        // Don't override existing amountPaid via form unless we explicitly designed it to, but since we added amountPaid field, let's update it if its new
-        if (!newInv[idx]!.payments || newInv[idx]!.payments.length === 0) {
-            newInv[idx]!.amountPaid = amountPaid;
-        }
-        const calc = calculateBalance(newInv[idx]);
-        newInv[idx]!.balance = calc.balance;
-        newInv[idx]!.paymentStatus = calc.paymentStatus as any;
-      }
-    } else {
-      const targetId = genId();
-      
-      const calcBalance = Math.max(0, totalAmount - amountPaid);
-      let initStatus = 'pending';
-      if (totalAmount > 0 && amountPaid >= totalAmount) initStatus = 'paid';
-      else if (amountPaid > 0) initStatus = 'partial';
-
-      const initialPayments = amountPaid > 0 ? [{
-        date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
-        amount: amountPaid,
-        or: 'Initial',
-        method: 'Cash',
-        by: 'Admin'
-      }] : [];
-
-      const newRec: InventoryRecord = {
-        ...formState, id: targetId, totalAmount,
-        payments: initialPayments, amountPaid: amountPaid, balance: calcBalance, paymentStatus: initStatus as any,
-        orNo: '', datePaid: '', verified: false, nationality: 'Filipino'
-      };
-      newInv.push(newRec);
-
-      // --- Add to SMS Notification records ---
-      const smsStorage = localStorage.getItem('cemeterySmsList');
-      const smsHistory = smsStorage ? JSON.parse(smsStorage) : [];
-      smsHistory.unshift({
-        id: typeof targetId === 'string' ? targetId : Date.now(),
-        payorName: formState.payor || 'Unknown',
-        contact: formState.contact || '',
-        deceasedName: formState.deceased,
-        amount: totalAmount,
-        dueDate: formState.duePaymentSchedule || '',
-        expiryDate: '',
-        status: 'pending',
-        lastReminder: 'None'
-      });
-      localStorage.setItem('cemeterySmsList', JSON.stringify(smsHistory));
-
-      // --- Add to Payment records ---
-      const pmtStorage = localStorage.getItem('cemeteryPayments');
-      const payments = pmtStorage ? JSON.parse(pmtStorage) : [];
-      payments.unshift({
-        id: typeof targetId === 'string' ? targetId : Date.now(),
-        ref: formState.ref || `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-        payorName: formState.payor || 'Unknown',
-        deceasedName: formState.deceased,
-        orNo: '',
-        amountDue: totalAmount,
-        amountPaid: amountPaid,
-        datePaid: amountPaid > 0 ? new Date().toISOString().split('T')[0] : '',
-        method: '',
-        yearCovered: formState.yearPaid || new Date().getFullYear().toString(),
-        dueDate: formState.duePaymentSchedule || '',
-        remarks: formState.remarks || '',
-        status: 'pending'
-      });
-      localStorage.setItem('cemeteryPayments', JSON.stringify(payments));
-    }
-    saveInventory(newInv);
     await loadInventory();
     setShowRecordModal(false);
   };
@@ -576,6 +589,24 @@ export default function DeceasedInventoryPage() {
         <div className={styles.title}>
           <h3>Deceased Information</h3>
         </div>
+        <Link
+          href="/admin/payors"
+          style={{
+            padding: '7px 16px',
+            borderRadius: '8px',
+            background: 'rgba(200, 168, 75, 0.1)',
+            border: '1px solid #C8A84B',
+            color: '#E2C97E',
+            fontSize: '0.82rem',
+            fontWeight: 700,
+            textDecoration: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <span>👥</span> Payor Management &amp; Rental Dues →
+        </Link>
       </div>
 
       <div className={styles.summaryCards}>
@@ -720,7 +751,30 @@ export default function DeceasedInventoryPage() {
                       {editMode ? <input defaultValue={r.ref} /> : r.ref}
                     </td>
                     <td className={`${styles.td} ${styles.colPayor} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_payor`] = el }}>
-                      {editMode ? <input defaultValue={r.payor} /> : r.payor}
+                      {editMode ? (
+                        <input defaultValue={r.payor} />
+                      ) : (
+                        r.payor && r.payor.toLowerCase() !== 'unassigned' && r.payor.toLowerCase() !== 'unknown' ? (
+                          <Link
+                            href={`/admin/payors?search=${encodeURIComponent(r.payor)}`}
+                            title={`View ${r.payor} in Payor Management`}
+                            style={{ color: '#E2C97E', textDecoration: 'none', fontWeight: 600 }}
+                          >
+                            {r.payor}
+                          </Link>
+                        ) : (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ color: '#f59e0b', fontSize: '0.78rem', fontStyle: 'italic' }}>⚠️ Unassigned</span>
+                            <Link
+                              href="/admin/payors"
+                              style={{ color: '#E2C97E', fontSize: '0.72rem', textDecoration: 'underline' }}
+                              title="Assign a payor in Payor Management"
+                            >
+                              Assign
+                            </Link>
+                          </span>
+                        )
+                      )}
                     </td>
                     <td className={`${styles.td} ${styles.colContact} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_contact`] = el }}>
                       {editMode ? <input defaultValue={r.contact} /> : r.contact}
@@ -874,7 +928,203 @@ export default function DeceasedInventoryPage() {
               <span className={styles.modalClose} onClick={() => { setShowRecordModal(false); setErrors({}); }}>&times;</span>
             </div>
             <div className={styles.modalBody}>
-              <div className={styles.formSectionLabel}>Deceased & Payor Information</div>
+              <div className={styles.formSectionLabel}>Responsible Payor & Location</div>
+              
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  style={{
+                    flex: '1 1 140px',
+                    padding: '8px 12px',
+                    fontSize: '0.82rem',
+                    borderColor: payorSelectMode === 'existing' ? '#E2C97E' : '#2A2927',
+                    color: payorSelectMode === 'existing' ? '#E2C97E' : '#A8A29E',
+                    backgroundColor: payorSelectMode === 'existing' ? 'rgba(226,201,126,0.12)' : 'transparent',
+                    cursor: 'pointer',
+                    borderRadius: '8px',
+                    transition: 'all 0.2s',
+                  }}
+                  onClick={() => {
+                    setPayorSelectMode('existing');
+                    if (existingPayors.length > 0 && !formState.payorId) {
+                      const first = existingPayors[0];
+                      if (first) {
+                        setFormState(p => ({
+                          ...p,
+                          payor: first.name,
+                          payorId: first.id,
+                          contact: first.contactNo || p.contact,
+                          address: first.address || p.address,
+                        }));
+                      }
+                    }
+                  }}
+                >
+                  👥 Select Existing Payor
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  style={{
+                    flex: '1 1 140px',
+                    padding: '8px 12px',
+                    fontSize: '0.82rem',
+                    borderColor: payorSelectMode === 'new' ? '#E2C97E' : '#2A2927',
+                    color: payorSelectMode === 'new' ? '#E2C97E' : '#A8A29E',
+                    backgroundColor: payorSelectMode === 'new' ? 'rgba(226,201,126,0.12)' : 'transparent',
+                    cursor: 'pointer',
+                    borderRadius: '8px',
+                    transition: 'all 0.2s',
+                  }}
+                  onClick={() => {
+                    setPayorSelectMode('new');
+                    setFormState(p => ({ ...p, payor: '', payorId: '', contact: '', address: '' }));
+                  }}
+                >
+                  ➕ New Payor Account
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  style={{
+                    flex: '1 1 140px',
+                    padding: '8px 12px',
+                    fontSize: '0.82rem',
+                    borderColor: payorSelectMode === 'unassigned' ? '#f59e0b' : '#2A2927',
+                    color: payorSelectMode === 'unassigned' ? '#f59e0b' : '#A8A29E',
+                    backgroundColor: payorSelectMode === 'unassigned' ? 'rgba(245,158,11,0.12)' : 'transparent',
+                    cursor: 'pointer',
+                    borderRadius: '8px',
+                    transition: 'all 0.2s',
+                  }}
+                  onClick={() => {
+                    setPayorSelectMode('unassigned');
+                    setFormState(p => ({
+                      ...p,
+                      payor: 'Unassigned',
+                      payorId: '',
+                      contact: 'N/A',
+                      address: 'Jasaan, Misamis Oriental',
+                    }));
+                  }}
+                >
+                  ⚠️ Unassigned (Assign Later)
+                </button>
+              </div>
+
+              {payorSelectMode === 'existing' && (
+                <div className={styles.formRow}>
+                  <div className={styles.formGroup} style={{ flex: 2 }}>
+                    <label>Responsible Payor *</label>
+                    <select
+                      className={`${styles.formControl} ${errors.payor ? styles.inputError : ''}`}
+                      value={formState.payorId}
+                      onChange={e => {
+                        const selId = e.target.value;
+                        const found = existingPayors.find(p => p.id === selId);
+                        if (found) {
+                          setFormState(prev => ({
+                            ...prev,
+                            payorId: found.id,
+                            payor: found.name,
+                            contact: found.contactNo || prev.contact,
+                            address: found.address || prev.address,
+                          }));
+                        } else {
+                          setFormState(prev => ({ ...prev, payorId: '', payor: '' }));
+                        }
+                      }}
+                    >
+                      <option value="">-- Select from {existingPayors.length} registered payors --</option>
+                      {existingPayors.map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.deceasedCount} relatives · {p.contactNo || 'No contact'})
+                        </option>
+                      ))}
+                    </select>
+                    {errors.payor && <span className={styles.errorText}>{errors.payor}</span>}
+                  </div>
+                  <div className={styles.formGroup} style={{ flex: 1 }}>
+                    <label>Relationship to Payor</label>
+                    <select
+                      className={styles.formControl}
+                      value={formState.relationship}
+                      onChange={e => handleFieldChange('relationship', e.target.value)}
+                    >
+                      <option value="Spouse">Spouse</option>
+                      <option value="Parent">Parent</option>
+                      <option value="Child">Child</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Grandparent">Grandparent</option>
+                      <option value="Relative">Relative</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {payorSelectMode === 'new' && (
+                <>
+                  <div className={styles.formRow}>
+                    <div className={styles.formGroup} style={{ flex: 2 }}>
+                      <label>New Payor Full Name *</label>
+                      <input
+                        className={`${styles.formControl} ${errors.payor ? styles.inputError : ''}`}
+                        value={formState.payor}
+                        onChange={e => handleFieldChange('payor', e.target.value)}
+                        placeholder="e.g. Juan Dela Cruz"
+                      />
+                      {errors.payor && <span className={styles.errorText}>{errors.payor}</span>}
+                    </div>
+                    <div className={styles.formGroup} style={{ flex: 1 }}>
+                      <label>Relationship to Payor</label>
+                      <select
+                        className={styles.formControl}
+                        value={formState.relationship}
+                        onChange={e => handleFieldChange('relationship', e.target.value)}
+                      >
+                        <option value="Spouse">Spouse</option>
+                        <option value="Parent">Parent</option>
+                        <option value="Child">Child</option>
+                        <option value="Sibling">Sibling</option>
+                        <option value="Grandparent">Grandparent</option>
+                        <option value="Relative">Relative</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className={styles.formRow}>
+                    <div className={styles.formGroup}>
+                      <label>Payor Contact No. *</label>
+                      <input
+                        className={`${styles.formControl} ${errors.contact ? styles.inputError : ''}`}
+                        value={formState.contact}
+                        onChange={e => handleFieldChange('contact', e.target.value)}
+                        placeholder="e.g. 0917-123-4567"
+                      />
+                      {errors.contact && <span className={styles.errorText}>{errors.contact}</span>}
+                    </div>
+                    <div className={styles.formGroup}>
+                      <label>Payor Address *</label>
+                      <input
+                        className={`${styles.formControl} ${errors.address ? styles.inputError : ''}`}
+                        value={formState.address}
+                        onChange={e => handleFieldChange('address', e.target.value)}
+                        placeholder="e.g. Barangay Bobontugan, Jasaan"
+                      />
+                      {errors.address && <span className={styles.errorText}>{errors.address}</span>}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {payorSelectMode === 'unassigned' && (
+                <div style={{ padding: '12px 14px', borderRadius: '8px', backgroundColor: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', marginBottom: '14px', color: '#f59e0b', fontSize: '0.84rem', lineHeight: '1.4' }}>
+                  ℹ️ <strong>No payor assigned.</strong> This deceased record will be registered in Cemetery Records and will appear in Payor Management under <em>Unassigned Deceased Records</em>, ready to be linked whenever the responsible relative or payor is identified.
+                </div>
+              )}
+
               <div className={styles.formRow}>
                 <div className={styles.formGroup}>
                   <label>Reference No. *</label>
@@ -886,33 +1136,17 @@ export default function DeceasedInventoryPage() {
                   {errors.ref && <span className={styles.errorText}>{errors.ref}</span>}
                 </div>
                 <div className={styles.formGroup}>
-                  <label>Payor's Name *</label>
+                  <label>Grave / Lot Location *</label>
                   <input
-                    className={`${styles.formControl} ${errors.payor ? styles.inputError : ''}`}
-                    value={formState.payor}
-                    onChange={e => handleFieldChange('payor', e.target.value)}
+                    className={`${styles.formControl} ${errors.remarks ? styles.inputError : ''}`}
+                    value={formState.graveLocation || formState.remarks}
+                    onChange={e => {
+                      handleFieldChange('graveLocation', e.target.value);
+                      handleFieldChange('remarks', e.target.value);
+                    }}
+                    placeholder="e.g. Section B, Row 4, Plot 12"
                   />
-                  {errors.payor && <span className={styles.errorText}>{errors.payor}</span>}
-                </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Payor's Contact No. *</label>
-                  <input
-                    className={`${styles.formControl} ${errors.contact ? styles.inputError : ''}`}
-                    value={formState.contact}
-                    onChange={e => handleFieldChange('contact', e.target.value)}
-                  />
-                  {errors.contact && <span className={styles.errorText}>{errors.contact}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Address *</label>
-                  <input
-                    className={`${styles.formControl} ${errors.address ? styles.inputError : ''}`}
-                    value={formState.address}
-                    onChange={e => handleFieldChange('address', e.target.value)}
-                  />
-                  {errors.address && <span className={styles.errorText}>{errors.address}</span>}
+                  {errors.remarks && <span className={styles.errorText}>{errors.remarks}</span>}
                 </div>
               </div>
               <div className={styles.formRow}>
