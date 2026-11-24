@@ -950,6 +950,134 @@
   line-height: 1.5;
 }
 
+.availabilityCard {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  border: 1px solid rgba(95, 155, 112, 0.48);
+  border-left: 3px solid #78b887;
+  background:
+    linear-gradient(125deg, rgba(47, 94, 62, 0.2), rgba(17, 17, 17, 0.92) 58%),
+    #141713;
+  padding: 16px;
+}
+
+.availabilityCard[data-status='reserved'] {
+  border-color: rgba(200, 168, 75, 0.48);
+  border-left-color: #d7ad4a;
+  background:
+    linear-gradient(125deg, rgba(108, 79, 24, 0.2), rgba(17, 17, 17, 0.92) 58%),
+    #171510;
+}
+
+.availabilityCard[data-status='maintenance'] {
+  border-color: rgba(145, 145, 133, 0.42);
+  border-left-color: #aaa99c;
+  background:
+    linear-gradient(125deg, rgba(85, 85, 76, 0.18), rgba(17, 17, 17, 0.92) 58%),
+    #151514;
+}
+
+.availabilityHeader {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.availabilityIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid rgba(120, 184, 135, 0.46);
+  background: rgba(67, 125, 81, 0.2);
+  color: #9bd4a8;
+  font: 700 18px/1 Arial, sans-serif;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityIcon {
+  border-color: rgba(215, 173, 74, 0.5);
+  background: rgba(160, 119, 31, 0.2);
+  color: #e5c46e;
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityIcon {
+  border-color: rgba(170, 169, 156, 0.45);
+  background: rgba(120, 120, 109, 0.18);
+  color: #cbc9bb;
+}
+
+.availabilityEyebrow {
+  color: #91c69d;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityEyebrow {
+  color: #e0bd61;
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityEyebrow {
+  color: #b6b4a8;
+}
+
+.availabilityHeader h2 {
+  margin: 3px 0 0;
+  color: #f0ede6;
+  font: 600 16px/1.3 'Jost', Arial, sans-serif;
+}
+
+.availabilityDescription {
+  margin: 0;
+  color: #b3b0a7;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.inquireGraveButton {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #8e7737;
+  background: linear-gradient(180deg, #292516, #17150f);
+  padding: 0 13px;
+  color: #f0d783;
+  font: 700 11px 'Jost', Arial, sans-serif;
+  text-decoration: none;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.inquireGraveButton:hover {
+  border-color: #e2c97e;
+  background: #302a19;
+}
+
+.inquireGraveButton:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 3px;
+}
+
+.inquireGraveButton svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.availabilityFootnote {
+  margin: -5px 0 0;
+  color: #88847b;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
 .panelConnection {
   display: flex;
   min-height: 28px;

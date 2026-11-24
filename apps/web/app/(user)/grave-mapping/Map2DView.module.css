@@ -260,6 +260,14 @@
   gap: 12px;
 }
 
+.routeActions {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .routeStartButton {
   display: inline-flex;
   flex: 0 0 auto;
@@ -294,6 +302,29 @@
 }
 
 .routeStartButton:focus-visible {
+  outline: 3px solid #e1ad32;
+  outline-offset: 2px;
+}
+
+.routeResetButton {
+  min-height: 38px;
+  border: 1px solid #b7cfc0;
+  border-radius: 10px;
+  background: #fff;
+  padding: 0 12px;
+  color: #315747;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.routeResetButton:hover {
+  border-color: #7fa793;
+  background: #edf5ef;
+}
+
+.routeResetButton:focus-visible {
   outline: 3px solid #e1ad32;
   outline-offset: 2px;
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import Map2DView from './Map2DView';
 import { getDefaultPlotPosition, MAP_HEIGHT, MAP_WIDTH } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import { isPublicCemeteryMaps, type PublicCemeteryMap, type PublicGravePlot } from '../../../lib/cemetery-map';
@@ -303,6 +304,17 @@ export default function MappingPage() {
       }${cacheWarning ? ` | ${cacheWarning}` : ''}`
     : cacheWarning;
   const selectedPlot = selectedMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
+  const inquiryHref = useMemo(() => {
+    if (!selectedMap || !selectedPlot) return '/inquiries';
+    const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
+      ? `Grave ${selectedPlot.label.trim()}`
+      : selectedPlot.label;
+    const params = new URLSearchParams({
+      plot: `${selectedMap.name} · ${graveLabel}`,
+      notes: `I would like to inquire about the availability of ${graveLabel} in ${selectedMap.name}.`,
+    });
+    return `/inquiries?${params.toString()}`;
+  }, [selectedMap, selectedPlot]);
   const activePersonIndex = Math.min(
     selectedPersonIndex,
     Math.max(0, (selectedPlot?.people.length ?? 1) - 1),
@@ -754,11 +766,56 @@ export default function MappingPage() {
                     </article>
                     ) : null
                   )) : (
-                    <p className={styles.emptyPeople}>
-                      No resident details are recorded for this grave.
-                    </p>
+                    <section
+                      className={styles.availabilityCard}
+                      data-status={selectedPlot.status}
+                      aria-label={`Grave ${selectedPlot.label} status`}
+                    >
+                      <div className={styles.availabilityHeader}>
+                        <span className={styles.availabilityIcon} aria-hidden="true">
+                          {selectedPlot.status === 'available' ? '✓' : selectedPlot.status === 'reserved' ? '!' : '—'}
+                        </span>
+                        <div>
+                          <span className={styles.availabilityEyebrow}>
+                            {selectedPlot.status === 'available'
+                              ? 'AVAILABLE'
+                              : selectedPlot.status === 'reserved'
+                                ? 'RESERVED'
+                                : 'TEMPORARILY UNAVAILABLE'}
+                          </span>
+                          <h2>
+                            {selectedPlot.status === 'available'
+                              ? 'This grave is available'
+                              : selectedPlot.status === 'reserved'
+                                ? 'This grave is reserved'
+                                : 'This grave is under maintenance'}
+                          </h2>
+                        </div>
+                      </div>
+                      <p className={styles.availabilityDescription}>
+                        {selectedPlot.status === 'available'
+                          ? 'No resident is currently recorded here. Contact the cemetery office to ask about availability and next steps.'
+                          : selectedPlot.status === 'reserved'
+                            ? 'No resident is currently recorded here, but this grave is reserved. Contact the cemetery office to confirm its status.'
+                            : 'No resident is currently recorded here, and this grave is marked for maintenance.'}
+                      </p>
+                      <Link
+                        href={inquiryHref}
+                        className={styles.inquireGraveButton}
+                        aria-label={`Inquire about ${selectedPlot.label} in ${selectedMap?.name ?? 'the cemetery'}`}
+                      >
+                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="M3 4.5h14v9H9l-4.5 3v-3H3v-9Z" />
+                          <path d="M6.5 8h7M6.5 10.5h4" />
+                        </svg>
+                        Inquire about this grave
+                      </Link>
+                      <p className={styles.availabilityFootnote}>
+                        The inquiry form will include this map and grave number.
+                      </p>
+                    </section>
                   )}
-                  {(selectedPlot.people.length > 1 || isDetailsOpen) && (
+                  {selectedPlot.people.length > 1 && (
                     <nav className={styles.personPagination} aria-label="Grave resident details">
                     {selectedPlot.people.length > 1 && (
                       <>

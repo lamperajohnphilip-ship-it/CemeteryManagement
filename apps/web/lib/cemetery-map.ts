@@ -71,6 +71,15 @@ export interface CemeteryLandmark {
   y: number;
 }
 
+export interface CemeterySection {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function normalizeLegacyCemeteryLandmarks(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
 
@@ -131,6 +140,7 @@ export interface CemeteryMap {
   plots: GravePlot[];
   roads?: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
+  sections?: CemeterySection[];
   ground?: {
     width: number;
     height: number;
@@ -164,6 +174,7 @@ export interface PublicCemeteryMap {
   plots: PublicGravePlot[];
   roads: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
+  sections?: CemeterySection[];
   ground?: CemeteryMap['ground'];
 }
 
@@ -272,6 +283,35 @@ function isCemeteryLandmark(value: unknown): value is CemeteryLandmark {
   );
 }
 
+function isCemeterySection(value: unknown): value is CemeterySection {
+  if (!value || typeof value !== 'object') return false;
+  const section = value as Record<string, unknown>;
+  return (
+    typeof section.id === 'string' &&
+    section.id.length > 0 &&
+    section.id.length <= 120 &&
+    typeof section.name === 'string' &&
+    section.name.trim().length > 0 &&
+    section.name.length <= 80 &&
+    typeof section.x === 'number' &&
+    Number.isFinite(section.x) &&
+    section.x >= 0 &&
+    section.x <= 4000 &&
+    typeof section.y === 'number' &&
+    Number.isFinite(section.y) &&
+    section.y >= 0 &&
+    section.y <= 4000 &&
+    typeof section.width === 'number' &&
+    Number.isFinite(section.width) &&
+    section.width >= 40 &&
+    section.width <= 4000 &&
+    typeof section.height === 'number' &&
+    Number.isFinite(section.height) &&
+    section.height >= 40 &&
+    section.height <= 4000
+  );
+}
+
 export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
   return (
     Array.isArray(value) &&
@@ -302,6 +342,10 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
           (Array.isArray(map.landmarks) &&
             map.landmarks.length <= 500 &&
             map.landmarks.every(isCemeteryLandmark))) &&
+        (map.sections === undefined ||
+          (Array.isArray(map.sections) &&
+            map.sections.length <= 100 &&
+            map.sections.every(isCemeterySection))) &&
         Array.isArray(map.plots) &&
         map.plots.every(
           (plot: Omit<GravePlot, 'people'> & { people?: unknown }) =>
@@ -366,6 +410,10 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
           (Array.isArray(map.landmarks) &&
             map.landmarks.length <= 500 &&
             map.landmarks.every(isCemeteryLandmark))) &&
+        (map.sections === undefined ||
+          (Array.isArray(map.sections) &&
+            map.sections.length <= 100 &&
+            map.sections.every(isCemeterySection))) &&
         Array.isArray(map.plots) &&
         map.plots.length <= 10000 &&
         map.plots.every(

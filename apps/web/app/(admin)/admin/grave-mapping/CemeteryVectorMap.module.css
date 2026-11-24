@@ -64,6 +64,10 @@
   cursor: crosshair;
 }
 
+.placingSection {
+  cursor: crosshair;
+}
+
 .plotFrame {
   position: absolute;
   z-index: 1;
@@ -179,6 +183,97 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+
+.sectionLayer {
+  position: absolute;
+  z-index: 800;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sectionMarker {
+  position: absolute;
+  display: block;
+  border: 1px dashed rgba(44, 74, 52, 0.58);
+  background: rgba(224, 232, 197, 0.12);
+  padding: 0;
+  color: #26372a;
+  cursor: move;
+  pointer-events: none;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.sectionResizeHandle {
+  position: absolute;
+  z-index: 5;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff5c8;
+  background: #b69a43;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
+  pointer-events: auto;
+}
+
+.sectionResize_nw {
+  top: -8px;
+  left: -8px;
+  cursor: nwse-resize;
+}
+
+.sectionResize_ne {
+  top: -8px;
+  right: -8px;
+  cursor: nesw-resize;
+}
+
+.sectionResize_sw {
+  bottom: -8px;
+  left: -8px;
+  cursor: nesw-resize;
+}
+
+.sectionResize_se {
+  right: -8px;
+  bottom: -8px;
+  cursor: nwse-resize;
+}
+
+.sectionLabel {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  top: 0;
+  max-width: calc(100% - 36px);
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(44, 74, 52, 0.52);
+  background: #eef0dc;
+  box-shadow: 0 2px 5px rgba(45, 57, 41, 0.22);
+  padding: 4px 9px;
+  color: #26372a;
+  font: 800 clamp(9px, 1.05vw, 13px) 'Jost', Arial, sans-serif;
+  letter-spacing: 0.025em;
+  line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.sectionMarker span.sectionResizeHandle {
+  max-width: 100%;
+}
+
+.sectionMarkerSelected {
+  border: 2px solid #d8b84f;
+  background: rgba(216, 184, 79, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(56, 74, 48, 0.35);
+}
+
+.sectionMarker:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 2px;
 }
 
 .landmarkLayer {

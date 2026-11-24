@@ -64,6 +64,36 @@ export default function CemeteryMapCanvas({
 			context.fill();
 		}
 
+		for (const section of map.sections ?? []) {
+			context.save();
+			context.fillStyle = 'rgba(236, 239, 215, 0.09)';
+			context.strokeStyle = 'rgba(48, 78, 57, 0.58)';
+			context.lineWidth = 1.5;
+			context.setLineDash([10, 7]);
+			context.fillRect(section.x, section.y, section.width, section.height);
+			context.strokeRect(section.x, section.y, section.width, section.height);
+			context.setLineDash([]);
+			context.fillStyle = 'rgba(238, 239, 220, 0.92)';
+			context.strokeStyle = 'rgba(48, 78, 57, 0.38)';
+			context.lineWidth = 1;
+			context.font = '700 12px Arial, sans-serif';
+			context.textAlign = 'center';
+			context.textBaseline = 'middle';
+			const labelWidth = Math.min(section.width - 12, context.measureText(section.name).width + 14);
+			const labelX = section.x + section.width / 2;
+			const labelY = section.y;
+			context.fillRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
+			context.strokeRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
+			context.fillStyle = '#26372a';
+			context.fillText(
+				section.name.length > 22 ? `${section.name.slice(0, 21)}…` : section.name,
+				labelX,
+				labelY,
+				labelWidth - 14,
+			);
+			context.restore();
+		}
+
 		for (const road of map.roads) {
 			context.beginPath();
 			road.points.forEach((point, index) => {

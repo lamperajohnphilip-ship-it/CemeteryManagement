@@ -14,6 +14,7 @@ import {
   type CemeteryLandmarkType,
   type CemeteryMap,
   type CemeteryRoad,
+  type CemeterySection,
   type GravePerson,
   type GravePlot,
   type GravePlotStatus,
@@ -31,6 +32,7 @@ interface MapLayoutSnapshot {
   plots: GravePlot[];
   roads?: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
+  sections?: CemeterySection[];
   ground?: CemeteryMap['ground'];
 }
 
@@ -40,6 +42,7 @@ function createMapLayoutSnapshot(map: CemeteryMap): MapLayoutSnapshot {
     plots: map.plots,
     roads: map.roads,
     landmarks: map.landmarks,
+    sections: map.sections,
     ground: map.ground,
   };
 }
@@ -68,6 +71,7 @@ function areMapLayoutsEqual(left: CemeteryMap, right: CemeteryMap): boolean {
     }) &&
     JSON.stringify(left.roads) === JSON.stringify(right.roads) &&
     JSON.stringify(left.landmarks) === JSON.stringify(right.landmarks) &&
+    JSON.stringify(left.sections) === JSON.stringify(right.sections) &&
     JSON.stringify(left.ground) === JSON.stringify(right.ground)
   );
 }
@@ -96,6 +100,7 @@ function applyMapLayoutSnapshot(map: CemeteryMap, snapshot: MapLayoutSnapshot): 
     plots: [...plots, ...plotsWithResidentsAddedAfterSnapshot],
     roads: snapshot.roads,
     landmarks: snapshot.landmarks,
+    sections: snapshot.sections,
     ground: snapshot.ground,
   };
 }
@@ -259,6 +264,7 @@ export default function GraveMappingPage() {
   const [isAddingPlot, setIsAddingPlot] = useState(false);
   const [isAddingRoad, setIsAddingRoad] = useState(false);
   const [isAddingLandmark, setIsAddingLandmark] = useState(false);
+  const [isAddingSection, setIsAddingSection] = useState(false);
   const [landmarkType, setLandmarkType] = useState<CemeteryLandmarkType>('gate');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const selectedGravePanelRef = useRef<HTMLElement>(null);
@@ -632,6 +638,7 @@ export default function GraveMappingPage() {
     setIsAddingPlot(false);
     setIsAddingRoad(false);
     setIsAddingLandmark(false);
+    setIsAddingSection(false);
 
     if (hasDraftChanges) {
       setIsSaveDecisionOpen(true);
@@ -651,6 +658,8 @@ export default function GraveMappingPage() {
     setIsAddingPlot(false);
     setIsAddingRoad(false);
     setIsAddingLandmark(false);
+    setIsAddingSection(false);
+    setIsAddingSection(false);
     setIsSaveDecisionOpen(false);
     setIsMapEditing(false);
   };
@@ -876,6 +885,34 @@ export default function GraveMappingPage() {
     const name = `${typeLabel} ${number}`;
 
     updateLandmarks([...landmarks, { id, type, name, ...point }]);
+    return id;
+  };
+
+  const updateSections = (sections: CemeterySection[]) => {
+    updateLayoutMaps(current =>
+      current.map(map => map.id === activeMap.id ? { ...map, sections } : map),
+    );
+  };
+
+  const addSection = (point: { x: number; y: number }) => {
+    const sections = activeMap.sections ?? [];
+    if (sections.length >= 100) return undefined;
+    const id = `section-${crypto.randomUUID()}`;
+    let number = sections.length + 1;
+    while (sections.some(section => section.name === `Section ${number}`)) number += 1;
+    const width = 220;
+    const height = 140;
+    updateSections([
+      ...sections,
+      {
+        id,
+        name: `Section ${number}`,
+        x: Math.max(0, Math.min((activeMap.ground?.width ?? 914) - width, point.x - width / 2)),
+        y: Math.max(0, Math.min((activeMap.ground?.height ?? 844) - height, point.y - height / 2)),
+        width,
+        height,
+      },
+    ]);
     return id;
   };
 
@@ -1418,6 +1455,7 @@ export default function GraveMappingPage() {
             plots={activeMap.plots.map(plot => ({ ...plot, peopleCount: plot.people.length }))}
             roads={activeMap.roads ?? getDefaultCemeteryRoads()}
             landmarks={activeMap.landmarks ?? []}
+            sections={activeMap.sections ?? []}
             groundWidth={activeMap.ground?.width ?? MAP_WIDTH}
             groundHeight={activeMap.ground?.height ?? MAP_HEIGHT}
             onResizeGround={resizeMapGround}
@@ -1433,6 +1471,7 @@ export default function GraveMappingPage() {
             isAddingPlot={isAddingPlot}
             isAddingRoad={isAddingRoad}
             isAddingLandmark={isAddingLandmark}
+            isAddingSection={isAddingSection}
             landmarkType={landmarkType}
             onSelectPlot={selectPlot}
             onRenamePlot={renamePlot}
@@ -1443,9 +1482,11 @@ export default function GraveMappingPage() {
             onAddPlot={addGraveAtPosition}
             onRoadsChange={updateRoads}
             onLandmarksChange={updateLandmarks}
+            onSectionsChange={updateSections}
             onReorderRoad={reorderRoad}
             onAddRoad={addRoad}
             onAddLandmark={addLandmark}
+            onAddSection={addSection}
             onDeleteSelectedPlots={deleteEmptyGraves}
             onToggleEditing={isMapEditing ? requestFinishMapEditing : enterMapEditing}
             onSaveChanges={saveMapEdits}
@@ -1456,17 +1497,26 @@ export default function GraveMappingPage() {
             onToggleAddingPlot={() => {
               setIsAddingRoad(false);
               setIsAddingLandmark(false);
+              setIsAddingSection(false);
               setIsAddingPlot(current => !current);
             }}
             onToggleAddingRoad={() => {
               setIsAddingPlot(false);
               setIsAddingLandmark(false);
+              setIsAddingSection(false);
               setIsAddingRoad(current => !current);
             }}
             onToggleAddingLandmark={() => {
               setIsAddingPlot(false);
               setIsAddingRoad(false);
+              setIsAddingSection(false);
               setIsAddingLandmark(current => !current);
+            }}
+            onToggleAddingSection={() => {
+              setIsAddingPlot(false);
+              setIsAddingRoad(false);
+              setIsAddingLandmark(false);
+              setIsAddingSection(current => !current);
             }}
             onLandmarkTypeChange={setLandmarkType}
             onSelectTool={() => {

@@ -99,9 +99,20 @@ export default function InquiryPage() {
     // Handle One-Click Secure Verification Link redirect (?email=...&verified=true)
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      const requestedPlot = params.get('plot')?.trim();
+      const inquiryNotes = params.get('notes')?.trim();
       const verifiedParam = params.get('verified');
       const emailParam = params.get('email');
       const errorParam = params.get('error');
+
+      if (requestedPlot && requestedPlot.length <= 240) {
+        setFormData(prev => ({
+          ...prev,
+          plot: requestedPlot,
+          reason: 'Other Inquiries',
+          ...(inquiryNotes ? { notes: inquiryNotes.slice(0, 1200) } : {}),
+        }));
+      }
 
       if (verifiedParam === 'true' && emailParam) {
         setFormData(prev => ({ ...prev, email: emailParam }));

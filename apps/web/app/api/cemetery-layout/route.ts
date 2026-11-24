@@ -38,6 +38,7 @@ export async function GET() {
       ground: map.ground,
       roads: map.roads ?? getDefaultCemeteryRoads(),
       landmarks: map.landmarks ?? [],
+      sections: map.sections ?? [],
       plots: map.plots.map(plot => ({
         id: plot.id,
         label: plot.label,
