@@ -495,10 +495,12 @@
 }
 
 .routeToggleButton {
+  position: relative;
+  z-index: 1;
   display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   place-items: center;
   border: 1px solid #c8a84b;
   border-radius: 50%;
@@ -510,8 +512,9 @@
 }
 
 .routeToggleButton[aria-pressed='true'] {
-  background: #c8a84b;
-  color: #17130a;
+  border-color: #174e3e;
+  background: #1d5e4d;
+  color: #fff;
 }
 
 .routeToggleButton:hover {
@@ -519,8 +522,8 @@
 }
 
 .routeToggleButton svg {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -538,12 +541,93 @@
   max-width: min(310px, calc(100vw - 130px));
   margin: 0;
   border: 1px solid rgba(235, 87, 87, 0.4);
-  border-radius: 7px;
+  border-radius: 0;
   background: #111;
   padding: 7px 10px;
   color: #ef9b9b;
   font-size: 0.72rem;
   pointer-events: auto;
+}
+
+.graveSearchSuggestions,
+.graveSearchNoResults {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: min(310px, calc(100vw - 40px));
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+  border: 1px solid #c8a84b;
+  border-radius: 0;
+  background: #171510;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+  color: #f0ede6;
+  pointer-events: auto;
+}
+
+.graveSearchSuggestions {
+  padding: 0;
+}
+
+.graveSearchSuggestion {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-bottom: 1px solid rgba(200, 168, 75, 0.16);
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.graveSearchSuggestion:last-child {
+  border-bottom: 0;
+}
+
+.graveSearchSuggestion:hover,
+.graveSearchSuggestion[aria-selected='true'] {
+  background: rgba(200, 168, 75, 0.1);
+  box-shadow: inset 3px 0 #c8a84b;
+}
+
+.graveSearchSuggestion:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: -2px;
+}
+
+.graveSearchSuggestionLabel {
+  max-width: 100%;
+  overflow: hidden;
+  color: #e2c36c;
+  font: 700 0.74rem/1.2 'Jost', Arial, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graveSearchSuggestionName {
+  max-width: 100%;
+  overflow: hidden;
+  color: #d3d0c8;
+  font: 400 0.7rem/1.2 'Jost', Arial, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graveSearchNoResults {
+  margin: 0;
+  padding: 12px;
+  color: #d3d0c8;
+  font: 400 0.74rem/1.4 'Jost', Arial, sans-serif;
 }
 
 .mapBody {
@@ -632,22 +716,31 @@
 
 .mapFooter {
   display: flex;
+  flex-wrap: wrap;
   min-height: 31px;
   flex: 0 0 auto;
   align-items: center;
   gap: 12px;
-  overflow: hidden;
+  overflow: visible;
   border-top: 1px solid #252525;
-  padding: 0 12px;
+  padding: 5px 12px;
   color: #7a7570;
   font-size: 9px;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .mapFooter span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.mapFooter .mapFreshnessNotice {
+  min-width: 0;
+  flex: 1 1 100%;
+  color: #e2c36c;
+  font-size: 9px;
+  line-height: 1.35;
 }
 
 .selectedLegendDot {
@@ -686,6 +779,60 @@
   color: #f0ede6;
   cursor: pointer;
   font: 400 21px/1 Arial, sans-serif;
+}
+
+.shareGraveActions {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: start;
+  gap: 5px;
+  margin: 7px 48px 4px 8px;
+}
+
+.shareGraveButton {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(200, 168, 75, 0.65);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #292516, #17150f);
+  padding: 0 12px;
+  color: #e2c97e;
+  cursor: pointer;
+  font: 600 11px 'Jost', Arial, sans-serif;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.shareGraveButton:hover {
+  border-color: #e2c97e;
+  background: #302a19;
+}
+
+.shareGraveButton:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 2px;
+}
+
+.shareGraveButton svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.shareGraveFeedback {
+  margin: 0;
+  color: #a8c99e;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.shareGraveFeedbackError {
+  color: #f0a09a;
 }
 
 .plotPanelHeader {
@@ -803,11 +950,140 @@
   line-height: 1.5;
 }
 
+.availabilityCard {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  border: 1px solid rgba(95, 155, 112, 0.48);
+  border-left: 3px solid #78b887;
+  background:
+    linear-gradient(125deg, rgba(47, 94, 62, 0.2), rgba(17, 17, 17, 0.92) 58%),
+    #141713;
+  padding: 16px;
+}
+
+.availabilityCard[data-status='reserved'] {
+  border-color: rgba(200, 168, 75, 0.48);
+  border-left-color: #d7ad4a;
+  background:
+    linear-gradient(125deg, rgba(108, 79, 24, 0.2), rgba(17, 17, 17, 0.92) 58%),
+    #171510;
+}
+
+.availabilityCard[data-status='maintenance'] {
+  border-color: rgba(145, 145, 133, 0.42);
+  border-left-color: #aaa99c;
+  background:
+    linear-gradient(125deg, rgba(85, 85, 76, 0.18), rgba(17, 17, 17, 0.92) 58%),
+    #151514;
+}
+
+.availabilityHeader {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.availabilityIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid rgba(120, 184, 135, 0.46);
+  background: rgba(67, 125, 81, 0.2);
+  color: #9bd4a8;
+  font: 700 18px/1 Arial, sans-serif;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityIcon {
+  border-color: rgba(215, 173, 74, 0.5);
+  background: rgba(160, 119, 31, 0.2);
+  color: #e5c46e;
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityIcon {
+  border-color: rgba(170, 169, 156, 0.45);
+  background: rgba(120, 120, 109, 0.18);
+  color: #cbc9bb;
+}
+
+.availabilityEyebrow {
+  color: #91c69d;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityEyebrow {
+  color: #e0bd61;
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityEyebrow {
+  color: #b6b4a8;
+}
+
+.availabilityHeader h2 {
+  margin: 3px 0 0;
+  color: #f0ede6;
+  font: 600 16px/1.3 'Jost', Arial, sans-serif;
+}
+
+.availabilityDescription {
+  margin: 0;
+  color: #b3b0a7;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.inquireGraveButton {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #8e7737;
+  background: linear-gradient(180deg, #292516, #17150f);
+  padding: 0 13px;
+  color: #f0d783;
+  font: 700 11px 'Jost', Arial, sans-serif;
+  text-decoration: none;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.inquireGraveButton:hover {
+  border-color: #e2c97e;
+  background: #302a19;
+}
+
+.inquireGraveButton:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 3px;
+}
+
+.inquireGraveButton svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.availabilityFootnote {
+  margin: -5px 0 0;
+  color: #88847b;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
 .panelConnection {
   display: flex;
   min-height: 28px;
   flex: 0 0 auto;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   border-top: 1px solid #252525;
   padding: 0 10px;
@@ -821,6 +1097,11 @@
   border-radius: 50%;
   background: #87a975;
   box-shadow: 0 0 7px rgba(135, 169, 117, 0.5);
+}
+
+.panelConnection .panelConnectionOfflineDot {
+  background: #e2c36c;
+  box-shadow: 0 0 7px rgba(226, 195, 108, 0.45);
 }
 
 .statusMessage {
@@ -1055,6 +1336,11 @@
 }
 
 @media (max-width: 480px) {
+  .mapSearchOverlay {
+    top: 10px;
+    right: 10px;
+  }
+
   .workspace {
     gap: 6px;
     padding: 4px;
@@ -1083,11 +1369,22 @@
   }
 
   .mapSearchOpen {
-    width: min(310px, calc(100vw - 112px));
+    width: min(310px, calc(100vw - 72px));
   }
 
   .mapSearchError {
-    max-width: calc(100vw - 112px);
+    max-width: calc(100vw - 28px);
+  }
+
+  .graveSearchSuggestions,
+  .graveSearchNoResults {
+    width: min(310px, calc(100vw - 40px));
+    max-height: min(280px, 45dvh);
+  }
+
+  .graveSearchSuggestion {
+    min-height: 48px;
+    padding-block: 9px;
   }
 
   .mapFooter {

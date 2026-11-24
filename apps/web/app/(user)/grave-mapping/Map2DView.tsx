@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import {
   getDefaultPlotPosition,
   MAP_HEIGHT,
@@ -9,8 +9,9 @@ import {
 import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.module.css';
 import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
 import CemeteryMapCanvas from '../../../components/CemeteryMapCanvas';
+import CemeteryLandmarkIcon from '../../../components/CemeteryLandmarkIcon';
 import styles from './Map2DView.module.css';
-import { findWalkingRoute, snapPointToRoad, type MapPoint, type RouteObstacle, type WalkingRoute, type WalkingRouteError } from './routeGuide';
+import { findWalkingRoute, type MapPoint, type RouteObstacle, type WalkingRoute, type WalkingRouteError } from './routeGuide';
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 5;
@@ -19,10 +20,12 @@ interface Map2DViewProps {
   map: PublicCemeteryMap;
   selectedPlotId: string | null;
   visiblePlotIds: Set<string>;
+  focusPlotId: string | null;
   isRouteGuideVisible: boolean;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   onSelectPlot: (plot: PublicGravePlot) => void;
+  onCloseRouteGuide: () => void;
 }
 
 interface PanPosition {
@@ -56,6 +59,12 @@ interface TouchPanStart {
   zoom: number;
 }
 
+interface PositionedPlotMarker {
+  plot: PublicGravePlot;
+  index: number;
+  position: NonNullable<PublicGravePlot['position']>;
+}
+
 function getDisplayPlotLabel(label: string): string {
   const trimmedLabel = label.trim();
   return /^\d+$/.test(trimmedLabel) ? `GRAVE ${trimmedLabel}` : trimmedLabel;
@@ -65,8 +74,6 @@ function getRouteErrorMessage(error: WalkingRouteError): string {
   switch (error) {
     case 'no-roads':
       return 'No walkable roads are mapped for this cemetery.';
-    case 'start-off-road':
-      return 'Choose a starting point on or close to a mapped road.';
     case 'grave-off-road':
       return 'No mapped road is close enough to this grave.';
     case 'roads-disconnected':
@@ -80,7 +87,11 @@ function getRouteErrorMessage(error: WalkingRouteError): string {
 
 function getRouteStartRotation(route: WalkingRoute | null): number {
   if (!route) return 0;
-  const routePoints = [...route.roadPoints, ...route.gapPoints.slice(1)];
+  const routePoints = [
+    ...route.startConnectorPoints,
+    ...route.roadPoints.slice(1),
+    ...route.gapPoints.slice(1),
+  ];
   for (let index = 1; index < routePoints.length; index += 1) {
     const previous = routePoints[index - 1];
     const current = routePoints[index];
@@ -136,10 +147,10 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
   const raisedPlotY = Math.max(0, position.y - layerRise);
   return (
     <Fragment>
-      <div className={mapStyles.plotFrame} style={plotFrameStyle}>
+      <div className={mapStyles.plotFrame} data-public-plot-frame={plot.id} style={plotFrameStyle}>
         <button
           type="button"
-          className={styles.plotHitTarget}
+          className={`${styles.plotHitTarget} ${isSelected ? styles.selectedPlotHitTarget : ''}`}
           aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
           aria-pressed={isSelected}
           title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
@@ -207,25 +218,33 @@ export default function Map2DView({
   map,
   selectedPlotId,
   visiblePlotIds,
+  focusPlotId,
   isRouteGuideVisible,
   zoom,
   onZoomChange,
   onSelectPlot,
+  onCloseRouteGuide,
 }: Map2DViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapContentRef = useRef<HTMLDivElement>(null);
   const panStartRef = useRef<PanStart | null>(null);
   const didPanRef = useRef(false);
+  const focusedSharedPlotRef = useRef<string | null>(null);
+  const plotFramesHiddenRef = useRef(false);
   const pendingPanRef = useRef<PanPosition>({ x: 0, y: 0 });
   const pendingZoomRef = useRef(zoom);
   const pinchStartRef = useRef<PinchStart | null>(null);
   const pinchTransformRef = useRef<PinchTransform | null>(null);
   const touchPanStartRef = useRef<TouchPanStart | null>(null);
   const panFrameRef = useRef<number | null>(null);
+  const routeStartDragPointerRef = useRef<number | null>(null);
+  const routeStartBeforePickingRef = useRef<MapPoint | null>(null);
+  const firstRouteStartRef = useRef<MapPoint | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [pan, setPan] = useState<PanPosition>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [routeStart, setRouteStart] = useState<MapPoint | null>(null);
+  const [routeStartPreview, setRouteStartPreview] = useState<MapPoint | null>(null);
   const [isChoosingRouteStart, setIsChoosingRouteStart] = useState(false);
   const [routeSelectionError, setRouteSelectionError] = useState<string | null>(null);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
@@ -287,6 +306,55 @@ export default function Map2DView({
     transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
     transformOrigin: 'top left',
   };
+  const positionedPlots = useMemo<PositionedPlotMarker[]>(
+    () => map.plots.map((plot, index) => ({
+      plot,
+      index,
+      position: plot.position ?? getDefaultPlotPosition(index, map.id === 'lower-cemetery'),
+    })),
+    [map.id, map.plots],
+  );
+  const visiblePlotMarkers = useMemo(() => {
+    if (!viewportSize.width || !viewportSize.height) return positionedPlots;
+
+    const visibleLeft = Math.max(0, (0 - focusOffsetX - pan.x) / zoom);
+    const visibleTop = Math.max(0, (0 - focusOffsetY - pan.y) / zoom);
+    const visibleRight = Math.min(mapWidth, (viewportSize.width - focusOffsetX - pan.x) / zoom);
+    const visibleBottom = Math.min(mapHeight, (viewportSize.height - focusOffsetY - pan.y) / zoom);
+    const overscanX = Math.min(mapWidth, (viewportSize.width / zoom) * 0.3);
+    const overscanY = Math.min(mapHeight, (viewportSize.height / zoom) * 0.3);
+
+    return positionedPlots.filter(({ plot, position }) =>
+      plot.id === selectedPlotId ||
+      (
+        position.x <= visibleRight + overscanX &&
+        position.x + position.width >= visibleLeft - overscanX &&
+        position.y <= visibleBottom + overscanY &&
+        position.y + position.height >= visibleTop - overscanY
+      ),
+    );
+  }, [
+    focusOffsetX,
+    focusOffsetY,
+    mapHeight,
+    mapWidth,
+    pan.x,
+    pan.y,
+    positionedPlots,
+    selectedPlotId,
+    viewportSize.height,
+    viewportSize.width,
+    zoom,
+  ]);
+
+  const hidePlotFramesForGesture = useCallback((hide: boolean) => {
+    if (plotFramesHiddenRef.current === hide) return;
+    const plotFrames = mapContentRef.current?.querySelectorAll<HTMLElement>('[data-public-plot-frame]');
+    plotFrames?.forEach(frame => {
+      frame.style.visibility = hide ? 'hidden' : '';
+    });
+    plotFramesHiddenRef.current = hide;
+  }, []);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -304,6 +372,49 @@ export default function Map2DView({
   }, []);
 
   useEffect(() => {
+    if (!focusPlotId || !viewportSize.width || !viewportSize.height) return;
+    const focusKey = `${map.id}:${focusPlotId}`;
+    if (focusedSharedPlotRef.current === focusKey) return;
+
+    const plotIndex = map.plots.findIndex(plot => plot.id === focusPlotId);
+    const plot = map.plots[plotIndex];
+    if (!plot) return;
+
+    const position = plot.position ?? getDefaultPlotPosition(plotIndex, map.id === 'lower-cemetery');
+    const plotCenterX = position.x + position.width / 2;
+    const plotCenterY = position.y + position.height / 2;
+    const left = Math.max(
+      minLeft,
+      Math.min(maxLeft, viewportSize.width / 2 - plotCenterX * zoom),
+    );
+    const top = Math.max(
+      minTop,
+      Math.min(maxTop, viewportSize.height / 2 - plotCenterY * zoom),
+    );
+    const nextPan = {
+      x: left - focusOffsetX,
+      y: top - focusOffsetY,
+    };
+
+    focusedSharedPlotRef.current = focusKey;
+    pendingPanRef.current = nextPan;
+    setPan(nextPan);
+  }, [
+    focusPlotId,
+    focusOffsetX,
+    focusOffsetY,
+    map.id,
+    map.plots,
+    maxLeft,
+    maxTop,
+    minLeft,
+    minTop,
+    viewportSize.height,
+    viewportSize.width,
+    zoom,
+  ]);
+
+  useEffect(() => {
     if (zoom >= minZoom) return;
     setPan({ x: 0, y: 0 });
     pendingPanRef.current = { x: 0, y: 0 };
@@ -313,19 +424,34 @@ export default function Map2DView({
   }, [minZoom, onZoomChange, zoom]);
 
   useEffect(() => {
+    hidePlotFramesForGesture(false);
     setPan({ x: 0, y: 0 });
     pendingPanRef.current = { x: 0, y: 0 };
     pinchStartRef.current = null;
     pinchTransformRef.current = null;
     touchPanStartRef.current = null;
     setRouteStart(null);
+    setRouteStartPreview(null);
+    routeStartDragPointerRef.current = null;
+    routeStartBeforePickingRef.current = null;
+    firstRouteStartRef.current = null;
     setIsChoosingRouteStart(false);
     setRouteSelectionError(null);
-  }, [map.id]);
+  }, [hidePlotFramesForGesture, map.id]);
 
   useEffect(() => {
-    if (!isRouteGuideVisible) setIsChoosingRouteStart(false);
-  }, [isRouteGuideVisible]);
+    if (isRouteGuideVisible) return;
+    if (isChoosingRouteStart) {
+      setRouteStart(routeStartBeforePickingRef.current);
+      setRouteStartPreview(null);
+      routeStartBeforePickingRef.current = null;
+    }
+    setIsChoosingRouteStart(false);
+  }, [isChoosingRouteStart, isRouteGuideVisible]);
+
+  useEffect(() => () => {
+    hidePlotFramesForGesture(false);
+  }, [hidePlotFramesForGesture]);
 
   useEffect(() => () => {
     if (panFrameRef.current !== null) window.cancelAnimationFrame(panFrameRef.current);
@@ -340,7 +466,12 @@ export default function Map2DView({
   const startPanning = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') return;
     const target = event.target;
+    if (target instanceof Element && target.closest(`.${styles.routeStartMarker}`)) return;
     if (isChoosingRouteStart) {
+      if (target instanceof Element && target.closest('[data-map-control]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      didPanRef.current = false;
       return;
     }
     if (target instanceof Element && target.closest('[data-map-control]')) return;
@@ -358,28 +489,68 @@ export default function Map2DView({
     setIsPanning(true);
   };
 
-  const selectRouteStart = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (!isChoosingRouteStart || didPanRef.current) return;
-    const target = event.target;
-    if (target instanceof Element && (target.closest('button') || target.closest('[data-map-control]'))) return;
+  const getRouteStartPoint = (clientX: number, clientY: number): MapPoint | null => {
     const bounds = viewportRef.current?.getBoundingClientRect();
-    if (!bounds) return;
-    const point = {
-      x: (event.clientX - bounds.left - focusOffsetX - pan.x) / zoom,
-      y: (event.clientY - bounds.top - focusOffsetY - pan.y) / zoom,
+    if (!bounds) return null;
+    return {
+      x: Math.max(0, Math.min(mapWidth, (clientX - bounds.left - focusOffsetX - pan.x) / zoom)),
+      y: Math.max(0, Math.min(mapHeight, (clientY - bounds.top - focusOffsetY - pan.y) / zoom)),
     };
-    const snappedPoint = snapPointToRoad(map.roads, point);
-    if (!snappedPoint) {
-      setRouteSelectionError('Tap directly on or close to a road to set your starting point.');
-      return;
+  };
+
+  const startRouteStartDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!routeStart || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    routeStartDragPointerRef.current = event.pointerId;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveRouteStart = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (routeStartDragPointerRef.current !== event.pointerId) return;
+    const point = getRouteStartPoint(event.clientX, event.clientY);
+    if (point) setRouteStartPreview(point);
+  };
+
+  const finishRouteStartDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (routeStartDragPointerRef.current !== event.pointerId) return;
+    const point = getRouteStartPoint(event.clientX, event.clientY);
+    if (point) {
+      setRouteStart(point);
+      if (!firstRouteStartRef.current) firstRouteStartRef.current = point;
     }
-    setRouteStart(snappedPoint);
+    setRouteStartPreview(null);
+    routeStartDragPointerRef.current = null;
+    routeStartBeforePickingRef.current = null;
     setIsChoosingRouteStart(false);
     setRouteSelectionError(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
 
   const toggleRouteStartSelection = () => {
-    setIsChoosingRouteStart(current => !current);
+    if (isChoosingRouteStart) {
+      setRouteStart(routeStartBeforePickingRef.current);
+      setIsChoosingRouteStart(false);
+      setRouteStartPreview(null);
+      routeStartBeforePickingRef.current = null;
+    } else {
+      routeStartBeforePickingRef.current = routeStart;
+      setRouteStart(null);
+      setRouteStartPreview(null);
+      setIsChoosingRouteStart(true);
+    }
+    setRouteSelectionError(null);
+  };
+
+  const resetRouteStart = () => {
+    if (!firstRouteStartRef.current) return;
+    const defaultStart = firstRouteStartRef.current;
+    routeStartBeforePickingRef.current = null;
+    setRouteStart(defaultStart);
+    setRouteStartPreview(null);
+    setIsChoosingRouteStart(false);
     setRouteSelectionError(null);
   };
 
@@ -389,6 +560,7 @@ export default function Map2DView({
     const start = panStartRef.current;
     if (!start || start.pointerId !== event.pointerId) return;
     if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 4) return;
+    hidePlotFramesForGesture(true);
     didPanRef.current = true;
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -420,6 +592,22 @@ export default function Map2DView({
   const stopPanning = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') return;
 
+    if (isChoosingRouteStart) {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest('[data-map-control]')) {
+        const point = getRouteStartPoint(event.clientX, event.clientY);
+        if (point) {
+          setRouteStart(point);
+          if (!firstRouteStartRef.current) firstRouteStartRef.current = point;
+          setRouteStartPreview(null);
+          routeStartBeforePickingRef.current = null;
+          setIsChoosingRouteStart(false);
+          setRouteSelectionError(null);
+        }
+      }
+      return;
+    }
+
     if (!panStartRef.current || panStartRef.current.pointerId !== event.pointerId) return;
     panStartRef.current = null;
     if (panFrameRef.current !== null) {
@@ -427,6 +615,7 @@ export default function Map2DView({
       panFrameRef.current = null;
     }
     if (didPanRef.current) setPan(pendingPanRef.current);
+    hidePlotFramesForGesture(false);
     setIsPanning(false);
     if (didPanRef.current) {
       window.setTimeout(() => {
@@ -453,6 +642,10 @@ export default function Map2DView({
   const startTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => {
     if (isChoosingRouteStart) return;
     const target = event.target;
+    if (target instanceof Element && target.closest(`.${styles.routeStartMarker}`)) {
+      event.preventDefault();
+      return;
+    }
     if (event.touches.length < 2 && target instanceof Element && target.closest('[data-map-control]')) return;
 
     if (event.touches.length >= 2) {
@@ -495,6 +688,7 @@ export default function Map2DView({
     const pinchStart = pinchStartRef.current;
 
     if (pinchStart && event.touches.length >= 2) {
+      hidePlotFramesForGesture(true);
       const first = event.touches[0];
       const second = event.touches[1];
       if (!first || !second) return;
@@ -525,6 +719,7 @@ export default function Map2DView({
     const touch = event.touches[0];
     if (!start || !touch || pinchStart) return;
     if (Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) < 4) return;
+    hidePlotFramesForGesture(true);
     didPanRef.current = true;
     const contentWidth = mapWidth * start.zoom;
     const contentHeight = mapHeight * start.zoom;
@@ -541,6 +736,23 @@ export default function Map2DView({
   };
 
   const stopTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (isChoosingRouteStart) {
+      const touch = event.changedTouches[0];
+      const target = event.target;
+      if (touch && (!(target instanceof Element) || !target.closest('[data-map-control]'))) {
+        const point = getRouteStartPoint(touch.clientX, touch.clientY);
+        if (point) {
+          setRouteStart(point);
+          if (!firstRouteStartRef.current) firstRouteStartRef.current = point;
+          setRouteStartPreview(null);
+          routeStartBeforePickingRef.current = null;
+          setIsChoosingRouteStart(false);
+          setRouteSelectionError(null);
+        }
+      }
+      return;
+    }
+
     const commitPan = () => {
       if (panFrameRef.current !== null) {
         window.cancelAnimationFrame(panFrameRef.current);
@@ -575,6 +787,7 @@ export default function Map2DView({
     }
 
     touchPanStartRef.current = null;
+    hidePlotFramesForGesture(false);
     window.setTimeout(() => {
       didPanRef.current = false;
     }, 0);
@@ -643,18 +856,38 @@ export default function Map2DView({
         onTouchMove={moveTouchGesture}
         onTouchEnd={stopTouchGesture}
         onTouchCancel={stopTouchGesture}
-        onClick={selectRouteStart}
       >
         <div ref={mapContentRef} className={mapStyles.mapContent} style={mapContentStyle}>
           <CemeteryMapCanvas
             map={map}
             mapWidth={mapWidth}
             mapHeight={mapHeight}
-            selectedPlotId={selectedPlotId}
             visiblePlotIds={visiblePlotIds}
           />
 
-          {map.plots.map((plot, index) => (
+          <div className={styles.landmarkLayer} role="group" aria-label="Cemetery landmarks">
+            {(map.landmarks ?? []).map(landmark => (
+              <div
+                key={landmark.id}
+                className={styles.landmarkMarker}
+                style={{
+                  left: `${(landmark.x / mapWidth) * 100}%`,
+                  top: `${(landmark.y / mapHeight) * 100}%`,
+                  transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+                  transformOrigin: 'center',
+                }}
+                role="img"
+                aria-label={`${landmark.name}, ${landmark.type}`}
+                title={`${landmark.name} (${landmark.type})`}
+              >
+                <span className={styles.landmarkBadge} aria-hidden="true">
+                  <CemeteryLandmarkIcon type={landmark.type} />
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {visiblePlotMarkers.map(({ plot, index }) => (
             <PublicPlotMarker
               key={plot.id}
               plot={plot}
@@ -677,6 +910,12 @@ export default function Map2DView({
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              {walkingRoute.startConnectorPoints.length > 1 && (
+                <polyline
+                  className={styles.routeConnector}
+                  points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                />
+              )}
               {walkingRoute.roadPoints.length > 1 && (
                 <polyline
                   className={styles.routePath}
@@ -692,13 +931,19 @@ export default function Map2DView({
             </svg>
           )}
           {routeStart && (
-            <span
+            <button
+              type="button"
               className={styles.routeStartMarker}
-              aria-label="Walking route start"
+              aria-label={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
+              title={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
+              onPointerDown={startRouteStartDrag}
+              onPointerMove={moveRouteStart}
+              onPointerUp={finishRouteStartDrag}
+              onPointerCancel={finishRouteStartDrag}
               style={{
-                left: `${(walkingRoute?.roadPoints[0]?.x ?? routeStart.x) / mapWidth * 100}%`,
-                top: `${(walkingRoute?.roadPoints[0]?.y ?? routeStart.y) / mapHeight * 100}%`,
-                transform: `translate(-50%, -50%) rotate(${routeStartRotation}deg) scale(${1 / zoom})`,
+                left: `${(routeStartPreview ?? routeStart).x / mapWidth * 100}%`,
+                top: `${(routeStartPreview ?? routeStart).y / mapHeight * 100}%`,
+                transform: `translate(-50%, -50%) rotate(${routeStartPreview ? 0 : routeStartRotation}deg) scale(${1 / zoom})`,
               }}
             >
               <svg
@@ -722,7 +967,7 @@ export default function Map2DView({
                   </linearGradient>
                 </defs>
               </svg>
-            </span>
+            </button>
           )}
         </div>
         {isRouteGuideVisible && (
@@ -733,38 +978,70 @@ export default function Map2DView({
             onPointerDown={event => event.stopPropagation()}
           >
             <div className={styles.routeGuideHeader}>
-              <div>
-                <span className={styles.routeEyebrow}>VISITOR ROUTE</span>
-                <h2>Walking guide</h2>
+              <div className={styles.routeGuideHeading}>
+                <span className={styles.routeGuideIcon} aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="m1.5 22.5 4.2-13h8.1l4.2 13h-16.5Z" fill="currentColor" stroke="none" />
+                    <path d="m8.1 11.2-.5 1.6m-.7 2.1-.5 1.6m-.7 2.1-.4 1.2m5.9-8.6.1 1.7m.1 2.1.1 1.7m.1 2.1.1 1.2" stroke="white" strokeLinecap="round" strokeWidth="1.2" />
+                    <path d="M16 1.2a5.2 5.2 0 0 0-5.2 5.2c0 3.8 5.2 9.2 5.2 9.2s5.2-5.4 5.2-9.2A5.2 5.2 0 0 0 16 1.2Z" fill="currentColor" stroke="white" strokeWidth="1.2" />
+                    <circle cx="16" cy="6.4" r="2.4" fill="white" stroke="none" />
+                    <circle cx="16" cy="6.4" r="1.2" fill="currentColor" stroke="none" />
+                  </svg>
+                </span>
+                <div>
+                  <span className={styles.routeEyebrow}>VISITOR ROUTE</span>
+                  <h2>Walking directions</h2>
+                </div>
               </div>
               <button
                 type="button"
-                className={styles.routeStartButton}
-                aria-pressed={isChoosingRouteStart}
-                onClick={toggleRouteStartSelection}
+                className={styles.routeCloseButton}
+                aria-label="Close walking guide panel"
+                title="Close walking guide panel"
+                onClick={onCloseRouteGuide}
               >
-                {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Change start' : 'Choose start'}
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="m5 5 10 10M15 5 5 15" />
+                </svg>
               </button>
             </div>
-            <p className={styles.routeStatus} aria-live="polite">
-              {isChoosingRouteStart
-                ? 'Click a road on the map to set your starting point.'
-                : routeSelectionError
-                  ?? (!routeStart
-                    ? 'Choose any mapped road as your starting point.'
-                    : !selectedPlot
-                      ? 'Select a grave to see its route.'
-                      : routeResult && !routeResult.route && routeResult.error
-                        ? getRouteErrorMessage(routeResult.error)
-                        : `Route to ${getDisplayPlotLabel(selectedPlot.label)} is highlighted.`)}
-            </p>
-            {walkingRoute?.directions.length ? (
-              <ol className={styles.routeDirections}>
-                {walkingRoute.directions.map((direction, index) => (
-                  <li key={`${index}-${direction}`}>{direction}</li>
-                ))}
-              </ol>
-            ) : null}
+            <div className={styles.routeGuideContent}>
+              <p className={styles.routeStatus} aria-live="polite">
+                {isChoosingRouteStart
+                  ? 'Click or tap anywhere on the map to place the starting point.'
+                  : routeSelectionError
+                    ?? (!routeStart
+                      ? 'Choose any mapped road as your starting point.'
+                      : !selectedPlot
+                        ? 'Select a grave to see its route.'
+                        : routeResult && !routeResult.route && routeResult.error
+                          ? getRouteErrorMessage(routeResult.error)
+                          : `Route to ${getDisplayPlotLabel(selectedPlot.label)} is highlighted.`)}
+              </p>
+              <div className={styles.routeActions}>
+                <button
+                  type="button"
+                  className={styles.routeStartButton}
+                  aria-pressed={isChoosingRouteStart}
+                  onClick={toggleRouteStartSelection}
+                >
+                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
+                    <circle cx="10" cy="8" r="2" />
+                  </svg>
+                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Change start' : 'Choose start'}
+                </button>
+                {routeStart && (
+                  <button
+                    type="button"
+                    className={styles.routeResetButton}
+                    onClick={resetRouteStart}
+                  >
+                    Reset starting point
+                  </button>
+                )}
+              </div>
+            </div>
           </section>
         )}
         <div className={mapStyles.mapAttribution}>

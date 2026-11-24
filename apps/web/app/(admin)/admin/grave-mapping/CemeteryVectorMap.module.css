@@ -60,6 +60,14 @@
   cursor: crosshair;
 }
 
+.placingLandmark {
+  cursor: crosshair;
+}
+
+.placingSection {
+  cursor: crosshair;
+}
+
 .plotFrame {
   position: absolute;
   z-index: 1;
@@ -80,14 +88,7 @@
 .mapGround {
   pointer-events: none;
   z-index: 0;
-  background-color: #9aab80;
-  background-image:
-    radial-gradient(circle at 18% 22%, rgba(255, 255, 255, 0.08) 0 1px, transparent 2px),
-    radial-gradient(circle at 72% 38%, rgba(55, 83, 48, 0.1) 0 1px, transparent 2px),
-    radial-gradient(circle at 42% 68%, rgba(255, 255, 255, 0.07) 0 1px, transparent 2px),
-    repeating-linear-gradient(116deg, rgba(255,255,255,0.025) 0 8px, rgba(67,91,55,0.025) 8px 16px),
-    linear-gradient(145deg, #b7c59c 0%, #9bac7f 48%, #87996d 100%);
-  background-size: 11px 11px, 13px 13px, 9px 9px, 32px 32px, 100% 100%;
+  background: linear-gradient(to bottom right, #b7c59c 0%, #9bac7f 52%, #87996d 100%);
 }
 
 .terrainDetails {
@@ -108,7 +109,6 @@
 
 .hillShade ellipse {
   fill: rgba(224, 230, 194, 0.13);
-  filter: blur(3px);
 }
 
 .fence path,
@@ -183,6 +183,152 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+
+.sectionLayer {
+  position: absolute;
+  z-index: 800;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sectionMarker {
+  position: absolute;
+  display: block;
+  border: 1px dashed rgba(44, 74, 52, 0.58);
+  background: rgba(224, 232, 197, 0.12);
+  padding: 0;
+  color: #26372a;
+  cursor: move;
+  pointer-events: none;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.sectionResizeHandle {
+  position: absolute;
+  z-index: 5;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff5c8;
+  background: #b69a43;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
+  pointer-events: auto;
+}
+
+.sectionResize_nw {
+  top: -8px;
+  left: -8px;
+  cursor: nwse-resize;
+}
+
+.sectionResize_ne {
+  top: -8px;
+  right: -8px;
+  cursor: nesw-resize;
+}
+
+.sectionResize_sw {
+  bottom: -8px;
+  left: -8px;
+  cursor: nesw-resize;
+}
+
+.sectionResize_se {
+  right: -8px;
+  bottom: -8px;
+  cursor: nwse-resize;
+}
+
+.sectionLabel {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  top: 0;
+  max-width: calc(100% - 36px);
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(44, 74, 52, 0.52);
+  background: #eef0dc;
+  box-shadow: 0 2px 5px rgba(45, 57, 41, 0.22);
+  padding: 4px 9px;
+  color: #26372a;
+  font: 800 clamp(9px, 1.05vw, 13px) 'Jost', Arial, sans-serif;
+  letter-spacing: 0.025em;
+  line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.sectionMarker span.sectionResizeHandle {
+  max-width: 100%;
+}
+
+.sectionMarkerSelected {
+  border: 2px solid #d8b84f;
+  background: rgba(216, 184, 79, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(56, 74, 48, 0.35);
+}
+
+.sectionMarker:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 2px;
+}
+
+.landmarkLayer {
+  position: absolute;
+  z-index: 10001;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.landmarkMarker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #23342b;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+}
+
+.landmarkMarker:active {
+  cursor: grabbing;
+}
+
+.landmarkMarker:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 3px;
+}
+
+.landmarkBadge {
+  display: grid;
+  width: clamp(22px, 2vw, 28px);
+  height: clamp(22px, 2vw, 28px);
+  place-items: center;
+}
+
+.landmarkBadge svg,
+.landmarkBadge img {
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  object-fit: contain;
+}
+
+.landmarkBadge svg {
+  filter: drop-shadow(0 1px 2px rgba(20, 33, 25, 0.72));
+}
+
+.landmarkMarkerSelected .landmarkBadge {
+  filter: drop-shadow(0 0 3px rgba(241, 201, 102, 0.9));
 }
 
 .roadSelectPath {
@@ -287,21 +433,12 @@
   border: 1px solid #777a72;
   border-radius: 0;
   padding: 0;
-  background:
-    radial-gradient(circle at 25% 18%, rgba(255,255,255,0.8) 0 1px, transparent 1.5px),
-    radial-gradient(circle at 72% 64%, rgba(94,94,86,0.14) 0 1px, transparent 1.5px),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72), transparent 18%),
-    linear-gradient(90deg, rgba(22, 22, 22, 0.1), transparent 14% 82%, rgba(20, 20, 20, 0.25)),
-    linear-gradient(145deg, #e7e8df 0%, #cfd1c7 62%, #a7aa9d 100%);
-  box-shadow:
-    inset 1px 1px 0 rgba(255, 255, 244, 0.9),
-    inset 2px 0 0 rgba(255, 255, 255, 0.28),
-    inset -1px -2px 0 rgba(34, 34, 34, 0.38),
-    1px 2px 0 rgba(33, 33, 33, 0.48),
-    2px 4px 5px rgba(28, 28, 28, 0.28);
+  background: linear-gradient(180deg, #e7e8df 0%, #cfd1c7 62%, #a7aa9d 100%);
+  box-shadow: none;
   cursor: pointer;
   outline: none;
-  transition: opacity 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  transform-origin: center;
+  transition: opacity 0.15s ease, transform 0.08s ease;
 }
 
 .editablePlot .plot {
@@ -322,23 +459,17 @@
   outline: 2px solid #54b9e6;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(84, 185, 230, 0.3);
-  filter: brightness(1.05);
-}
-
-.plot {
-  transform-origin: center;
-  transition: opacity 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease, transform 0.08s ease;
+  filter: none;
 }
 
 .personStackLayer {
   position: absolute;
   inset: 0;
   display: block;
-  filter: brightness(0.62);
-  box-shadow:
-    inset -2px -2px 0 rgba(22, 22, 20, 0.52),
-    1px 2px 0 rgba(33, 33, 33, 0.65),
-    2px 4px 3px rgba(28, 28, 28, 0.38);
+  border: 1px solid #41443c;
+  background: #8b8e82;
+  box-shadow: none;
+  filter: none;
   pointer-events: none;
 }
 
@@ -419,37 +550,19 @@
 }
 
 .bluePlot {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.58), transparent 16%),
-    linear-gradient(90deg, rgba(69, 92, 95, 0.18), transparent 14% 82%, rgba(61, 86, 90, 0.24)),
-    linear-gradient(145deg, #e2eff0 0%, #bfd4d5 62%, #8ba9ab 100%);
+  background: linear-gradient(180deg, #e2eff0 0%, #bfd4d5 62%, #8ba9ab 100%);
 }
 
 .plot:hover,
-.plot:focus-visible,
+.plot:focus-visible {
+  border-color: #70551b;
+  filter: none;
+}
+
 .selectedPlot {
   border-color: #70551b;
-  filter: brightness(1.08);
-  box-shadow:
-    0 0 0 2px rgba(245, 208, 99, 0.86),
-    2px 4px 0 rgba(62, 62, 49, 0.62),
-    4px 6px 8px rgba(31, 41, 25, 0.46);
-}
-
-.selectedPlot {
-  animation: selectedPlotPulse 1.8s ease-out infinite;
-}
-
-.plot::after {
-  position: absolute;
-  left: 18%;
-  right: 18%;
-  bottom: 18%;
-  height: 1px;
-  background: rgba(78, 81, 72, 0.24);
-  box-shadow: 0 2px 0 rgba(255, 255, 255, 0.32);
-  content: '';
-  pointer-events: none;
+  outline: 3px solid rgba(245, 208, 99, 0.86);
+  outline-offset: -2px;
 }
 
 .selectedPlot::before {
@@ -461,7 +574,6 @@
   border-right: 5px solid transparent;
   border-left: 5px solid transparent;
   content: '';
-  filter: drop-shadow(0 1px 1px rgba(31, 25, 9, 0.5));
 }
 
 .selectedPlotLabel {
@@ -470,30 +582,60 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 8;
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
-  border: 1px solid rgba(243, 202, 87, 0.9);
-  border-radius: 6px;
-  background: #1d1b14;
-  box-shadow: 0 3px 8px rgba(20, 22, 16, 0.35);
-  color: #ffe28c;
-  font: 700 10px/1 'Jost', Arial, sans-serif;
-  letter-spacing: 0.04em;
-  padding: 5px 7px;
+  max-width: min(220px, calc(100vw - 32px));
+  min-height: 26px;
+  border: 1px solid #e2c36c;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #245a48 0%, #163b32 100%);
+  box-shadow:
+    0 0 0 2px rgba(245, 208, 99, 0.2),
+    0 4px 10px rgba(18, 30, 23, 0.42);
+  color: #fff7db;
+  font: 750 10px/1.2 'Jost', Arial, sans-serif;
+  letter-spacing: 0.075em;
+  padding: 5px 10px;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.selectedPlotLabel::before {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: #f3d37d;
+  box-shadow: 0 0 0 2px rgba(243, 211, 125, 0.18);
+  content: '';
+}
+
+.selectedPlotLabel::after {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) rotate(45deg);
+  border-right: 1px solid #e2c36c;
+  border-bottom: 1px solid #e2c36c;
+  background: #173d33;
+  content: '';
 }
 
 .selectedPlotLabel {
   appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
   cursor: default;
 }
 
 .selectedPlotLabel:hover {
-  background: #292519;
+  background: linear-gradient(135deg, #2b6a54 0%, #1b493d 100%);
+  box-shadow:
+    0 0 0 3px rgba(245, 208, 99, 0.26),
+    0 5px 12px rgba(18, 30, 23, 0.46);
 }
 
 .editablePlot .selectedPlotLabel {
@@ -557,29 +699,6 @@
 .selectedPlotLabel:focus-visible {
   outline: 2px solid #ffe28c;
   outline-offset: 2px;
-}
-
-@keyframes selectedPlotPulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 2px rgba(245, 208, 99, 0.95),
-      2px 4px 0 rgba(62, 62, 49, 0.62),
-      4px 6px 8px rgba(31, 41, 25, 0.46);
-  }
-
-  50% {
-    box-shadow:
-      0 0 0 6px rgba(245, 208, 99, 0.28),
-      2px 4px 0 rgba(62, 62, 49, 0.62),
-      4px 6px 8px rgba(31, 41, 25, 0.46);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .selectedPlot {
-    animation: none;
-  }
 }
 
 .plot:focus-visible {
@@ -1032,6 +1151,36 @@
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
   padding: 9px;
   pointer-events: auto;
+}
+
+.landmarkInspector {
+  width: min(226px, 100%);
+}
+
+.landmarkInspector label {
+  display: grid;
+  gap: 5px;
+}
+
+.landmarkInspector input,
+.landmarkInspector select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid rgba(220, 207, 165, 0.3);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f2e7;
+  font: 500 0.75rem 'Jost', sans-serif;
+  padding: 0 8px;
+}
+
+.landmarkInspector select {
+  color-scheme: dark;
+}
+
+.landmarkInspector .inspectorHint {
+  max-width: none;
 }
 
 .plotInspector {
@@ -1778,38 +1927,8 @@
     content-visibility: auto;
   }
 
-  .mapGround {
-    background-image: linear-gradient(145deg, #b7c59c, #9bac7f 55%, #87996d);
-  }
-
-  .hillShade ellipse {
-    filter: none;
-  }
-
   .plot {
-    background: linear-gradient(145deg, #e7e8df, #cfd1c7 62%, #a7aa9d);
-    box-shadow: none;
     transition: none;
   }
 
-  .bluePlot {
-    background: linear-gradient(145deg, #e2eff0, #bfd4d5 62%, #8ba9ab);
-  }
-
-  .personStackLayer {
-    background: #8b8e82;
-    box-shadow: none;
-    filter: none;
-  }
-
-  .plot::after {
-    display: none;
-  }
-
-  .plot:hover,
-  .plot:focus-visible,
-  .selectedPlot {
-    box-shadow: 0 0 0 2px rgba(245, 208, 99, 0.86);
-    filter: none;
-  }
 }

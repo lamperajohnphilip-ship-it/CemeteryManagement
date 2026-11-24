@@ -1,10 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import Map2DView from './Map2DView';
 import { getDefaultPlotPosition, MAP_HEIGHT, MAP_WIDTH } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import { isPublicCemeteryMaps, type PublicCemeteryMap, type PublicGravePlot } from '../../../lib/cemetery-map';
+import {
+  readCachedPublicCemeteryMaps,
+  writeCachedPublicCemeteryMaps,
+} from '../../../lib/public-cemetery-map-cache';
 import mapStyles from '../../(admin)/admin/grave-mapping/page.module.css';
 import styles from './page.module.css';
 
@@ -43,6 +48,24 @@ function isMapPublished(map: PublicCemeteryMap | undefined): map is PublicCemete
   return Boolean(map && map.publicationStatus !== 'creating');
 }
 
+function getGraveSearchMatchScore(plot: PublicGravePlot, query: string): number {
+  const label = plot.label.toLocaleLowerCase();
+  const id = plot.id.toLocaleLowerCase();
+  const names = plot.people.map(person => person.name.toLocaleLowerCase());
+  if (
+    !label.includes(query) &&
+    !id.includes(query) &&
+    !names.some(name => name.includes(query))
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (label === query) return 0;
+  if (label.startsWith(query)) return 1;
+  if (names.some(name => name.startsWith(query))) return 2;
+  if (label.includes(query) || names.some(name => name.includes(query))) return 3;
+  return 4;
+}
+
 function formatPersonDate(value: string): string {
   if (!value) return 'Not recorded';
   const [year, month, day] = value.split('-').map(Number);
@@ -62,18 +85,31 @@ export default function MappingPage() {
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
   const [isRouteGuideVisible, setIsRouteGuideVisible] = useState(true);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [sharedLocationPlotId, setSharedLocationPlotId] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(true);
+  const [isUsingCachedData, setIsUsingCachedData] = useState(false);
+  const [cacheWarning, setCacheWarning] = useState('');
   const loadedVersionRef = useRef<{ loaded: boolean; updatedAt: string | null }>({
     loaded: false,
     updatedAt: null,
   });
+  const cacheWriteNeededRef = useRef(true);
+  const sharedLocationHandledRef = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
   const [photoPreview, setPhotoPreview] = useState<{ src: string; alt: string } | null>(null);
+  const searchSuggestionsId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
   const mapPickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -81,45 +117,130 @@ export default function MappingPage() {
   const mapPickerCurrentRef = useRef<HTMLButtonElement>(null);
   const mapPickerDialogRef = useRef<HTMLElement>(null);
 
-  const refreshMaps = useCallback(async () => {
-    try {
-      const result = await loadPublicMaps();
-      if (
-        loadedVersionRef.current.loaded &&
-        loadedVersionRef.current.updatedAt === result.updatedAt
-      ) {
-        setError('');
-        setIsLoading(false);
-        return;
-      }
-      const currentMap = result.maps.find(map => map.id === selectedMapId);
-      const nextMap = isMapPublished(currentMap)
-        ? currentMap
-        : result.maps.find(isMapPublished);
-      setMaps(result.maps);
-      setSelectedMapId(nextMap?.id ?? '');
-      setSelectedPlotId(current =>
-        nextMap?.plots.some(plot => plot.id === current) ? current : getDefaultPlotId(nextMap) || null,
-      );
-      loadedVersionRef.current = { loaded: true, updatedAt: result.updatedAt };
-      setUpdatedAt(result.updatedAt);
-      setError('');
-      setIsLoading(false);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Could not load the cemetery map.');
-      setIsLoading(false);
-    }
+  const applyMapData = useCallback((nextMaps: PublicCemeteryMap[], nextUpdatedAt: string | null) => {
+    const currentMap = nextMaps.find(map => map.id === selectedMapId);
+    const nextMap = isMapPublished(currentMap)
+      ? currentMap
+      : nextMaps.find(isMapPublished);
+    setMaps(nextMaps);
+    setSelectedMapId(nextMap?.id ?? '');
+    setSelectedPlotId(current =>
+      nextMap?.plots.some(plot => plot.id === current) ? current : getDefaultPlotId(nextMap) || null,
+    );
+    loadedVersionRef.current = { loaded: true, updatedAt: nextUpdatedAt };
+    setUpdatedAt(nextUpdatedAt);
+    setIsLoading(false);
   }, [selectedMapId]);
 
+  const refreshMaps = useCallback(async () => {
+    if (!loadedVersionRef.current.loaded) {
+      try {
+        const cached = await readCachedPublicCemeteryMaps();
+        if (cached) {
+          applyMapData(cached.maps, cached.updatedAt);
+          setLastSyncedAt(cached.cachedAt);
+          setIsUsingCachedData(true);
+          setError('');
+          cacheWriteNeededRef.current = false;
+        }
+      } catch (cacheReadError) {
+        console.error('Could not read the cached public cemetery map:', cacheReadError);
+        setCacheWarning('Offline map storage could not be read. A connection may be needed on your next visit.');
+      }
+    }
+
+    try {
+      const result = await loadPublicMaps();
+      const syncedAt = new Date().toISOString();
+      const hasNewMapVersion =
+        !loadedVersionRef.current.loaded ||
+        loadedVersionRef.current.updatedAt !== result.updatedAt;
+      const shouldCacheMaps = cacheWriteNeededRef.current || hasNewMapVersion;
+      if (hasNewMapVersion) {
+        applyMapData(result.maps, result.updatedAt);
+      }
+      setUpdatedAt(result.updatedAt);
+      setLastSyncedAt(syncedAt);
+      setIsOnline(true);
+      setIsUsingCachedData(false);
+      setError('');
+      setIsLoading(false);
+
+      if (shouldCacheMaps) {
+        try {
+          await writeCachedPublicCemeteryMaps(result.maps, result.updatedAt, syncedAt);
+          cacheWriteNeededRef.current = false;
+          setCacheWarning('');
+        } catch (cacheWriteError) {
+          cacheWriteNeededRef.current = false;
+          console.error('Could not save the public cemetery map for offline use:', cacheWriteError);
+          setCacheWarning('Could not save an offline copy. A connection may be needed on your next visit.');
+        }
+      }
+    } catch (loadError) {
+      if (loadedVersionRef.current.loaded) {
+        setIsUsingCachedData(true);
+        setError('');
+      } else {
+        setError(
+          navigator.onLine
+            ? loadError instanceof Error ? loadError.message : 'Could not load the cemetery map.'
+            : 'You are offline and no saved cemetery map is available on this device.',
+        );
+      }
+      setIsLoading(false);
+    }
+  }, [applyMapData]);
+
   useEffect(() => {
+    setIsOnline(navigator.onLine);
     void refreshMaps();
-    const timer = window.setInterval(() => void refreshMaps(), 15000);
-    window.addEventListener('focus', refreshMaps);
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) void refreshMaps();
+    }, 15000);
+    const handleFocus = () => {
+      if (navigator.onLine) void refreshMaps();
+    };
+    const handleOnline = () => {
+      setIsOnline(true);
+      setIsUsingCachedData(true);
+      cacheWriteNeededRef.current = true;
+      void refreshMaps();
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener('focus', refreshMaps);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, [refreshMaps]);
+
+  useEffect(() => {
+    if (isLoading || sharedLocationHandledRef.current) return;
+    sharedLocationHandledRef.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const mapId = params.get('map');
+    const plotId = params.get('grave');
+    if (!mapId && !plotId) return;
+
+    const sharedMap = maps.find(map => map.id === mapId && isMapPublished(map));
+    const sharedPlot = sharedMap?.plots.find(plot => plot.id === plotId);
+    if (!sharedMap || !sharedPlot) {
+      setSearchError('This shared grave location could not be found.');
+      return;
+    }
+
+    setSelectedMapId(sharedMap.id);
+    setSelectedPlotId(sharedPlot.id);
+    setSelectedPersonIndex(0);
+    setSharedLocationPlotId(sharedPlot.id);
+    setIsDetailsOpen(true);
+  }, [isLoading, maps]);
 
   useEffect(() => {
     if (isSearchOpen) searchInputRef.current?.focus();
@@ -157,7 +278,43 @@ export default function MappingPage() {
   }, [isMapPickerOpen]);
 
   const selectedMap = maps.find(map => map.id === selectedMapId) ?? null;
+  const searchQuery = searchText.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
+  const graveSuggestions = useMemo(() => {
+    if (!selectedMap || !searchQuery) return [];
+    return selectedMap.plots
+      .map((plot, index) => ({
+        plot,
+        index,
+        score: getGraveSearchMatchScore(plot, searchQuery),
+      }))
+      .filter(suggestion => Number.isFinite(suggestion.score))
+      .sort((left, right) => left.score - right.score || left.index - right.index)
+      .slice(0, 6)
+      .map(suggestion => suggestion.plot);
+  }, [searchQuery, selectedMap]);
+  const shouldShowGraveSuggestions = isSearchOpen && Boolean(searchQuery) && !searchError;
+  const currentActiveSuggestionIndex = Math.min(
+    activeSuggestionIndex,
+    Math.max(0, graveSuggestions.length - 1),
+  );
+  const isMapStale = !isOnline || isUsingCachedData;
+  const freshnessMessage = isMapStale
+    ? `${isOnline ? 'Saved map' : 'Offline'} | Information may be out of date${
+        lastSyncedAt ? ` | Last synced ${new Date(lastSyncedAt).toLocaleString()}` : ''
+      }${cacheWarning ? ` | ${cacheWarning}` : ''}`
+    : cacheWarning;
   const selectedPlot = selectedMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
+  const inquiryHref = useMemo(() => {
+    if (!selectedMap || !selectedPlot) return '/inquiries';
+    const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
+      ? `Grave ${selectedPlot.label.trim()}`
+      : selectedPlot.label;
+    const params = new URLSearchParams({
+      plot: `${selectedMap.name} · ${graveLabel}`,
+      notes: `I would like to inquire about the availability of ${graveLabel} in ${selectedMap.name}.`,
+    });
+    return `/inquiries?${params.toString()}`;
+  }, [selectedMap, selectedPlot]);
   const activePersonIndex = Math.min(
     selectedPersonIndex,
     Math.max(0, (selectedPlot?.people.length ?? 1) - 1),
@@ -171,6 +328,8 @@ export default function MappingPage() {
     setSelectedMapId(map.id);
     setSelectedPlotId(getDefaultPlotId(map) || null);
     setSelectedPersonIndex(0);
+    setSharedLocationPlotId(null);
+    setShareFeedback(null);
     setSearchError('');
     setZoom(1);
     setIsDetailsOpen(false);
@@ -178,36 +337,81 @@ export default function MappingPage() {
     mapPickerTriggerRef.current?.focus();
   };
 
+  const selectGraveSuggestion = (plot: PublicGravePlot) => {
+    const matchedPersonIndex = plot.people.findIndex(person =>
+      person.name.toLocaleLowerCase().includes(searchQuery),
+    );
+    setSelectedPlotId(plot.id);
+    setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
+    setSharedLocationPlotId(null);
+    setShareFeedback(null);
+    setIsDetailsOpen(true);
+    setSearchError('');
+    setIsSearchOpen(false);
+  };
+
   const searchGraves = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const query = searchText.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
-    if (!query) {
+    if (!searchQuery) {
       setSearchError('Enter a grave number or resident name to search.');
       return;
     }
 
-    const match = selectedMap?.plots.find(plot =>
-        plot.label.toLocaleLowerCase().includes(query) ||
-        plot.id.toLocaleLowerCase().includes(query) ||
-        plot.people.some(person => person.name.toLocaleLowerCase().includes(query)),
-      );
-
+    const match = graveSuggestions[0];
     if (!match) {
       setSearchError('No graves match your search.');
       return;
     }
-    const matchedPersonIndex = match.people.findIndex(person =>
-      person.name.toLocaleLowerCase().includes(query),
-    );
-    setSelectedPlotId(match.id);
-    setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
-    setSearchError('');
-    setIsSearchOpen(false);
+    selectGraveSuggestion(match);
+  };
+
+  const shareSelectedGrave = async () => {
+    if (!selectedMap || !selectedPlot) return;
+
+    const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
+      ? `Grave ${selectedPlot.label.trim()}`
+      : selectedPlot.label;
+    const shareUrl = new URL(window.location.href);
+    shareUrl.searchParams.delete('locate');
+    shareUrl.searchParams.set('map', selectedMap.id);
+    shareUrl.searchParams.set('grave', selectedPlot.id);
+    setShareFeedback(null);
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${graveLabel} · ${selectedMap.name}`,
+          text: `View this grave location on the ${selectedMap.name} map.`,
+          url: shareUrl.toString(),
+        });
+        setShareFeedback({ type: 'success', message: 'Grave location shared.' });
+        return;
+      }
+
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl.toString());
+        setShareFeedback({ type: 'success', message: 'Grave location link copied.' });
+        return;
+      }
+
+      setShareFeedback({
+        type: 'error',
+        message: 'Sharing is not available in this browser.',
+      });
+    } catch (shareError) {
+      if (shareError instanceof Error && shareError.name === 'AbortError') return;
+      setShareFeedback({
+        type: 'error',
+        message: 'Could not share the grave location. Please try again.',
+      });
+    }
   };
 
   const selectPlot = useCallback((plot: PublicGravePlot) => {
     setSelectedPlotId(plot.id);
     setSelectedPersonIndex(0);
+    setSharedLocationPlotId(null);
+    setShareFeedback(null);
   }, []);
 
   return (
@@ -250,106 +454,192 @@ export default function MappingPage() {
                 map={selectedMap}
                 selectedPlotId={selectedPlotId}
                 visiblePlotIds={visiblePlotIds}
-                isRouteGuideVisible={isRouteGuideVisible}
+                focusPlotId={sharedLocationPlotId}
+                isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen}
                 zoom={zoom}
                 onZoomChange={setZoom}
                 onSelectPlot={selectPlot}
+                onCloseRouteGuide={() => setIsRouteGuideVisible(false)}
               />
-              <div
-                className={styles.mapSearchOverlay}
-                data-map-control="true"
-                onPointerDown={event => event.stopPropagation()}
-              >
-                <form
-                  ref={searchFormRef}
-                  className={`${styles.mapSearch} ${isSearchOpen ? styles.mapSearchOpen : ''}`}
-                  onSubmit={searchGraves}
-                  onKeyDown={event => {
-                    if (event.key === 'Escape') {
-                      setIsSearchOpen(false);
-                      setSearchError('');
-                    }
-                  }}
-                  role="search"
+              {!isDetailsOpen && (
+                <div
+                  className={styles.mapSearchOverlay}
+                  data-map-control="true"
+                  onPointerDown={event => event.stopPropagation()}
                 >
-                  {isSearchOpen && (
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      value={searchText}
-                      onChange={event => {
-                        setSearchText(event.target.value);
+                  <form
+                    ref={searchFormRef}
+                    className={`${styles.mapSearch} ${isSearchOpen ? styles.mapSearchOpen : ''}`}
+                    onSubmit={searchGraves}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape') {
+                        setIsSearchOpen(false);
                         setSearchError('');
-                      }}
-                      placeholder="Search grave number or name"
-                      aria-label="Search grave number or name"
-                    />
-                  )}
-                  {isSearchOpen && searchText && (
-                    <button
-                      type="button"
-                      className={styles.clearSearch}
-                      onClick={() => {
-                        setSearchText('');
-                        setSearchError('');
-                        searchInputRef.current?.focus();
-                      }}
-                      aria-label="Clear search"
-                    >
-                      ×
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={styles.findButton}
-                    onClick={() => {
-                      if (isSearchOpen && searchText.trim()) {
-                        searchFormRef.current?.requestSubmit();
                         return;
                       }
-                      setIsSearchOpen(open => !open);
-                      setSearchError('');
+                      if (event.target !== searchInputRef.current) return;
+                      if (event.key === 'ArrowDown' && graveSuggestions.length > 0) {
+                        event.preventDefault();
+                        setActiveSuggestionIndex(index => (index + 1) % graveSuggestions.length);
+                      } else if (event.key === 'ArrowUp' && graveSuggestions.length > 0) {
+                        event.preventDefault();
+                        setActiveSuggestionIndex(index =>
+                          (index - 1 + graveSuggestions.length) % graveSuggestions.length,
+                        );
+                      } else if (event.key === 'Enter' && graveSuggestions.length > 0) {
+                        const activeSuggestion =
+                          graveSuggestions[currentActiveSuggestionIndex] ?? graveSuggestions[0];
+                        if (activeSuggestion) {
+                          event.preventDefault();
+                          selectGraveSuggestion(activeSuggestion);
+                        }
+                      }
                     }}
-                    aria-label={
-                      isSearchOpen
-                        ? searchText.trim() ? 'Search graves' : 'Close grave search'
-                        : 'Open grave search'
-                    }
-                    aria-expanded={isSearchOpen}
-                    title={
-                      isSearchOpen
-                        ? searchText.trim() ? 'Search graves' : 'Close grave search'
-                        : 'Search graves'
-                    }
+                    role="search"
                   >
-                    <svg className={styles.searchIcon} aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                      <circle cx="8.75" cy="8.75" r="5.75" />
-                      <path d="m13 13 4 4" />
+                    {isSearchOpen && (
+                      <input
+                        ref={searchInputRef}
+                        type="search"
+                        value={searchText}
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={shouldShowGraveSuggestions && graveSuggestions.length > 0}
+                        aria-controls={
+                          shouldShowGraveSuggestions && graveSuggestions.length > 0
+                            ? searchSuggestionsId
+                            : undefined
+                        }
+                        aria-activedescendant={
+                          shouldShowGraveSuggestions && graveSuggestions.length > 0
+                            ? `${searchSuggestionsId}-option-${currentActiveSuggestionIndex}`
+                            : undefined
+                        }
+                        onChange={event => {
+                          setSearchText(event.target.value);
+                          setSearchError('');
+                          setActiveSuggestionIndex(0);
+                        }}
+                        placeholder="Search grave number or name"
+                        aria-label="Search grave number or name"
+                      />
+                    )}
+                    {isSearchOpen && searchText && (
+                      <button
+                        type="button"
+                        className={styles.clearSearch}
+                        onClick={() => {
+                          setSearchText('');
+                          setSearchError('');
+                          setActiveSuggestionIndex(0);
+                          searchInputRef.current?.focus();
+                        }}
+                        aria-label="Clear search"
+                      >
+                        ×
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={styles.findButton}
+                      onClick={() => {
+                        if (isSearchOpen && searchText.trim()) {
+                          searchFormRef.current?.requestSubmit();
+                          return;
+                        }
+                        setIsSearchOpen(open => !open);
+                        setSearchError('');
+                      }}
+                      aria-label={
+                        isSearchOpen
+                          ? searchText.trim() ? 'Search graves' : 'Close grave search'
+                          : 'Open grave search'
+                      }
+                      aria-expanded={isSearchOpen}
+                      title={
+                        isSearchOpen
+                          ? searchText.trim() ? 'Search graves' : 'Close grave search'
+                          : 'Search graves'
+                      }
+                    >
+                      <svg className={styles.searchIcon} aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                        <circle cx="8.75" cy="8.75" r="5.75" />
+                        <path d="m13 13 4 4" />
+                      </svg>
+                    </button>
+                    {shouldShowGraveSuggestions && (
+                      graveSuggestions.length > 0 ? (
+                        <div
+                          id={searchSuggestionsId}
+                          className={styles.graveSearchSuggestions}
+                          role="listbox"
+                          aria-label="Matching graves"
+                        >
+                          {graveSuggestions.map((plot, index) => {
+                            const matchingPeople = plot.people.filter(person =>
+                              person.name.toLocaleLowerCase().includes(searchQuery),
+                            );
+                            const displayedPeople = (matchingPeople.length > 0
+                              ? matchingPeople
+                              : plot.people
+                            ).map(person => person.name).filter(Boolean);
+                            return (
+                              <button
+                                key={plot.id}
+                                id={`${searchSuggestionsId}-option-${index}`}
+                                type="button"
+                                role="option"
+                                tabIndex={-1}
+                                aria-selected={index === currentActiveSuggestionIndex}
+                                className={styles.graveSearchSuggestion}
+                                onClick={() => selectGraveSuggestion(plot)}
+                              >
+                                <span className={styles.graveSearchSuggestionLabel}>
+                                  {plot.label || 'Unlabeled grave'}
+                                </span>
+                                <span className={styles.graveSearchSuggestionName}>
+                                  {displayedPeople.join(', ') || 'No resident name recorded'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className={styles.graveSearchNoResults} role="status">
+                            No matching graves found.
+                        </div>
+                      )
+                    )}
+                  </form>
+                  <button
+                    type="button"
+                    className={styles.routeToggleButton}
+                    aria-label={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
+                    aria-pressed={isRouteGuideVisible}
+                    title={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
+                    onClick={() => setIsRouteGuideVisible(visible => !visible)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                      <path d="m1.5 22.5 4.2-13h8.1l4.2 13h-16.5Z" fill="currentColor" stroke="none" />
+                      <path d="m8.1 11.2-.5 1.6m-.7 2.1-.5 1.6m-.7 2.1-.4 1.2m5.9-8.6.1 1.7m.1 2.1.1 1.7m.1 2.1.1 1.2" stroke="#17130a" strokeLinecap="round" strokeWidth="1.2" />
+                      <path d="M16 1.2a5.2 5.2 0 0 0-5.2 5.2c0 3.8 5.2 9.2 5.2 9.2s5.2-5.4 5.2-9.2A5.2 5.2 0 0 0 16 1.2Z" fill="currentColor" stroke="#17130a" strokeWidth="1.2" />
+                      <circle cx="16" cy="6.4" r="2.4" fill="#17130a" stroke="none" />
+                      <circle cx="16" cy="6.4" r="1.2" fill="currentColor" stroke="none" />
                     </svg>
                   </button>
-                </form>
-                <button
-                  type="button"
-                  className={styles.routeToggleButton}
-                  aria-label={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
-                  aria-pressed={isRouteGuideVisible}
-                  title={isRouteGuideVisible ? 'Hide walking route' : 'Show walking route'}
-                  onClick={() => setIsRouteGuideVisible(visible => !visible)}
-                >
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                    <circle cx="6" cy="19" r="2" />
-                    <circle cx="18" cy="5" r="2" />
-                    <path d="M8 19h5a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h5" />
-                  </svg>
-                </button>
-                {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
-              </div>
+                  {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
+                </div>
+              )}
 
               {selectedPlot && !isDetailsOpen && (
                 <button
                   type="button"
                   className={styles.openDetailsButton}
-                  onClick={() => setIsDetailsOpen(true)}
+                  onClick={() => {
+                    setIsSearchOpen(false);
+                    setSearchError('');
+                    setIsDetailsOpen(true);
+                  }}
                   aria-label={`View details for ${
                     /^\d+$/.test(selectedPlot.label.trim())
                       ? `Grave ${selectedPlot.label.trim()}`
@@ -373,6 +663,11 @@ export default function MappingPage() {
 
             <footer className={styles.mapFooter}>
               <span><i className={styles.selectedLegendDot} /> Selected location</span>
+              {freshnessMessage && (
+                <span className={styles.mapFreshnessNotice} role="status">
+                  {freshnessMessage}
+                </span>
+              )}
             </footer>
           </section>
 
@@ -391,6 +686,36 @@ export default function MappingPage() {
             >
               ×
             </button>
+            {selectedPlot && (
+              <div className={styles.shareGraveActions}>
+                <button
+                  type="button"
+                  className={styles.shareGraveButton}
+                  onClick={() => void shareSelectedGrave()}
+                  aria-label={`Share location for ${
+                    /^\d+$/.test(selectedPlot.label.trim())
+                      ? `Grave ${selectedPlot.label.trim()}`
+                      : selectedPlot.label
+                  }`}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <circle cx="15" cy="4" r="2.25" />
+                    <circle cx="5" cy="10" r="2.25" />
+                    <circle cx="15" cy="16" r="2.25" />
+                    <path d="m7 9 5.8-4M7 11l5.8 4" />
+                  </svg>
+                  Share location
+                </button>
+                {shareFeedback && (
+                  <p
+                    className={`${styles.shareGraveFeedback} ${shareFeedback.type === 'error' ? styles.shareGraveFeedbackError : ''}`}
+                    role={shareFeedback.type === 'error' ? 'alert' : 'status'}
+                  >
+                    {shareFeedback.message}
+                  </p>
+                )}
+              </div>
+            )}
             {selectedPlot ? (
               <>
                 <div className={styles.peopleList}>
@@ -441,11 +766,56 @@ export default function MappingPage() {
                     </article>
                     ) : null
                   )) : (
-                    <p className={styles.emptyPeople}>
-                      No resident details are recorded for this grave.
-                    </p>
+                    <section
+                      className={styles.availabilityCard}
+                      data-status={selectedPlot.status}
+                      aria-label={`Grave ${selectedPlot.label} status`}
+                    >
+                      <div className={styles.availabilityHeader}>
+                        <span className={styles.availabilityIcon} aria-hidden="true">
+                          {selectedPlot.status === 'available' ? '✓' : selectedPlot.status === 'reserved' ? '!' : '—'}
+                        </span>
+                        <div>
+                          <span className={styles.availabilityEyebrow}>
+                            {selectedPlot.status === 'available'
+                              ? 'AVAILABLE'
+                              : selectedPlot.status === 'reserved'
+                                ? 'RESERVED'
+                                : 'TEMPORARILY UNAVAILABLE'}
+                          </span>
+                          <h2>
+                            {selectedPlot.status === 'available'
+                              ? 'This grave is available'
+                              : selectedPlot.status === 'reserved'
+                                ? 'This grave is reserved'
+                                : 'This grave is under maintenance'}
+                          </h2>
+                        </div>
+                      </div>
+                      <p className={styles.availabilityDescription}>
+                        {selectedPlot.status === 'available'
+                          ? 'No resident is currently recorded here. Contact the cemetery office to ask about availability and next steps.'
+                          : selectedPlot.status === 'reserved'
+                            ? 'No resident is currently recorded here, but this grave is reserved. Contact the cemetery office to confirm its status.'
+                            : 'No resident is currently recorded here, and this grave is marked for maintenance.'}
+                      </p>
+                      <Link
+                        href={inquiryHref}
+                        className={styles.inquireGraveButton}
+                        aria-label={`Inquire about ${selectedPlot.label} in ${selectedMap?.name ?? 'the cemetery'}`}
+                      >
+                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="M3 4.5h14v9H9l-4.5 3v-3H3v-9Z" />
+                          <path d="M6.5 8h7M6.5 10.5h4" />
+                        </svg>
+                        Inquire about this grave
+                      </Link>
+                      <p className={styles.availabilityFootnote}>
+                        The inquiry form will include this map and grave number.
+                      </p>
+                    </section>
                   )}
-                  {(selectedPlot.people.length > 1 || isDetailsOpen) && (
+                  {selectedPlot.people.length > 1 && (
                     <nav className={styles.personPagination} aria-label="Grave resident details">
                     {selectedPlot.people.length > 1 && (
                       <>
@@ -478,10 +848,12 @@ export default function MappingPage() {
               <p className={styles.emptyPeople}>Select a grave on the map or search by grave number or resident name.</p>
             )}
             <div className={styles.panelConnection}>
-              <i />
-              {updatedAt
-                ? `Connected · updated ${new Date(updatedAt).toLocaleString()}`
-                : 'Connected to admin map'}
+              <i className={isMapStale ? styles.panelConnectionOfflineDot : undefined} />
+              {isMapStale
+                ? freshnessMessage
+                : updatedAt
+                  ? `Connected · updated ${new Date(updatedAt).toLocaleString()}`
+                  : 'Connected to admin map'}
             </div>
           </aside>
         </div>

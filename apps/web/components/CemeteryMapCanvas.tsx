@@ -8,7 +8,6 @@ interface CemeteryMapCanvasProps {
 	map: PublicCemeteryMap;
 	mapWidth: number;
 	mapHeight: number;
-	selectedPlotId: string | null;
 	visiblePlotIds: Set<string>;
 }
 
@@ -16,7 +15,6 @@ export default function CemeteryMapCanvas({
 	map,
 	mapWidth,
 	mapHeight,
-	selectedPlotId,
 	visiblePlotIds,
 }: CemeteryMapCanvasProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -64,6 +62,36 @@ export default function CemeteryMapCanvas({
 			context.beginPath();
 			context.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
 			context.fill();
+		}
+
+		for (const section of map.sections ?? []) {
+			context.save();
+			context.fillStyle = 'rgba(236, 239, 215, 0.09)';
+			context.strokeStyle = 'rgba(48, 78, 57, 0.58)';
+			context.lineWidth = 1.5;
+			context.setLineDash([10, 7]);
+			context.fillRect(section.x, section.y, section.width, section.height);
+			context.strokeRect(section.x, section.y, section.width, section.height);
+			context.setLineDash([]);
+			context.fillStyle = 'rgba(238, 239, 220, 0.92)';
+			context.strokeStyle = 'rgba(48, 78, 57, 0.38)';
+			context.lineWidth = 1;
+			context.font = '700 12px Arial, sans-serif';
+			context.textAlign = 'center';
+			context.textBaseline = 'middle';
+			const labelWidth = Math.min(section.width - 12, context.measureText(section.name).width + 14);
+			const labelX = section.x + section.width / 2;
+			const labelY = section.y;
+			context.fillRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
+			context.strokeRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
+			context.fillStyle = '#26372a';
+			context.fillText(
+				section.name.length > 22 ? `${section.name.slice(0, 21)}…` : section.name,
+				labelX,
+				labelY,
+				labelWidth - 14,
+			);
+			context.restore();
 		}
 
 		for (const road of map.roads) {
@@ -152,14 +180,9 @@ export default function CemeteryMapCanvas({
 			}
 			context.fillStyle = plotGradient;
 			context.fillRect(-position.width / 2, -position.height / 2, position.width, position.height);
-			context.strokeStyle = plot.id === selectedPlotId ? '#70551b' : '#777a72';
-			context.lineWidth = plot.id === selectedPlotId ? 2 : 1;
+			context.strokeStyle = '#777a72';
+			context.lineWidth = 1;
 			context.strokeRect(-position.width / 2, -position.height / 2, position.width, position.height);
-			if (plot.id === selectedPlotId) {
-				context.strokeStyle = 'rgba(245, 208, 99, 0.9)';
-				context.lineWidth = 3;
-				context.strokeRect(-position.width / 2 - 2, -position.height / 2 - 2, position.width + 4, position.height + 4);
-			}
 			context.restore();
 		}
 
@@ -167,7 +190,7 @@ export default function CemeteryMapCanvas({
 			canvas.width = 0;
 			canvas.height = 0;
 		};
-	}, [map, mapHeight, mapWidth, selectedPlotId, visiblePlotIds]);
+	}, [map, mapHeight, mapWidth, visiblePlotIds]);
 
 	return (
 		<canvas

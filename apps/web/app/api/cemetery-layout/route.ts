@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   getDefaultCemeteryRoads,
   isCemeteryMaps,
+  normalizeLegacyCemeteryLandmarks,
   type PublicCemeteryMap,
 } from '../../../lib/cemetery-map';
 import { prisma } from '../../../lib/prisma';
@@ -24,17 +25,20 @@ export async function GET() {
       );
     }
 
-    if (!isCemeteryMaps(state.draftData)) {
+    const mapsData = normalizeLegacyCemeteryLandmarks(state.draftData);
+    if (!isCemeteryMaps(mapsData)) {
       throw new Error('Stored cemetery map data has an unexpected format.');
     }
 
-    const maps: PublicCemeteryMap[] = state.draftData.map(map => ({
+    const maps: PublicCemeteryMap[] = mapsData.map(map => ({
       id: map.id,
       name: map.name,
       publicationStatus: map.publicationStatus ?? 'published',
       occupiedPlotCount: map.plots.filter(plot => (plot.people?.length ?? 0) > 0).length,
       ground: map.ground,
       roads: map.roads ?? getDefaultCemeteryRoads(),
+      landmarks: map.landmarks ?? [],
+      sections: map.sections ?? [],
       plots: map.plots.map(plot => ({
         id: plot.id,
         label: plot.label,
