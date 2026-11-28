@@ -78,6 +78,60 @@ export interface CemeterySection {
   y: number;
   width: number;
   height: number;
+  gridLabels?: string[] | Record<string, string>;
+}
+
+export const CEMETERY_SECTION_GRID_ROWS = 4;
+export const CEMETERY_SECTION_GRID_COLUMNS = 4;
+export const CEMETERY_SECTION_GRID_CELL_WIDTH = 35;
+export const CEMETERY_SECTION_GRID_CELL_HEIGHT = 55;
+
+export function getDefaultSectionGridLabels(
+  sectionIndex: number,
+  columnCount = CEMETERY_SECTION_GRID_COLUMNS,
+  rowCount = CEMETERY_SECTION_GRID_ROWS,
+): string[] {
+  let sectionNumber = Math.max(0, Math.floor(sectionIndex)) + 1;
+  let prefix = '';
+  while (sectionNumber > 0) {
+    const letterIndex = (sectionNumber - 1) % 26;
+    prefix = String.fromCharCode(65 + letterIndex) + prefix;
+    sectionNumber = Math.floor((sectionNumber - 1) / 26);
+  }
+
+  return Array.from(
+    { length: columnCount * rowCount },
+    (_, index) => `${prefix}${index + 1}`,
+  );
+}
+
+export function getCemeterySectionGridCellLabel(
+  section: CemeterySection,
+  sectionIndex: number,
+  row: number,
+  column: number,
+  columnCount: number,
+  rowCount: number,
+): string {
+  const index = row * columnCount + column;
+  const defaultLabel = getDefaultSectionGridLabels(
+    sectionIndex,
+    columnCount,
+    rowCount,
+  )[index] ?? '';
+
+  if (Array.isArray(section.gridLabels)) {
+    const legacyIndex = row * CEMETERY_SECTION_GRID_COLUMNS + column;
+    if (
+      row >= CEMETERY_SECTION_GRID_ROWS ||
+      column >= CEMETERY_SECTION_GRID_COLUMNS
+    ) return defaultLabel;
+    const legacyLabel = section.gridLabels[legacyIndex];
+    const legacyDefault = getDefaultSectionGridLabels(sectionIndex)[legacyIndex];
+    return legacyLabel && legacyLabel !== legacyDefault ? legacyLabel : defaultLabel;
+  }
+
+  return section.gridLabels?.[`${row}:${column}`] ?? defaultLabel;
 }
 
 export function normalizeLegacyCemeteryLandmarks(value: unknown): unknown {
@@ -286,6 +340,25 @@ function isCemeteryLandmark(value: unknown): value is CemeteryLandmark {
 function isCemeterySection(value: unknown): value is CemeterySection {
   if (!value || typeof value !== 'object') return false;
   const section = value as Record<string, unknown>;
+  const isValidGridLabels = (labels: unknown): boolean => {
+    const isLabel = (label: unknown) =>
+      typeof label === 'string' && label.trim().length > 0 && label.length <= 40;
+    if (Array.isArray(labels)) {
+      return labels.length === CEMETERY_SECTION_GRID_ROWS * CEMETERY_SECTION_GRID_COLUMNS &&
+        labels.every(isLabel);
+    }
+    if (!labels || typeof labels !== 'object') return false;
+    const entries = Object.entries(labels);
+    return entries.length <= 10000 && entries.every(([key, label]) => {
+      const coordinates = /^(\d{1,3}):(\d{1,3})$/.exec(key);
+      return Boolean(
+        coordinates &&
+        Number(coordinates[1]) < 120 &&
+        Number(coordinates[2]) < 75 &&
+        isLabel(label),
+      );
+    });
+  };
   return (
     typeof section.id === 'string' &&
     section.id.length > 0 &&
@@ -308,7 +381,9 @@ function isCemeterySection(value: unknown): value is CemeterySection {
     typeof section.height === 'number' &&
     Number.isFinite(section.height) &&
     section.height >= 40 &&
-    section.height <= 4000
+    section.height <= 4000 &&
+    (section.gridLabels === undefined ||
+      isValidGridLabels(section.gridLabels))
   );
 }
 

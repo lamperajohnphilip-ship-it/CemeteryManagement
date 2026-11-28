@@ -187,22 +187,40 @@
 
 .sectionLayer {
   position: absolute;
-  z-index: 800;
+  z-index: 10000;
   inset: 0;
   pointer-events: none;
+}
+
+.sectionLayerGridHidden {
+  z-index: 0;
 }
 
 .sectionMarker {
   position: absolute;
   display: block;
-  border: 1px dashed rgba(44, 74, 52, 0.58);
-  background: rgba(224, 232, 197, 0.12);
+  border: 2px dotted rgba(255, 255, 255, 0.9);
+  background: rgba(224, 240, 205, 0.045);
+  box-shadow:
+    inset 0 0 0 1px rgba(244, 250, 230, 0.66),
+    0 0 0 1px rgba(18, 38, 24, 0.34);
   padding: 0;
   color: #26372a;
   cursor: move;
   pointer-events: none;
   text-align: center;
   box-sizing: border-box;
+}
+
+.sectionMarkerGridVisible {
+  border-style: solid;
+  border-color: rgba(30, 75, 46, 0.88);
+}
+
+.sectionMarkerCanvasBoundary {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 
 .sectionResizeHandle {
@@ -246,19 +264,98 @@
   left: 50%;
   top: 0;
   max-width: calc(100% - 36px);
-  transform: translate(-50%, -50%);
-  border: 1px solid rgba(44, 74, 52, 0.52);
-  background: #eef0dc;
-  box-shadow: 0 2px 5px rgba(45, 57, 41, 0.22);
-  padding: 4px 9px;
-  color: #26372a;
+  transform: translateX(-50%);
+  border: 1px solid rgba(238, 210, 125, 0.94);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1d5038, #173b2d);
+  box-shadow: 0 2px 7px rgba(16, 29, 19, 0.48);
+  padding: 5px 12px;
+  color: #fff9e8;
   font: 800 clamp(9px, 1.05vw, 13px) 'Jost', Arial, sans-serif;
-  letter-spacing: 0.025em;
+  letter-spacing: 0.07em;
   line-height: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-transform: uppercase;
   pointer-events: auto;
+}
+
+.sectionGrid {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: grid;
+  border: 1px solid rgba(38, 55, 42, 0.62);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.sectionGridCell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  border-right: 1px solid rgba(27, 57, 37, 0.68);
+  border-bottom: 1px solid rgba(27, 57, 37, 0.68);
+}
+
+.sectionGridCellLastColumn {
+  border-right: 0;
+}
+
+.sectionGridCellLastRow {
+  border-bottom: 0;
+}
+
+.sectionGridCellLabel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: calc(100% - 4px);
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  padding: 1px 2px;
+  color: #fff;
+  font: 800 clamp(7px, 0.72vw, 10px) 'Jost', Arial, sans-serif;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #17261a, 1px 0 2px #17261a, 0 -1px 2px #17261a, -1px 0 2px #17261a;
+  pointer-events: none;
+}
+
+@container (max-width: 27px) {
+  .sectionGridCellLabel {
+    display: none;
+  }
+}
+
+@container (max-height: 24px) {
+  .sectionGridCellLabel {
+    display: none;
+  }
+}
+
+.sectionGridCellLabelEditable {
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.sectionGridCellLabelEditable:hover,
+.sectionGridCellLabelSelected {
+  border: 1px solid rgba(35, 57, 35, 0.72);
+  background: #e4c45c;
+  box-shadow: 0 1px 4px rgba(25, 33, 22, 0.42);
+  color: #24352a;
+  text-shadow: none;
+}
+
+.sectionGridCellLabelEditable:focus-visible {
+  outline: 2px solid #fff5c8;
+  outline-offset: 2px;
 }
 
 .sectionMarker span.sectionResizeHandle {
@@ -266,9 +363,15 @@
 }
 
 .sectionMarkerSelected {
-  border: 2px solid #d8b84f;
-  background: rgba(216, 184, 79, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(56, 74, 48, 0.35);
+  background: rgba(240, 200, 79, 0.075);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 242, 188, 0.84),
+    0 0 0 2px rgba(72, 53, 12, 0.52),
+    0 0 14px rgba(240, 200, 79, 0.38);
+}
+
+.sectionMarkerGridVisible.sectionMarkerSelected {
+  border-color: #f0c84f;
 }
 
 .sectionMarker:focus-visible {
@@ -708,10 +811,11 @@
 
 .mapControls {
   position: absolute;
-  top: 14px;
+  z-index: 10010;
+  top: 54px;
   right: 14px;
   display: flex;
-  width: 42px;
+  width: max-content;
   flex-direction: column;
   align-items: center;
   overflow: hidden;
@@ -1722,6 +1826,30 @@
   font: 400 1.65rem/1 Arial, sans-serif;
 }
 
+.controlButton svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.mapControls .gridVisibilityButton {
+  display: flex;
+  width: auto;
+  min-width: 104px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  font: 700 0.72rem/1 'Jost', Arial, sans-serif;
+  white-space: nowrap;
+}
+
+.gridVisibilityButton svg {
+  flex: none;
+}
+
 .controlButton:hover {
   background: #edf0e7;
   color: #20291d;
@@ -1827,7 +1955,7 @@
   }
 
   .mapControls {
-    top: 10px;
+    top: 50px;
     right: 10px;
   }
 }
@@ -1906,9 +2034,9 @@
   }
 
   .mapControls {
-    top: 8px;
+    top: 48px;
     right: 8px;
-    width: 36px;
+    width: max-content;
   }
 
   .controlButton,

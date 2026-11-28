@@ -73,6 +73,7 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
         y: section.y,
         width: section.width,
         height: section.height,
+        ...(section.gridLabels === undefined ? {} : { gridLabels: section.gridLabels }),
       })),
       plots: map.plots.map(
         (plot): Prisma.InputJsonValue => ({

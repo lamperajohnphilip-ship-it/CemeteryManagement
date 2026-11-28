@@ -9,6 +9,7 @@ interface CemeteryMapCanvasProps {
 	mapWidth: number;
 	mapHeight: number;
 	visiblePlotIds: Set<string>;
+	isSectionGridVisible: boolean;
 }
 
 export default function CemeteryMapCanvas({
@@ -16,6 +17,7 @@ export default function CemeteryMapCanvas({
 	mapWidth,
 	mapHeight,
 	visiblePlotIds,
+	isSectionGridVisible,
 }: CemeteryMapCanvasProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -64,33 +66,15 @@ export default function CemeteryMapCanvas({
 			context.fill();
 		}
 
-		for (const section of map.sections ?? []) {
+		if (!isSectionGridVisible) {
 			context.save();
-			context.fillStyle = 'rgba(236, 239, 215, 0.09)';
-			context.strokeStyle = 'rgba(48, 78, 57, 0.58)';
-			context.lineWidth = 1.5;
-			context.setLineDash([10, 7]);
-			context.fillRect(section.x, section.y, section.width, section.height);
-			context.strokeRect(section.x, section.y, section.width, section.height);
-			context.setLineDash([]);
-			context.fillStyle = 'rgba(238, 239, 220, 0.92)';
-			context.strokeStyle = 'rgba(48, 78, 57, 0.38)';
-			context.lineWidth = 1;
-			context.font = '700 12px Arial, sans-serif';
-			context.textAlign = 'center';
-			context.textBaseline = 'middle';
-			const labelWidth = Math.min(section.width - 12, context.measureText(section.name).width + 14);
-			const labelX = section.x + section.width / 2;
-			const labelY = section.y;
-			context.fillRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
-			context.strokeRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
-			context.fillStyle = '#26372a';
-			context.fillText(
-				section.name.length > 22 ? `${section.name.slice(0, 21)}…` : section.name,
-				labelX,
-				labelY,
-				labelWidth - 14,
-			);
+			context.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+			context.lineWidth = 2;
+			context.lineCap = 'round';
+			context.setLineDash([1, 4]);
+			for (const section of map.sections ?? []) {
+				context.strokeRect(section.x, section.y, section.width, section.height);
+			}
 			context.restore();
 		}
 
@@ -190,7 +174,7 @@ export default function CemeteryMapCanvas({
 			canvas.width = 0;
 			canvas.height = 0;
 		};
-	}, [map, mapHeight, mapWidth, visiblePlotIds]);
+	}, [isSectionGridVisible, map, mapHeight, mapWidth, visiblePlotIds]);
 
 	return (
 		<canvas

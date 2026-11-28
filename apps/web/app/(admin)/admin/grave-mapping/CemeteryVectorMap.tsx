@@ -17,8 +17,13 @@ import type {
   GravePlotStatus,
 } from '../../../../lib/cemetery-map';
 import {
+  CEMETERY_SECTION_GRID_CELL_HEIGHT,
+  CEMETERY_SECTION_GRID_CELL_WIDTH,
+  CEMETERY_SECTION_GRID_COLUMNS,
   CEMETERY_LANDMARK_TYPES,
   CEMETERY_LANDMARK_TYPE_LABELS,
+  getCemeterySectionGridCellLabel,
+  getDefaultSectionGridLabels,
 } from '../../../../lib/cemetery-map';
 import CemeteryLandmarkIcon from '../../../../components/CemeteryLandmarkIcon';
 
@@ -349,6 +354,8 @@ export default function CemeteryVectorMap({
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [sectionNameDraft, setSectionNameDraft] = useState('');
+  const [selectedGridCellKey, setSelectedGridCellKey] = useState<string | null>(null);
+  const [gridLabelDraft, setGridLabelDraft] = useState('');
   const [previewLandmarks, setPreviewLandmarks] = useState<CemeteryLandmark[] | null>(null);
   const [previewSections, setPreviewSections] = useState<CemeterySection[] | null>(null);
   const [landmarkNameDraft, setLandmarkNameDraft] = useState('');
@@ -364,6 +371,7 @@ export default function CemeteryVectorMap({
     width: mapWidth,
     height: mapHeight,
   });
+  const [isSectionGridVisible, setIsSectionGridVisible] = useState(false);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -743,12 +751,85 @@ export default function CemeteryVectorMap({
   const selectedRoad = roads.find(road => road.id === selectedRoadId);
   const selectedLandmark = landmarks.find(landmark => landmark.id === selectedLandmarkId);
   const selectedSection = sections.find(section => section.id === selectedSectionId);
+  const selectedSectionIndex = selectedSection
+    ? sections.findIndex(section => section.id === selectedSection.id)
+    : -1;
+  const selectedGridCoordinates = selectedGridCellKey?.split(':').map(Number);
+  const selectedGridRow = selectedGridCoordinates?.[0];
+  const selectedGridColumn = selectedGridCoordinates?.[1];
+  const selectedGridColumns = selectedSection
+    ? Math.floor(selectedSection.width / CEMETERY_SECTION_GRID_CELL_WIDTH)
+    : 0;
+  const selectedGridRows = selectedSection
+    ? Math.floor(selectedSection.height / CEMETERY_SECTION_GRID_CELL_HEIGHT)
+    : 0;
+  const selectedGridLabel =
+    selectedSection &&
+    selectedGridRow !== undefined &&
+    selectedGridColumn !== undefined &&
+    selectedGridRow < selectedGridRows &&
+    selectedGridColumn < selectedGridColumns
+      ? getCemeterySectionGridCellLabel(
+          selectedSection,
+          selectedSectionIndex,
+          selectedGridRow,
+          selectedGridColumn,
+          selectedGridColumns,
+          selectedGridRows,
+        )
+      : '';
   useEffect(() => {
     setLandmarkNameDraft(selectedLandmark?.name ?? '');
   }, [selectedLandmark?.id, selectedLandmark?.name]);
   useEffect(() => {
     setSectionNameDraft(selectedSection?.name ?? '');
   }, [selectedSection?.id, selectedSection?.name]);
+  useEffect(() => {
+    setGridLabelDraft(selectedGridLabel);
+  }, [selectedGridLabel, selectedGridCellKey, selectedSection?.id]);
+  const commitGridLabel = () => {
+    if (
+      !selectedSection ||
+      selectedGridCellKey === null ||
+      selectedGridRow === undefined ||
+      selectedGridColumn === undefined ||
+      !selectedGridLabel
+    ) return;
+    const label = gridLabelDraft.trim();
+    if (!label) {
+      setGridLabelDraft(selectedGridLabel);
+      return;
+    }
+    if (label === selectedGridLabel) return;
+    const gridLabels: Record<string, string> = {};
+    if (Array.isArray(selectedSection.gridLabels)) {
+      const legacyDefaults = getDefaultSectionGridLabels(selectedSectionIndex);
+      selectedSection.gridLabels.forEach((currentLabel, index) => {
+        if (currentLabel !== legacyDefaults[index]) {
+          gridLabels[
+            `${Math.floor(index / CEMETERY_SECTION_GRID_COLUMNS)}:${index % CEMETERY_SECTION_GRID_COLUMNS}`
+          ] = currentLabel;
+        }
+      });
+    } else if (selectedSection.gridLabels) {
+      Object.assign(gridLabels, selectedSection.gridLabels);
+    }
+
+    const labelKey = `${selectedGridRow}:${selectedGridColumn}`;
+    const currentDefaultLabel = getDefaultSectionGridLabels(
+      selectedSectionIndex,
+      selectedGridColumns,
+      selectedGridRows,
+    )[selectedGridRow * selectedGridColumns + selectedGridColumn];
+    if (label === currentDefaultLabel) {
+      delete gridLabels[labelKey];
+    } else {
+      gridLabels[labelKey] = label;
+    }
+    onSectionsChange(sections.map(section =>
+      section.id === selectedSection.id ? { ...section, gridLabels } : section,
+    ));
+  };
   const selectedRoadIndex = selectedRoad
     ? roads.findIndex(road => road.id === selectedRoad.id)
     : -1;
@@ -1242,7 +1323,7 @@ export default function CemeteryVectorMap({
   }, [mapHeight, mapWidth, viewportSize.height, viewportSize.width]);
 
   const handleSectionPointerDown = (
-    event: PointerEvent<HTMLButtonElement>,
+    event: PointerEvent<HTMLDivElement>,
     section: CemeterySection,
   ) => {
     if (!isEditing || isSaveDecisionOpen || isAddingSection || event.button !== 0) {
@@ -1277,7 +1358,7 @@ export default function CemeteryVectorMap({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  const handleSectionPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+  const handleSectionPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const edit = sectionEditStartRef.current;
     if (!edit || edit.pointerId !== event.pointerId) return;
     event.preventDefault();
@@ -1335,7 +1416,7 @@ export default function CemeteryVectorMap({
     ));
   };
 
-  const handleSectionPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+  const handleSectionPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     const edit = sectionEditStartRef.current;
     if (!edit || edit.pointerId !== event.pointerId) return;
     event.stopPropagation();
@@ -1654,47 +1735,126 @@ export default function CemeteryVectorMap({
               </svg>
             </div>
 
-            <div className={styles.sectionLayer} aria-label="Cemetery sections">
-              {displayedSections.map(section => (
-                <button
-                  key={section.id}
-                  type="button"
-                  className={`${styles.sectionMarker} ${selectedSectionId === section.id ? styles.sectionMarkerSelected : ''}`}
-                  style={{
-                    left: `${(section.x / mapWidth) * 100}%`,
-                    top: `${(section.y / mapHeight) * 100}%`,
-                    width: `${(section.width / mapWidth) * 100}%`,
-                    height: `${(section.height / mapHeight) * 100}%`,
-                  }}
-                  aria-label={`Section ${section.name}`}
-                  aria-pressed={selectedSectionId === section.id}
-                  data-map-section={section.id}
-                  onPointerDown={event => handleSectionPointerDown(event, section)}
-                  onPointerMove={handleSectionPointerMove}
-                  onPointerUp={handleSectionPointerUp}
-                  onPointerCancel={handleSectionPointerUp}
-                  onClick={event => {
-                    event.stopPropagation();
-                    setSelectedSectionId(section.id);
-                    setSelectedLandmarkId(null);
-                    setSelectedRoadId(null);
-                  }}
-                >
-                  <span className={styles.sectionLabel}>{section.name}</span>
-                  {isEditing && selectedSectionId === section.id && !isAddingSection && (
-                    <>
-                      {(['nw', 'ne', 'sw', 'se'] as const).map(corner => (
-                        <span
-                          key={corner}
-                          className={`${styles.sectionResizeHandle} ${styles[`sectionResize_${corner}`]}`}
-                          data-section-resize-corner={corner}
-                          aria-hidden="true"
-                        />
-                      ))}
-                    </>
-                  )}
-                </button>
-              ))}
+            <div
+              className={`${styles.sectionLayer} ${isSectionGridVisible ? '' : styles.sectionLayerGridHidden}`}
+              aria-label="Cemetery sections"
+            >
+              {displayedSections.map(section => {
+                const sectionIndex = sections.findIndex(current => current.id === section.id);
+                const gridColumns = Math.floor(
+                  section.width / CEMETERY_SECTION_GRID_CELL_WIDTH,
+                );
+                const gridRows = Math.floor(
+                  section.height / CEMETERY_SECTION_GRID_CELL_HEIGHT,
+                );
+                return (
+                  <div
+                    key={section.id}
+                    className={`${styles.sectionMarker} ${isSectionGridVisible ? styles.sectionMarkerGridVisible : ''} ${selectedSectionId === section.id ? styles.sectionMarkerSelected : ''}`}
+                    style={{
+                      left: `${(section.x / mapWidth) * 100}%`,
+                      top: `${(section.y / mapHeight) * 100}%`,
+                      width: `${(section.width / mapWidth) * 100}%`,
+                      height: `${(section.height / mapHeight) * 100}%`,
+                    }}
+                    role="group"
+                    aria-label={`Section ${section.name}`}
+                    data-map-section={section.id}
+                    onPointerDown={event => handleSectionPointerDown(event, section)}
+                    onPointerMove={handleSectionPointerMove}
+                    onPointerUp={handleSectionPointerUp}
+                    onPointerCancel={handleSectionPointerUp}
+                    onClick={event => {
+                      event.stopPropagation();
+                      setSelectedSectionId(section.id);
+                      setSelectedGridCellKey(null);
+                      setSelectedLandmarkId(null);
+                      setSelectedRoadId(null);
+                    }}
+                  >
+                    {isSectionGridVisible && (
+                      <span className={styles.sectionLabel}>{section.name}</span>
+                    )}
+                    {isSectionGridVisible && gridColumns > 0 && gridRows > 0 && (
+                      <div
+                        className={styles.sectionGrid}
+                        role="group"
+                        aria-label={`${section.name} grid`}
+                        style={{
+                          width: `${gridColumns * CEMETERY_SECTION_GRID_CELL_WIDTH * scaleX}px`,
+                          height: `${gridRows * CEMETERY_SECTION_GRID_CELL_HEIGHT * scaleY}px`,
+                          gridTemplateColumns: `repeat(${gridColumns}, ${CEMETERY_SECTION_GRID_CELL_WIDTH * scaleX}px)`,
+                          gridTemplateRows: `repeat(${gridRows}, ${CEMETERY_SECTION_GRID_CELL_HEIGHT * scaleY}px)`,
+                        }}
+                      >
+                        {Array.from({ length: gridColumns * gridRows }, (_, index) => {
+                          const row = Math.floor(index / gridColumns);
+                          const column = index % gridColumns;
+                          const cellKey = `${row}:${column}`;
+                          const label = getCemeterySectionGridCellLabel(
+                            section,
+                            sectionIndex,
+                            row,
+                            column,
+                            gridColumns,
+                            gridRows,
+                          );
+                          return (
+                            <div
+                              className={`${styles.sectionGridCell} ${column === gridColumns - 1 ? styles.sectionGridCellLastColumn : ''} ${row === gridRows - 1 ? styles.sectionGridCellLastRow : ''}`}
+                              key={`${section.id}-${cellKey}`}
+                            >
+                              <span
+                                className={`${styles.sectionGridCellLabel} ${isEditing ? styles.sectionGridCellLabelEditable : ''} ${selectedSectionId === section.id && selectedGridCellKey === cellKey ? styles.sectionGridCellLabelSelected : ''}`}
+                                {...(isEditing
+                                  ? {
+                                      role: 'button' as const,
+                                      tabIndex: 0,
+                                      'aria-label': `Rename grid ${label} in ${section.name}`,
+                                      onPointerDown: (event: PointerEvent<HTMLSpanElement>) => {
+                                        event.stopPropagation();
+                                      },
+                                      onClick: (event: ReactMouseEvent<HTMLSpanElement>) => {
+                                        event.stopPropagation();
+                                        setSelectedSectionId(section.id);
+                                        setSelectedGridCellKey(cellKey);
+                                        setSelectedLandmarkId(null);
+                                        setSelectedRoadId(null);
+                                      },
+                                      onKeyDown: (event: ReactKeyboardEvent<HTMLSpanElement>) => {
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                          event.preventDefault();
+                                          setSelectedSectionId(section.id);
+                                          setSelectedGridCellKey(cellKey);
+                                          setSelectedLandmarkId(null);
+                                          setSelectedRoadId(null);
+                                        }
+                                      },
+                                    }
+                                  : {})}
+                              >
+                                {label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {isEditing && selectedSectionId === section.id && !isAddingSection && (
+                      <>
+                        {(['nw', 'ne', 'sw', 'se'] as const).map(corner => (
+                          <span
+                            key={corner}
+                            className={`${styles.sectionResizeHandle} ${styles[`sectionResize_${corner}`]}`}
+                            data-section-resize-corner={corner}
+                            aria-hidden="true"
+                          />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className={styles.landmarkLayer} aria-label="Cemetery landmarks">
@@ -2437,7 +2597,29 @@ export default function CemeteryVectorMap({
                         }}
                       />
                     </label>
-                    <span className={styles.inspectorHint}>Use Erase to remove this section.</span>
+                    <label>
+                      <span className={styles.toolInspectorLabel}>GRID LABEL</span>
+                      <input
+                        type="text"
+                        value={gridLabelDraft}
+                        aria-label="Grid label"
+                        placeholder="Select a grid cell on the map"
+                        maxLength={40}
+                        disabled={selectedGridCellKey === null || !selectedGridLabel}
+                        onChange={event => setGridLabelDraft(event.currentTarget.value)}
+                        onBlur={commitGridLabel}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            setGridLabelDraft(selectedGridLabel);
+                          }
+                        }}
+                      />
+                    </label>
+                    <span className={styles.inspectorHint}>
+                      Cells are 35 x 55 map units. Click a grid label to rename it; larger sections fit more cells.
+                    </span>
                   </div>
                 )}
                 {selectedLandmark && !selectedRoad && !isAddingLandmark && !isAddingRoad && !isAddingPlot && !isResizingPlot && (
@@ -2570,6 +2752,20 @@ export default function CemeteryVectorMap({
         )}
 
         <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
+          <button
+            type="button"
+            className={`${styles.controlButton} ${styles.gridVisibilityButton}`}
+            onClick={() => setIsSectionGridVisible(current => !current)}
+            aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+            aria-pressed={isSectionGridVisible}
+            title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+              <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
+              <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
+            </svg>
+            <span>{isSectionGridVisible ? 'Hide grid' : 'Show grid'}</span>
+          </button>
           <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in">
             +
           </button>

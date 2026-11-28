@@ -7,7 +7,13 @@ import {
   MAP_WIDTH,
 } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.module.css';
-import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
+import {
+  CEMETERY_SECTION_GRID_CELL_HEIGHT,
+  CEMETERY_SECTION_GRID_CELL_WIDTH,
+  getCemeterySectionGridCellLabel,
+  type PublicCemeteryMap,
+  type PublicGravePlot,
+} from '../../../lib/cemetery-map';
 import CemeteryMapCanvas from '../../../components/CemeteryMapCanvas';
 import CemeteryLandmarkIcon from '../../../components/CemeteryLandmarkIcon';
 import styles from './Map2DView.module.css';
@@ -247,6 +253,7 @@ export default function Map2DView({
   const [routeStartPreview, setRouteStartPreview] = useState<MapPoint | null>(null);
   const [isChoosingRouteStart, setIsChoosingRouteStart] = useState(false);
   const [routeSelectionError, setRouteSelectionError] = useState<string | null>(null);
+  const [isSectionGridVisible, setIsSectionGridVisible] = useState(false);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
   const minZoom = viewportSize.width && viewportSize.height
@@ -863,6 +870,7 @@ export default function Map2DView({
             mapWidth={mapWidth}
             mapHeight={mapHeight}
             visiblePlotIds={visiblePlotIds}
+            isSectionGridVisible={isSectionGridVisible}
           />
 
           <div className={styles.landmarkLayer} role="group" aria-label="Cemetery landmarks">
@@ -903,6 +911,70 @@ export default function Map2DView({
               onSelectPlot={onSelectPlot}
             />
           ))}
+          {(map.sections ?? []).length > 0 && (
+            <div
+              className={mapStyles.sectionLayer}
+              role="group"
+              aria-label="Cemetery sections"
+            >
+              {(map.sections ?? []).map((section, sectionIndex) => {
+                const columns = Math.floor(section.width / CEMETERY_SECTION_GRID_CELL_WIDTH);
+                const rows = Math.floor(section.height / CEMETERY_SECTION_GRID_CELL_HEIGHT);
+                return (
+                  <div
+                    key={section.id}
+                    className={`${mapStyles.sectionMarker} ${isSectionGridVisible ? mapStyles.sectionMarkerGridVisible : mapStyles.sectionMarkerCanvasBoundary}`}
+                    style={{
+                      left: `${(section.x / mapWidth) * 100}%`,
+                      top: `${(section.y / mapHeight) * 100}%`,
+                      width: `${(section.width / mapWidth) * 100}%`,
+                      height: `${(section.height / mapHeight) * 100}%`,
+                    }}
+                    role="group"
+                    aria-label={`Section ${section.name}`}
+                  >
+                    {isSectionGridVisible && (
+                      <span className={mapStyles.sectionLabel}>{section.name}</span>
+                    )}
+                    {isSectionGridVisible && columns > 0 && rows > 0 && (
+                      <div
+                        className={mapStyles.sectionGrid}
+                        role="group"
+                        aria-label={`${section.name} grid`}
+                        style={{
+                          width: `${(columns * CEMETERY_SECTION_GRID_CELL_WIDTH / section.width) * 100}%`,
+                          height: `${(rows * CEMETERY_SECTION_GRID_CELL_HEIGHT / section.height) * 100}%`,
+                          gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+                        }}
+                      >
+                        {Array.from({ length: columns * rows }, (_, index) => {
+                          const row = Math.floor(index / columns);
+                          const column = index % columns;
+                          const label = getCemeterySectionGridCellLabel(
+                            section,
+                            sectionIndex,
+                            row,
+                            column,
+                            columns,
+                            rows,
+                          );
+                          return (
+                            <div
+                              key={`${section.id}-${row}:${column}`}
+                              className={`${mapStyles.sectionGridCell} ${column === columns - 1 ? mapStyles.sectionGridCellLastColumn : ''} ${row === rows - 1 ? mapStyles.sectionGridCellLastRow : ''}`}
+                            >
+                              <span className={mapStyles.sectionGridCellLabel}>{label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {walkingRoute && (
             <svg
               className={styles.routeOverlay}
@@ -970,6 +1042,22 @@ export default function Map2DView({
             </button>
           )}
         </div>
+        <button
+          type="button"
+          className={styles.gridVisibilityToggle}
+          data-map-control="true"
+          aria-pressed={isSectionGridVisible}
+          aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+          title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={() => setIsSectionGridVisible(current => !current)}
+        >
+          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+            <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
+            <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
+          </svg>
+          <span>{isSectionGridVisible ? 'Hide grid' : 'Show grid'}</span>
+        </button>
         {isRouteGuideVisible && (
           <section
             className={styles.routeGuide}
