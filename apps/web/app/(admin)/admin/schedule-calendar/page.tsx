@@ -272,7 +272,7 @@ export default function ScheduleCalendarPage() {
                               {evt.deceased && <span>⚰️ {evt.deceased}</span>}
                               <span>📋 {evt.reason}</span>
                               <span>📞 {evt.phone}</span>
-                              <span style={{ color: '#5A5650' }}>Ref: {evt.ref}</span>
+                              <span style={{ color: 'var(--text-secondary)' }}>Ref: {evt.ref}</span>
                             </div>
                           </div>
                         ))
@@ -301,7 +301,7 @@ export default function ScheduleCalendarPage() {
                   <span className={`${styles.badge} ${getStatusBadgeClass(evt.status)}`}>
                     {STATUS_LABEL[evt.status] || evt.status}
                   </span>
-                  <span style={{ fontSize: '0.78rem', color: '#C8A84B', fontFamily: "'DM Mono', monospace" }}>{evt.ref}</span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--primary-text)', fontFamily: "'DM Mono', monospace" }}>{evt.ref}</span>
                 </div>
 
                 <div className={styles.detailGrid}>
@@ -352,7 +352,7 @@ export default function ScheduleCalendarPage() {
                   {evt.notes && (
                     <div className={`${styles.detailCard} ${styles.fullWidth}`}>
                       <div className={styles.detailLabel}>Additional Notes</div>
-                      <div className={styles.detailValue} style={{ fontStyle: 'italic', color: '#9A8A6A' }}>{evt.notes}</div>
+                      <div className={styles.detailValue} style={{ fontStyle: 'italic', color: 'var(--text-secondary)' }}>{evt.notes}</div>
                     </div>
                   )}
                   {evt.remarks && (
@@ -363,7 +363,7 @@ export default function ScheduleCalendarPage() {
                   )}
                   <div className={`${styles.detailCard} ${styles.fullWidth}`}>
                     <div className={styles.detailLabel}>Submitted At</div>
-                    <div className={styles.detailValue} style={{ fontSize: '0.78rem', color: '#7A7570' }}>
+                    <div className={styles.detailValue} style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                       {evt.submittedAt ? new Date(evt.submittedAt).toLocaleString('en-PH') : '—'}
                     </div>
                   </div>

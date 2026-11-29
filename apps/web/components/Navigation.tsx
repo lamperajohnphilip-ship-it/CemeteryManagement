@@ -4,25 +4,13 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import styles from './Navigation.module.css';
+import { ThemeHeaderControls } from './ThemeCustomizer';
 
 export default function Navigation() {
   const pathname = usePathname();
   const [isMobileApp, setIsMobileApp] = useState(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [maintenance, setMaintenance] = useState<{ mode: boolean; message: string } | null>(null);
-
-  // Load and set theme from localStorage on mount
-  useEffect(() => {
-    const savedTheme = (localStorage.getItem('adminTheme') as 'dark' | 'light') || 'dark';
-    setTheme(savedTheme);
-    document.documentElement.setAttribute('data-theme', savedTheme);
-  }, []);
-
-  const handleThemeChange = (newTheme: 'dark' | 'light') => {
-    setTheme(newTheme);
-    localStorage.setItem('adminTheme', newTheme);
-    document.documentElement.setAttribute('data-theme', newTheme);
-  };
+  const [systemLogo, setSystemLogo] = useState<string | null>(null);
 
   // Detect if running inside the mobile app webview
   useEffect(() => {
@@ -31,16 +19,35 @@ export default function Navigation() {
     }
   }, []);
 
-  // Fetch maintenance mode settings
+  // Fetch public system settings (branding logo + maintenance mode)
   useEffect(() => {
-    fetch('/api/settings/public')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data && data.maintenanceMode) {
-          setMaintenance({ mode: true, message: data.maintenanceMessage || 'System maintenance in progress.' });
-        }
-      })
-      .catch(() => {});
+    const loadPublicSettings = () => {
+      fetch('/api/settings/public', { cache: 'no-store' })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data) {
+            setSystemLogo(data.systemLogo || null);
+            if (data.maintenanceMode) {
+              setMaintenance({ mode: true, message: data.maintenanceMessage || 'System maintenance in progress.' });
+            } else {
+              setMaintenance(null);
+            }
+          }
+        })
+        .catch(() => { });
+    };
+
+    loadPublicSettings();
+    const onBrandUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ systemLogo?: string | null }>).detail;
+      if (detail && 'systemLogo' in detail) {
+        setSystemLogo(detail.systemLogo ?? null);
+      } else {
+        loadPublicSettings();
+      }
+    };
+    window.addEventListener('eternalrest:branding-updated', onBrandUpdate);
+    return () => window.removeEventListener('eternalrest:branding-updated', onBrandUpdate);
   }, []);
 
   // Hide user navigation on admin pages and inside mobile wrapper
@@ -79,17 +86,21 @@ export default function Navigation() {
           {/* Left Brand / Logo */}
           <div className={styles.navBrand}>
             <Link href="/dashboard" className={styles.navLogo} aria-label="Eternal Rest Home">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                className={styles.logoIcon}
-                aria-hidden="true"
-              >
-                <path d="M12 2C8 2 5 5 5 9c0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" />
-                <circle cx="12" cy="9" r="2.5" />
-              </svg>
+              {systemLogo ? (
+                <img src={systemLogo} alt="Eternal Rest Logo" className={styles.logoImg} />
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  className={styles.logoIcon}
+                  aria-hidden="true"
+                >
+                  <path d="M12 2C8 2 5 5 5 9c0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" />
+                  <circle cx="12" cy="9" r="2.5" />
+                </svg>
+              )}
               <span className={styles.logoText}>ETERNAL REST</span>
             </Link>
           </div>
@@ -115,39 +126,7 @@ export default function Navigation() {
 
           {/* Right Action Buttons */}
           <div className={styles.navActions}>
-            <button
-              type="button"
-              className={styles.actionBtn}
-              onClick={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-            >
-              {theme === 'dark' ? (
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  className={styles.actionIcon}
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-                </svg>
-              ) : (
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  className={styles.actionIcon}
-                  aria-hidden="true"
-                >
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              )}
-              <span>{theme === 'dark' ? 'LIGHT' : 'DARK'}</span>
-            </button>
-
+            <ThemeHeaderControls variant="navbar" />
             <Link href="/admin" className={styles.actionBtn} aria-label="Admin Portal">
               <svg
                 viewBox="0 0 24 24"

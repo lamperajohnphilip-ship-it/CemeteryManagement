@@ -246,7 +246,8 @@ export default function AdminLoginPage() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0,0,0,0.85)',
+            background: 'rgba(17, 42, 30, 0.45)',
+            backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -256,19 +257,20 @@ export default function AdminLoginPage() {
         >
           <div
             style={{
-              background: '#14120B',
-              border: '1px solid #D4AF37',
+              background: '#FFFFFF',
+              border: '1px solid #E2E8E4',
               borderRadius: 12,
               padding: 24,
               maxWidth: 420,
               width: '100%',
-              color: '#F5F5F0',
+              color: '#112A1E',
+              boxShadow: '0 20px 40px rgba(17, 42, 30, 0.16)',
             }}
           >
-            <h3 style={{ color: '#D4AF37', margin: '0 0 8px 0', fontSize: '1.25rem' }}>
+            <h3 style={{ color: '#112A1E', margin: '0 0 8px 0', fontSize: '1.25rem', fontFamily: "'Cormorant Garamond', serif", fontWeight: 600 }}>
               Admin Account Recovery
             </h3>
-            <p style={{ fontSize: '0.85rem', color: '#A09885', margin: '0 0 16px 0' }}>
+            <p style={{ fontSize: '0.85rem', color: '#4B6356', margin: '0 0 16px 0' }}>
               {resetStep === 'request'
                 ? 'Enter your registered administrator email address to receive a 6-digit verification code.'
                 : 'Enter the 6-digit recovery code sent to your email and your new password.'}
@@ -283,10 +285,10 @@ export default function AdminLoginPage() {
                   onChange={(e) => setResetEmail(e.target.value)}
                   style={{
                     padding: '10px 12px',
-                    borderRadius: 6,
-                    background: '#0D0C07',
-                    border: '1px solid #332E22',
-                    color: '#FFF',
+                    borderRadius: 8,
+                    background: '#FAFBF9',
+                    border: '1px solid #D5DFD9',
+                    color: '#112A1E',
                     fontSize: '0.9rem',
                   }}
                 />
@@ -296,10 +298,10 @@ export default function AdminLoginPage() {
                     onClick={() => setShowResetModal(false)}
                     style={{
                       padding: '8px 14px',
-                      background: 'transparent',
-                      border: '1px solid #443D2D',
-                      color: '#CCC',
-                      borderRadius: 6,
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8E4',
+                      color: '#4B6356',
+                      borderRadius: 8,
                       cursor: 'pointer',
                     }}
                   >
@@ -311,11 +313,11 @@ export default function AdminLoginPage() {
                     disabled={resetLoading}
                     style={{
                       padding: '8px 16px',
-                      background: '#D4AF37',
-                      color: '#0A0800',
+                      background: '#14532D',
+                      color: '#FFFFFF',
                       border: 'none',
                       fontWeight: 600,
-                      borderRadius: 6,
+                      borderRadius: 8,
                       cursor: 'pointer',
                     }}
                   >
@@ -333,10 +335,10 @@ export default function AdminLoginPage() {
                   onChange={(e) => setResetCode(e.target.value)}
                   style={{
                     padding: '10px 12px',
-                    borderRadius: 6,
-                    background: '#0D0C07',
-                    border: '1px solid #332E22',
-                    color: '#FFF',
+                    borderRadius: 8,
+                    background: '#FAFBF9',
+                    border: '1px solid #D5DFD9',
+                    color: '#112A1E',
                     fontSize: '0.9rem',
                     letterSpacing: 3,
                     textAlign: 'center',
@@ -349,10 +351,10 @@ export default function AdminLoginPage() {
                   onChange={(e) => setNewPassword(e.target.value)}
                   style={{
                     padding: '10px 12px',
-                    borderRadius: 6,
-                    background: '#0D0C07',
-                    border: '1px solid #332E22',
-                    color: '#FFF',
+                    borderRadius: 8,
+                    background: '#FAFBF9',
+                    border: '1px solid #D5DFD9',
+                    color: '#112A1E',
                     fontSize: '0.9rem',
                   }}
                 />
@@ -362,10 +364,10 @@ export default function AdminLoginPage() {
                     onClick={() => setResetStep('request')}
                     style={{
                       padding: '8px 14px',
-                      background: 'transparent',
-                      border: '1px solid #443D2D',
-                      color: '#CCC',
-                      borderRadius: 6,
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8E4',
+                      color: '#4B6356',
+                      borderRadius: 8,
                       cursor: 'pointer',
                     }}
                   >
@@ -377,11 +379,11 @@ export default function AdminLoginPage() {
                     disabled={resetLoading}
                     style={{
                       padding: '8px 16px',
-                      background: '#D4AF37',
-                      color: '#0A0800',
+                      background: '#14532D',
+                      color: '#FFFFFF',
                       border: 'none',
                       fontWeight: 600,
-                      borderRadius: 6,
+                      borderRadius: 8,
                       cursor: 'pointer',
                     }}
                   >
@@ -392,12 +394,12 @@ export default function AdminLoginPage() {
             )}
 
             {resetMsg && (
-              <div style={{ marginTop: 12, padding: 8, background: '#1A2A1A', color: '#4ADE80', fontSize: '0.85rem', borderRadius: 4 }}>
+              <div style={{ marginTop: 12, padding: 10, background: '#E8F3ED', border: '1px solid #C4DFCF', color: '#14532D', fontSize: '0.85rem', borderRadius: 6 }}>
                 {resetMsg}
               </div>
             )}
             {resetError && (
-              <div style={{ marginTop: 12, padding: 8, background: '#2A1414', color: '#F87171', fontSize: '0.85rem', borderRadius: 4 }}>
+              <div style={{ marginTop: 12, padding: 10, background: '#FBECEC', border: '1px solid #ECC9C9', color: '#991B1B', fontSize: '0.85rem', borderRadius: 6 }}>
                 {resetError}
               </div>
             )}

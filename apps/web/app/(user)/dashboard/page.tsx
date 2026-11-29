@@ -4,6 +4,11 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { getDeceasedRecords } from '../../actions/deceased';
 import VideoSlideshow from '../../../components/VideoSlideshow';
+import {
+  HeroFloralDivider,
+  CornerFloralSprig,
+  WhiteRoseIcon,
+} from '../../../components/FloralAccents';
 import styles from './page.module.css';
 
 // Curated words of solace, comfort & timeless remembrance
@@ -145,7 +150,7 @@ export default function Home() {
       setCandlesLit(prev => prev + 1);
       try {
         localStorage.setItem('cemetery_candle_lit', 'true');
-      } catch (e) {}
+      } catch (e) { }
       setTributeToast('🕯️ A candle has been lit in sacred remembrance.');
     } else {
       setTributeToast('🕯️ Your candle continues to burn warmly in peaceful memory.');
@@ -160,7 +165,7 @@ export default function Home() {
       setFlowersOffered(prev => prev + 1);
       try {
         localStorage.setItem('cemetery_flower_offered', 'true');
-      } catch (e) {}
+      } catch (e) { }
       setTributeToast('🤍 A white rose has been placed in loving honor.');
     } else {
       setTributeToast('🤍 Your floral tribute rests with dignity & peace.');
@@ -175,7 +180,7 @@ export default function Home() {
     setSavedDedication(name);
     try {
       localStorage.setItem('cemetery_dedication_name', name);
-    } catch (e) {}
+    } catch (e) { }
     setIsDedicationOpen(false);
     playPeacefulChime();
     setTributeToast(`🕊️ Tribute dedicated with love for ${name}`);
@@ -198,7 +203,7 @@ export default function Home() {
       if (savedDed) {
         setSavedDedication(savedDed);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const timer = setInterval(() => {
       setActiveQuoteIndex(prev => (prev + 1) % REMEMBRANCE_QUOTES.length);
@@ -221,15 +226,16 @@ export default function Home() {
             address: r.ADDRESS,
             birthDate: r.DATE_OF_BIRTH ? (new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] || '') : '',
             deathDate: r.DATE_OF_DEATH ? (new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] || '') : '',
-            yearPaid: r.YEAR.toString(),
+            yearPaid: r.YEAR ? r.YEAR.toString() : '',
             totalAmount: r.TOTAL_DUE,
             amountPaid: r.PAID,
             balance: r.BALANCE,
             paymentStatus: (r.STATUS || 'pending').toLowerCase(),
-            remarks: r.REMARKS || '',
-            gender: 'Male',
-            civilStatus: 'Single',
-            nationality: 'Filipino'
+            remarks: r.graveLocation || r.REMARKS || '',
+            age: r.ageAtDeath ?? undefined,
+            gender: r.gender || '-',
+            civilStatus: r.civilStatus || '-',
+            nationality: r.nationality || 'Filipino',
           }));
 
           const saved = localStorage.getItem('cemeteryInventory');
@@ -237,7 +243,7 @@ export default function Home() {
           if (saved) {
             try {
               localRecs = JSON.parse(saved);
-            } catch (e) {}
+            } catch (e) { }
           }
 
           const dbNames = new Set(dbRecords.map((r: any) => r.deceased.toLowerCase()));
@@ -335,6 +341,7 @@ export default function Home() {
         <div className={styles.profileModal}>
           <div className={styles.profileCard}>
             <div className={styles.profileHeader}>
+              <CornerFloralSprig className={styles.profileCornerFloral} />
               <div className={styles.profileAvatar}>
                 {getGender(selectedProfile).toLowerCase() === 'male' ? '👨' :
                   getGender(selectedProfile).toLowerCase() === 'female' ? '👩' : '⚰️'}
@@ -354,6 +361,7 @@ export default function Home() {
               <p className={styles.profileRip}>
                 Rest in Peace
               </p>
+              <HeroFloralDivider className={styles.profileFloralDivider} />
 
               <div className={styles.profileDetailRow}>
                 <div className={styles.profileDetailLabel}>Born</div>
@@ -365,7 +373,7 @@ export default function Home() {
               </div>
               <div className={styles.profileDetailRow}>
                 <div className={styles.profileDetailLabel}>Block / Lot</div>
-                <div className={styles.profileDetailValue} style={{ color: 'var(--gold)' }}>{selectedProfile.remarks || 'Standard Map Grid'}</div>
+                <div className={styles.profileDetailValue} style={{ color: 'var(--primary-text)' }}>{selectedProfile.remarks || 'Standard Map Grid'}</div>
               </div>
 
               <div className={styles.profileActions}>
@@ -404,6 +412,18 @@ export default function Home() {
       <section className={styles.hero} id="home">
         <div className={styles.topLine}></div>
 
+        {/* Edge-Pinned Photorealistic Floral Framing (Never Cropped on Tall Screens) */}
+        <div className={styles.heroFloralLeft} aria-hidden="true" />
+        <div className={styles.heroFloralRight} aria-hidden="true" />
+        <div className={styles.heroPetals} aria-hidden="true">
+          <span className={`${styles.petal} ${styles.petal1}`} />
+          <span className={`${styles.petal} ${styles.petal2}`} />
+          <span className={`${styles.petal} ${styles.petal3}`} />
+          <span className={`${styles.petal} ${styles.petal4}`} />
+          <span className={`${styles.petal} ${styles.petal5}`} />
+          <span className={`${styles.petal} ${styles.petal6}`} />
+        </div>
+
         <div className={styles.heroContainer}>
           <div className={styles.heroEyebrow}>
             <span>MUNICIPALITY OF JASAAN</span>
@@ -415,6 +435,8 @@ export default function Home() {
             Honoring Lives.<br />
             <span className={styles.heroTitleGold}>Preserving Memories.</span>
           </h1>
+
+          <HeroFloralDivider className={styles.heroFloralDivider} />
 
           <p className={styles.heroSubtitle}>
             Preserving memory. Honoring lives. Guiding families.
@@ -574,6 +596,8 @@ export default function Home() {
 
           {/* Interactive Memorial Remembrance & Tribute Pavilion */}
           <div className={styles.tributePavilion}>
+            <CornerFloralSprig className={styles.tributeCornerTopLeft} />
+            <CornerFloralSprig className={styles.tributeCornerBottomRight} />
             <div className={styles.tributeHeader}>
               <span className={styles.tributeBadge}>🕊️ WORDS OF REMEMBRANCE &amp; SOLACE</span>
               <div className={styles.tributeIndicators}>
@@ -624,7 +648,7 @@ export default function Home() {
                   className={styles.clearDedicationBtn}
                   onClick={() => {
                     setSavedDedication(null);
-                    try { localStorage.removeItem('cemetery_dedication_name'); } catch (e) {}
+                    try { localStorage.removeItem('cemetery_dedication_name'); } catch (e) { }
                   }}
                   title="Change dedication"
                   aria-label="Clear dedication"
@@ -649,11 +673,13 @@ export default function Home() {
               </button>
 
               <button
-                className={`${styles.tributeBtn} ${hasOfferedFlower ? styles.tributeBtnActive : ''}`}
+                className={`${styles.tributeBtn} ${styles.tributeBtnRose} ${hasOfferedFlower ? styles.tributeBtnActive : ''}`}
                 onClick={handleOfferFlower}
                 aria-label="Offer a white rose"
               >
-                <span className={styles.tributeBtnIcon}>🤍</span>
+                <span className={styles.tributeBtnIcon}>
+                  <WhiteRoseIcon size={19} />
+                </span>
                 <span className={styles.tributeBtnText}>
                   {hasOfferedFlower ? 'White Rose Placed' : 'Offer a White Rose'}
                 </span>
@@ -715,6 +741,11 @@ export default function Home() {
           </a>
         </div>
       </section>
+
+      {/* Serene Botanical Transition Divider */}
+      <div className={styles.sectionFloralBridge} aria-hidden="true">
+        <HeroFloralDivider className={styles.sectionFloralBridgeSvg} />
+      </div>
 
       {/* Memorial Video Tour & Showcase Slideshow Section */}
       <VideoSlideshow />

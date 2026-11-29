@@ -16,7 +16,7 @@ export default function AdminRootPage() {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      color: '#A09885',
+      color: 'var(--text-secondary)',
       fontSize: '0.9rem',
       fontFamily: 'Jost, sans-serif'
     }}>

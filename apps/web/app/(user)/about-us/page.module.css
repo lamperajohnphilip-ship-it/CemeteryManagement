@@ -15,7 +15,7 @@
   font-size: 0.65rem;
   letter-spacing: 0.4em;
   text-transform: uppercase;
-  color: var(--gold);
+  color: var(--brass-text);
   margin-bottom: 1rem;
   animation: fadeUp 1s 0.3s forwards;
   opacity: 0;
@@ -24,21 +24,21 @@
 .aboutTitle {
   font-family: 'Cinzel', serif;
   font-size: clamp(2.5rem, 5vw, 3.5rem);
-  color: var(--cream);
+  color: var(--text-primary);
   margin-bottom: 1rem;
   animation: fadeUp 1s 0.5s forwards;
   opacity: 0;
 }
 
 .aboutTitle em {
-  color: var(--gold);
+  color: var(--primary-secondary);
   font-style: normal;
 }
 
 .aboutDivider {
   width: 80px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+  background: linear-gradient(90deg, transparent, #C59B5F, transparent);
   margin: 1.5rem auto;
   animation: fadeUp 1s 0.7s forwards;
   opacity: 0;
@@ -56,12 +56,12 @@
 .aboutDescription p {
   font-size: 1.2rem;
   line-height: 1.8;
-  color: rgba(232,224,208,0.8);
+  color: var(--text-primary);
   margin-bottom: 1.5rem;
 }
 
 .highlight {
-  color: var(--gold);
+  color: var(--primary-text);
   font-weight: 600;
 }
 
@@ -75,8 +75,9 @@
 }
 
 .missionCard, .visionCard {
-  background: var(--ash);
-  border: 1px solid rgba(201,168,76,0.15);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
   border-radius: 8px;
   padding: 2rem;
   transition: transform 0.3s, border-color 0.3s;
@@ -84,7 +85,7 @@
 
 .missionCard:hover, .visionCard:hover {
   transform: translateY(-5px);
-  border-color: var(--gold);
+  border-color: var(--primary);
 }
 
 .cardIcon {
@@ -95,7 +96,7 @@
 .cardTitle {
   font-family: 'Cinzel', serif;
   font-size: 1.5rem;
-  color: var(--gold);
+  color: var(--primary-text);
   margin-bottom: 1rem;
   text-align: center;
 }
@@ -103,7 +104,7 @@
 .cardText {
   font-size: 1rem;
   line-height: 1.8;
-  color: rgba(232,224,208,0.7);
+  color: var(--text-secondary);
 }
 
 .featuresSection {
@@ -116,12 +117,12 @@
   text-align: center;
   font-family: 'Cinzel', serif;
   font-size: 2rem;
-  color: var(--cream);
+  color: var(--text-primary);
   margin-bottom: 2rem;
 }
 
 .sectionTitle span {
-  color: var(--gold);
+  color: var(--primary-text);
 }
 
 .featuresGrid {
@@ -131,8 +132,9 @@
 }
 
 .featureItem {
-  background: var(--fog);
-  border: 1px solid rgba(201,168,76,0.1);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-xs);
   border-radius: 8px;
   padding: 1.8rem;
   text-align: center;
@@ -140,8 +142,8 @@
 }
 
 .featureItem:hover {
-  background: var(--ash);
-  border-color: var(--gold);
+  background: var(--bg-surface);
+  border-color: var(--primary);
 }
 
 .featureIcon {
@@ -154,13 +156,13 @@
   font-size: 0.9rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--gold);
+  color: var(--primary-text);
   margin-bottom: 0.8rem;
 }
 
 .featureDesc {
   font-size: 0.95rem;
-  color: rgba(232,224,208,0.6);
+  color: var(--text-secondary);
   line-height: 1.6;
 }
 
@@ -168,8 +170,9 @@
   max-width: 1000px;
   margin: 4rem auto;
   padding: 2rem;
-  background: var(--fog);
-  border: 1px solid rgba(201,168,76,0.15);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
   border-radius: 12px;
 }
 
@@ -177,7 +180,7 @@
   text-align: center;
   font-family: 'Cinzel', serif;
   font-size: 2rem;
-  color: var(--gold);
+  color: var(--primary-text);
   margin-bottom: 2rem;
 }
 
@@ -190,16 +193,17 @@
 .developerCard {
   text-align: center;
   padding: 1.5rem 1rem;
-  background: var(--stone);
-  border: 1px solid rgba(201,168,76,0.1);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-xs);
   border-radius: 8px;
   transition: all 0.3s;
 }
 
 .developerCard:hover {
   transform: translateY(-5px);
-  border-color: var(--gold);
-  background: var(--ash);
+  border-color: var(--primary);
+  background: var(--bg-surface);
 }
 
 .developerImage {
@@ -208,7 +212,7 @@
   margin: 0 auto 1rem;
   border-radius: 50%;
   overflow: hidden;
-  border: 2px solid var(--gold);
+  border: 2px solid var(--brass);
   padding: 3px;
 }
 
@@ -222,7 +226,7 @@
 .developerName {
   font-family: 'Cinzel', serif;
   font-size: 1.1rem;
-  color: var(--cream);
+  color: var(--text-primary);
   margin-bottom: 0.3rem;
 }
 
@@ -230,14 +234,14 @@
   font-family: 'DM Mono', monospace;
   font-size: 0.65rem;
   letter-spacing: 0.1em;
-  color: var(--gold);
+  color: var(--primary-text);
   margin-bottom: 0.5rem;
   text-transform: uppercase;
 }
 
 .developerDesc {
   font-size: 0.8rem;
-  color: rgba(232,224,208,0.5);
+  color: var(--text-secondary);
   line-height: 1.4;
 }
 
@@ -246,8 +250,8 @@
   z-index: 1; 
   padding: 2rem; 
   text-align: center;
-  border-top: 1px solid rgba(201,168,76,0.1); 
-  background: rgba(26,24,20,0.4);
+  border-top: 1px solid var(--border-color); 
+  background: var(--bg-surface);
   margin-top: 2rem;
 }
 
@@ -255,7 +259,7 @@
   font-family: 'DM Mono', monospace; 
   font-size: 0.58rem; 
   letter-spacing: 0.1em; 
-  color: rgba(232,224,208,0.25);
+  color: var(--text-secondary);
 }
 
 @keyframes fadeUp {
@@ -274,94 +278,3 @@
     grid-template-columns: 1fr;
   }
 }
-
-/* ========================================================
-   LIGHT MODE OVERRIDES FOR ABOUT US
-   ======================================================== */
-:global(html[data-theme="light"]) .aboutTitle {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .aboutDescription p {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .missionCard,
-:global(html[data-theme="light"]) .visionCard {
-  background: #ffffff !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05) !important;
-}
-
-:global(html[data-theme="light"]) .cardTitle {
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .cardText {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .sectionTitle {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .featureItem {
-  background: #ffffff !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04) !important;
-}
-
-:global(html[data-theme="light"]) .featureItem:hover {
-  background: #fdfcf9 !important;
-  border-color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .featureTitle {
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .featureDesc {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .developersSection {
-  background: var(--admin-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .developersTitle {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .developerCard {
-  background: #ffffff !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04) !important;
-}
-
-:global(html[data-theme="light"]) .developerCard:hover {
-  background: #fdfcf9 !important;
-  border-color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .developerName {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .developerRole {
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .developerDesc {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .footer {
-  background: #ffffff !important;
-  border-top: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .footerText {
-  color: var(--admin-text-muted) !important;
-}
-

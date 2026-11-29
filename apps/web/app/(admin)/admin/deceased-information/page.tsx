@@ -1,130 +1,245 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import styles from './page.module.css';
-import { addDeceasedRecord, getDeceasedRecords, updateDeceasedRecord, archiveDeceasedRecord, getExistingPayorsForSelect } from '../../../actions/deceased';
+import { STANDARD_CAUSES_OF_DEATH } from '../../../../lib/mortality-analytics';
+import {
+  addDeceasedRecord,
+  getDeceasedRecords,
+  updateDeceasedRecord,
+  archiveDeceasedRecord,
+  markDeceasedRecordVerified,
+  runDataIntegrityAudit,
+  bulkImportDeceasedRecords,
+  getExistingPayorsForSelect,
+} from '../../../actions/deceased';
+import {
+  calculateAgeAtDeath,
+  formatDateDisplay,
+  formatDateISO,
+  GRAVE_STATUSES,
+  KNOWN_SECTIONS,
+} from '../../../../lib/records-normalizer';
 
-interface PaymentHistory {
+interface PaymentHistoryItem {
+  id: string;
+  ref: string;
   date: string;
   amount: number;
   or: string;
   method: string;
-  by: string;
+  remarks: string;
 }
 
-interface InventoryRecord {
+interface DeceasedInventoryItem {
   id: string;
   ref: string;
   payor: string;
-  payorId?: string | null;
+  payorId: string | null;
   deceased: string;
   gender: string;
+  ageAtDeath: number | null;
   address: string;
   contact: string;
-  birthDate?: string;
-  duePaymentSchedule?: string;
+  birthDate: string;
   deathDate: string;
-  yearPaid: string;
+  burialDate: string;
   civilStatus: string;
   nationality: string;
+  causeOfDeath: string;
+  sectionBlock: string;
+  lotNumber: string;
+  graveLocation: string;
+  graveStatus: string;
+  additionalInfo: string;
+  remarks: string;
+  relationship: string;
   totalAmount: number;
-  payments: PaymentHistory[];
   amountPaid: number;
   balance: number;
-  paymentStatus: 'paid' | 'partial' | 'pending';
-  orNo: string;
-  datePaid: string;
-  remarks: string;
-  relationship?: string;
-  graveLocation?: string;
-  verified: boolean;
+  paymentStatus: 'paid' | 'partial' | 'unpaid';
+  annualRentalRate: number;
+  needsReview: boolean;
+  reviewFlags: string[];
+  dataVerified: boolean;
+  createdAt: string;
+  payments: PaymentHistoryItem[];
+  smsCount: number;
 }
 
-const INVENTORY_KEY = 'cemeteryInventory';
-const PAYMENTS_KEY = 'cemeteryPayments';
-
-function genId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
+type QuickFilter = 'all' | 'verified' | 'review' | 'occupied' | 'needsVerification' | 'unassignedPayor';
+type SortField = 'newest' | 'name' | 'burialDate' | 'deathDate' | 'lotNumber' | 'ref' | 'review';
+type SortDir = 'asc' | 'desc';
 
 function fmtNum(n: number) {
-  return (parseFloat(n as any) || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (parseFloat(n as any) || 0).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
-export default function DeceasedInventoryPage() {
-  const [inventory, setInventory] = useState<InventoryRecord[]>([]);
-  const [displayData, setDisplayData] = useState<InventoryRecord[]>([]);
+function getGraveStatusBadgeClass(status: string) {
+  const s = (status || '').toLowerCase();
+  if (s === 'occupied') return styles.statusOccupied;
+  if (s === 'reserved') return styles.statusReserved;
+  if (s === 'available') return styles.statusAvailable;
+  return styles.statusVerify;
+}
+
+function getGenderTagClass(gender: string) {
+  const g = (gender || '').toLowerCase();
+  if (g === 'male') return `${styles.genderTag} ${styles.genderMale}`;
+  if (g === 'female') return `${styles.genderTag} ${styles.genderFemale}`;
+  return styles.genderTag;
+}
+
+function extractYear(isoDate: string): string | null {
+  if (!isoDate || isoDate.length < 4) return null;
+  const yr = isoDate.slice(0, 4);
+  return /^\d{4}$/.test(yr) ? yr : null;
+}
+
+export default function DeceasedInformationPage() {
+  const [inventory, setInventory] = useState<DeceasedInventoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
 
-  const [filterName, setFilterName] = useState('');
-  const [filterYear, setFilterYear] = useState('');
-  const [filterStatus, setFilterStatus] = useState('all');
+  // Search, Filters & Sorting
+  const [searchQuery, setSearchQuery] = useState('');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [filterSection, setFilterSection] = useState('all');
+  const [filterGraveStatus, setFilterGraveStatus] = useState('all');
+  const [filterYear, setFilterYear] = useState('all');
+  const [sortField, setSortField] = useState<SortField>('newest');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
 
-  const [editMode, setEditMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Modals state
+  // Modals
   const [showRecordModal, setShowRecordModal] = useState(false);
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [showImportSum, setShowImportSum] = useState(false);
-  const [importSummary, setImportSummary] = useState<any>(null);
+  const [editingOriginal, setEditingOriginal] = useState<DeceasedInventoryItem | null>(null);
+  const [unlockRefId, setUnlockRefId] = useState(false);
+
+  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [detailRecord, setDetailRecord] = useState<DeceasedInventoryItem | null>(null);
 
   const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [archiveTargetIds, setArchiveTargetIds] = useState<string[]>([]);
+  const [archiveTargetLabel, setArchiveTargetLabel] = useState('');
   const [archiveReason, setArchiveReason] = useState('');
   const [archiveLoading, setArchiveLoading] = useState(false);
 
+  // Audit, Import & Toast feedback
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [auditResult, setAuditResult] = useState<{
+    totalScanned: number;
+    flaggedCount: number;
+    verifiedCount: number;
+    syncedLinks: number;
+  } | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Focus ref for edits
-  const editableRefs = useRef<{ [key: string]: HTMLTableCellElement | null }>({});
-
-  // Payors list for dropdown selection
-  const [existingPayors, setExistingPayors] = useState<Array<{ id: string; name: string; contactNo: string; address: string; deceasedCount: number }>>([]);
+  // Registered payors list for dropdown selection
+  const [existingPayors, setExistingPayors] = useState<
+    Array<{ id: string; name: string; contactNo: string; address: string; deceasedCount: number }>
+  >([]);
   const [payorSelectMode, setPayorSelectMode] = useState<'existing' | 'new' | 'unassigned'>('existing');
 
-  // Record Form state
+  // Add / Edit Form state
   const [formState, setFormState] = useState({
-    id: '', ref: '', payor: '', payorId: '', relationship: 'Relative', graveLocation: '', deceased: '', gender: 'Male', address: '', contact: '',
-    birthDate: '', deathDate: '', yearPaid: new Date().getFullYear().toString(), totalAmount: '', amountPaid: '', duePaymentSchedule: '', civilStatus: 'Single', remarks: ''
+    id: '',
+    ref: '',
+    deceased: '',
+    gender: 'Unknown',
+    birthDate: '',
+    deathDate: '',
+    ageAtDeath: '',
+    ageManuallyEdited: false,
+    civilStatus: '',
+    nationality: 'Filipino',
+    causeOfDeath: '',
+    burialDate: '',
+    sectionBlock: '',
+    lotNumber: '',
+    graveStatus: 'Occupied',
+    payor: '',
+    payorId: '',
+    relationship: 'Relative',
+    contact: '',
+    address: '',
+    annualRentalRate: '500',
+    totalAmount: '',
+    amountPaid: '',
+    additionalInfo: '',
   });
 
-  // Inline Validation state
-  const [errors, setErrors] = useState<{[key: string]: string}>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [modalError, setModalError] = useState('');
+  const [formStep, setFormStep] = useState<1 | 2 | 3>(1);
+  const [isSaving, setIsSaving] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [showEditPickerModal, setShowEditPickerModal] = useState(false);
+  const [editPickerQuery, setEditPickerQuery] = useState('');
 
-  // Helper to handle field change and dynamically clear errors
+  const showToast = (message: string, isError = false) => {
+    setToast({ message, isError });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const handleFieldChange = (field: string, value: string) => {
-    setFormState(prev => ({ ...prev, [field]: value }));
+    setFormState((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'birthDate' || field === 'deathDate') {
+        const computed = calculateAgeAtDeath(
+          field === 'birthDate' ? value : prev.birthDate,
+          field === 'deathDate' ? value : prev.deathDate
+        );
+        if (computed !== null) {
+          next.ageAtDeath = String(computed);
+          next.ageManuallyEdited = false;
+        } else if (!prev.ageManuallyEdited) {
+          next.ageAtDeath = '';
+        }
+      }
+      if (field === 'ageAtDeath') {
+        next.ageManuallyEdited = value.trim() !== '';
+      }
+      return next;
+    });
+
     if (errors[field]) {
-      setErrors(prev => {
+      setErrors((prev) => {
         const next = { ...prev };
         delete next[field];
         return next;
       });
     }
+    if (modalError) setModalError('');
   };
 
-  // Payment Details state
-  const [paymentDetails, setPaymentDetails] = useState<InventoryRecord | null>(null);
-
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const q = sp.get('search');
+      if (q) setSearchQuery(q);
+    }
     loadInventory();
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === INVENTORY_KEY || e.key === PAYMENTS_KEY) loadInventory();
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  useEffect(() => {
-    applyFilters(inventory);
-  }, [filterName, filterYear, filterStatus, inventory]);
-
   const loadInventory = async () => {
-    // Try to load from DB first
+    setLoading(true);
     try {
       const [res, pRes] = await Promise.all([
         getDeceasedRecords(),
@@ -136,180 +251,376 @@ export default function DeceasedInventoryPage() {
       }
 
       if (res.success && res.records) {
-        const dbRecords: InventoryRecord[] = res.records.map((r: any) => ({
-          id: r.id,
-          ref: r.REF_NO,
-          payor: r.PAYORS_NAME,
-          payorId: r.payorId || null,
-          contact: r.CONTACT_NO,
-          deceased: r.NAME_OF_DECEASED,
-          address: r.ADDRESS,
-          birthDate: r.DATE_OF_BIRTH ? (new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] || '') : '',
-          deathDate: r.DATE_OF_DEATH ? (new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] || '') : '',
-          yearPaid: r.YEAR.toString(),
-          totalAmount: r.TOTAL_DUE,
-          amountPaid: r.PAID,
-          balance: r.BALANCE,
-          paymentStatus: (r.STATUS || 'pending').toLowerCase() as any,
-          remarks: r.REMARKS || '',
-          relationship: r.relationship || 'Relative',
-          graveLocation: r.graveLocation || r.REMARKS || 'Unassigned Plot',
-          gender: 'Male', civilStatus: 'Single', nationality: 'Filipino', payments: [], orNo: '', datePaid: '', verified: true
-        }));
-        
-        const saved = localStorage.getItem(INVENTORY_KEY);
-        let localRecs: InventoryRecord[] = [];
-        if (saved) {
-          try { localRecs = JSON.parse(saved); } catch(e){}
-        }
-        
-        const dbNames = new Set(dbRecords.map(r => r.deceased.toLowerCase()));
-        const legacyRecs = localRecs.filter(r => !dbNames.has((r.deceased || '').toLowerCase()));
-        
-        setInventory([...dbRecords, ...legacyRecs]);
-        return;
+        const mapped: DeceasedInventoryItem[] = res.records.map((r: any) => {
+          const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
+          const totalPaid = parseFloat(r.PAID as any) || 0;
+          const balance =
+            typeof r.BALANCE === 'number'
+              ? Math.max(0, r.BALANCE)
+              : Math.max(0, totalDue - totalPaid);
+          const rawStatus = (r.STATUS || '').toUpperCase();
+          let paymentStatus: 'paid' | 'partial' | 'unpaid' = 'unpaid';
+          if (rawStatus === 'PAID' || (balance === 0 && (totalDue > 0 || totalPaid > 0))) {
+            paymentStatus = 'paid';
+          } else if (rawStatus === 'PARTIAL' || (totalPaid > 0 && balance > 0)) {
+            paymentStatus = 'partial';
+          } else {
+            paymentStatus = 'unpaid';
+          }
+
+          const realPayments: PaymentHistoryItem[] = Array.isArray(r.payments)
+            ? r.payments
+              .filter(
+                (p: any) =>
+                  !p.isPlaceholder && ((parseFloat(p.PAID as any) || 0) > 0 || Boolean(p.OR_NO))
+              )
+              .map((p: any) => ({
+                id: p.id,
+                ref: p.REF_NO,
+                date: p.DATE_PAID || formatDateISO(p.createdAt),
+                amount: parseFloat(p.PAID as any) || 0,
+                or: p.OR_NO || '',
+                method: p.METHOD || 'Cash',
+                remarks: p.REMARKS || '',
+              }))
+            : [];
+
+          const birthDate = formatDateISO(r.DATE_OF_BIRTH);
+          const deathDate = formatDateISO(r.DATE_OF_DEATH);
+          const burialDate = formatDateISO(r.burialDate);
+          const computedAge =
+            r.ageAtDeath !== null && r.ageAtDeath !== undefined
+              ? r.ageAtDeath
+              : calculateAgeAtDeath(birthDate, deathDate);
+
+          return {
+            id: r.id,
+            ref: r.REF_NO,
+            payorId: r.payorId || null,
+            payor: r.payor?.name || r.PAYORS_NAME || 'Unassigned',
+            contact: r.payor?.contactNo || r.CONTACT_NO || 'N/A',
+            address: r.payor?.address || r.ADDRESS || '—',
+            deceased: r.NAME_OF_DECEASED,
+            gender: r.gender || 'Unknown',
+            ageAtDeath: computedAge,
+            birthDate,
+            deathDate,
+            burialDate,
+            civilStatus: r.civilStatus || '',
+            nationality: r.nationality || 'Filipino',
+            causeOfDeath: r.causeOfDeath || '',
+            sectionBlock: r.sectionBlock || '',
+            lotNumber: r.lotNumber || '',
+            graveLocation: r.graveLocation || r.REMARKS || 'Unassigned Plot',
+            graveStatus: r.graveStatus || 'Occupied',
+            additionalInfo: r.additionalInfo || '',
+            remarks: r.REMARKS || '',
+            relationship: r.relationship || 'Relative',
+            totalAmount: totalDue,
+            amountPaid: totalPaid,
+            balance,
+            paymentStatus,
+            annualRentalRate: r.annualRentalRate || 500,
+            needsReview: Boolean(r.needsReview),
+            reviewFlags: Array.isArray(r.reviewFlags) ? r.reviewFlags : [],
+            dataVerified: Boolean(r.dataVerified),
+            createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : '',
+            payments: realPayments,
+            smsCount: r._count?.smsNotifications ?? 0,
+          };
+        });
+
+        setInventory(mapped);
+        setDetailRecord((prev) => (prev ? mapped.find((m) => m.id === prev.id) || null : null));
       }
-    } catch(e) {
-      console.error(e);
-    }
-    
-    // Fallback to local storage
-    const saved = localStorage.getItem(INVENTORY_KEY);
-    if (saved) {
-      try {
-        setInventory(JSON.parse(saved));
-      } catch (e) { }
+    } catch (e) {
+      console.error('Failed to load deceased records:', e);
+      showToast('Failed to load deceased records. Please refresh.', true);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const calculateBalance = (record: any) => {
-    const totalDue = parseFloat(record.totalAmount) || parseFloat(record.amount) || 0;
-    let totalPaid = 0;
-    if (Array.isArray(record.payments) && record.payments.length > 0) {
-      totalPaid = record.payments.reduce((sum: number, p: any) => sum + (parseFloat(p.amount) || 0), 0);
-    } else {
-      totalPaid = parseFloat(record.amountPaid) || 0;
+  // Dynamic filter dropdown options
+  const sectionOptions = useMemo(() => {
+    const set = new Set<string>(KNOWN_SECTIONS);
+    for (const r of inventory) {
+      if (r.sectionBlock) set.add(r.sectionBlock);
     }
-    const balance = Math.max(0, totalDue - totalPaid);
-    const pct = totalDue > 0 ? Math.min(100, (totalPaid / totalDue) * 100) : 0;
-    let paymentStatus = 'pending';
-    if (totalDue > 0 && totalPaid >= totalDue) paymentStatus = 'paid';
-    else if (totalPaid > 0) paymentStatus = 'partial';
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [inventory]);
 
-    return { totalDue, totalPaid, balance, paymentStatus, pct };
-  };
+  const yearOptions = useMemo(() => {
+    const years = new Set<string>();
+    for (const r of inventory) {
+      const bYr = extractYear(r.burialDate);
+      const dYr = extractYear(r.deathDate);
+      if (bYr) years.add(bYr);
+      if (dYr) years.add(dYr);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [inventory]);
 
-  const applyFilters = (data: InventoryRecord[]) => {
-    const nameQ = filterName.toLowerCase();
-    const yearQ = filterYear.trim();
-    const stQ = filterStatus;
+  // Filtered & sorted rows
+  const displayData = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    const dirMultiplier = sortDir === 'asc' ? 1 : -1;
 
-    const filtered = data.filter(r => {
-      if (nameQ && !((r.deceased || '').toLowerCase().includes(nameQ) || (r.payor || '').toLowerCase().includes(nameQ))) return false;
-      if (yearQ && !((r.yearPaid || '').includes(yearQ)) && !((r.deathDate || '').includes(yearQ))) return false;
-      if (stQ !== 'all' && r.paymentStatus !== stQ) return false;
-      return true;
-    });
-    setDisplayData(filtered);
+    return inventory
+      .filter((r) => {
+        if (q) {
+          const match =
+            r.deceased.toLowerCase().includes(q) ||
+            r.ref.toLowerCase().includes(q) ||
+            r.lotNumber.toLowerCase().includes(q) ||
+            r.sectionBlock.toLowerCase().includes(q) ||
+            r.graveLocation.toLowerCase().includes(q) ||
+            r.payor.toLowerCase().includes(q) ||
+            (r.causeOfDeath || '').toLowerCase().includes(q);
+          if (!match) return false;
+        }
+
+        if (quickFilter === 'verified' && r.needsReview) return false;
+        if (quickFilter === 'review' && !r.needsReview) return false;
+        if (quickFilter === 'occupied' && r.graveStatus.toLowerCase() !== 'occupied') return false;
+        if (
+          quickFilter === 'needsVerification' &&
+          r.graveStatus.toLowerCase() !== 'needs verification'
+        ) {
+          return false;
+        }
+        if (
+          quickFilter === 'unassignedPayor' &&
+          r.payorId &&
+          r.payor.toLowerCase() !== 'unassigned'
+        ) {
+          return false;
+        }
+
+        if (filterSection !== 'all' && r.sectionBlock !== filterSection) return false;
+        if (filterGraveStatus !== 'all' && r.graveStatus !== filterGraveStatus) return false;
+        if (filterYear !== 'all') {
+          const bYr = extractYear(r.burialDate);
+          const dYr = extractYear(r.deathDate);
+          if (bYr !== filterYear && dYr !== filterYear) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        let cmp = 0;
+        if (sortField === 'name') {
+          cmp = a.deceased.localeCompare(b.deceased);
+        } else if (sortField === 'ref') {
+          cmp = a.ref.localeCompare(b.ref);
+        } else if (sortField === 'burialDate') {
+          cmp = (a.burialDate || '').localeCompare(b.burialDate || '');
+        } else if (sortField === 'deathDate') {
+          cmp = (a.deathDate || '').localeCompare(b.deathDate || '');
+        } else if (sortField === 'lotNumber') {
+          const lotA = a.lotNumber || a.graveLocation || '';
+          const lotB = b.lotNumber || b.graveLocation || '';
+          cmp = lotA.localeCompare(lotB, undefined, { numeric: true, sensitivity: 'base' });
+        } else if (sortField === 'review') {
+          cmp = Number(a.needsReview) - Number(b.needsReview);
+        } else {
+          cmp = (a.createdAt || '').localeCompare(b.createdAt || '');
+        }
+        return cmp * dirMultiplier;
+      });
+  }, [
+    inventory,
+    searchQuery,
+    quickFilter,
+    filterSection,
+    filterGraveStatus,
+    filterYear,
+    sortField,
+    sortDir,
+  ]);
+
+  useEffect(() => {
     setCurrentPage(1);
+  }, [searchQuery, quickFilter, filterSection, filterGraveStatus, filterYear, sortField, sortDir]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    quickFilter !== 'all' ||
+    filterSection !== 'all' ||
+    filterGraveStatus !== 'all' ||
+    filterYear !== 'all';
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setQuickFilter('all');
+    setFilterSection('all');
+    setFilterGraveStatus('all');
+    setFilterYear('all');
+    setSortField('newest');
+    setSortDir('desc');
   };
 
-  const saveInventory = (newInv: InventoryRecord[]) => {
-    setInventory(newInv);
-    localStorage.setItem(INVENTORY_KEY, JSON.stringify(newInv));
+  const handleHeaderSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir(field === 'name' || field === 'ref' || field === 'lotNumber' ? 'asc' : 'desc');
+    }
   };
 
-  // Status checks
+  // Summary metrics
   const totalRecs = inventory.length;
-  const paidRecs = inventory.filter(r => r.paymentStatus === 'paid').length;
-  const partialRecs = inventory.filter(r => r.paymentStatus === 'partial').length;
-  const pendingRecs = inventory.filter(r => r.paymentStatus === 'pending' || !r.paymentStatus).length;
-  const maleRecs = inventory.filter(r => r.gender === 'Male').length;
-  const femaleRecs = inventory.filter(r => r.gender === 'Female').length;
+  const verifiedRecs = inventory.filter((r) => !r.needsReview).length;
+  const reviewRecs = inventory.filter((r) => r.needsReview).length;
+  const occupiedRecs = inventory.filter((r) => r.graveStatus.toLowerCase() === 'occupied').length;
+  const verifyGraveRecs = inventory.filter(
+    (r) => r.graveStatus.toLowerCase() === 'needs verification'
+  ).length;
+  const unassignedPayorRecs = inventory.filter(
+    (r) => !r.payorId || r.payor.toLowerCase() === 'unassigned'
+  ).length;
+  const assignedPayorRecs = totalRecs - unassignedPayorRecs;
 
-  const handleArchiveSelected = () => {
-    if (selectedIds.size === 0) return alert('Select at least one row to archive.');
+  // Pagination
+  const totalPages = Math.max(1, Math.ceil(displayData.length / rowsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const indexOfLastRecord = safePage * rowsPerPage;
+  const indexOfFirstRecord = indexOfLastRecord - rowsPerPage;
+  const currentRecords = displayData.slice(indexOfFirstRecord, indexOfLastRecord);
+  const showingStart = displayData.length === 0 ? 0 : indexOfFirstRecord + 1;
+  const showingEnd = Math.min(indexOfLastRecord, displayData.length);
+
+  const getPageNumbers = () => {
+    const pages: (number | '...')[] = [];
+    if (totalPages <= 5) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+    } else if (safePage <= 3) {
+      pages.push(1, 2, 3, 4, '...', totalPages);
+    } else if (safePage >= totalPages - 2) {
+      pages.push(1, '...', totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+    } else {
+      pages.push(1, '...', safePage - 1, safePage, safePage + 1, '...', totalPages);
+    }
+    return pages;
+  };
+
+  // Actions
+  const handleRunAudit = async () => {
+    setIsAuditing(true);
+    try {
+      const res = await runDataIntegrityAudit();
+      if (res.success && res.summary) {
+        setAuditResult(res.summary);
+        await loadInventory();
+      } else {
+        showToast(res.error || 'Data integrity audit failed.', true);
+      }
+    } catch (e: any) {
+      showToast(e?.message || 'Audit failed.', true);
+    } finally {
+      setIsAuditing(false);
+    }
+  };
+
+  const handleMarkVerified = async (id: string) => {
+    setVerifyingId(id);
+    try {
+      const res = await markDeceasedRecordVerified(id);
+      if (res.success) {
+        await loadInventory();
+        showToast('Record marked as verified.');
+      } else {
+        showToast(res.error || 'Failed to mark record verified.', true);
+      }
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const openArchiveDialog = (ids: string[], label: string) => {
+    if (ids.length === 0) return;
+    setArchiveTargetIds(ids);
+    setArchiveTargetLabel(label);
     setArchiveReason('');
     setShowArchiveModal(true);
   };
 
   const executeArchive = async () => {
+    if (archiveTargetIds.length === 0) return;
     setArchiveLoading(true);
-    for (const id of Array.from(selectedIds)) {
-      if (id.length > 20) {
+    try {
+      for (const id of archiveTargetIds) {
         await archiveDeceasedRecord(id, archiveReason);
       }
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of archiveTargetIds) next.delete(id);
+        return next;
+      });
+      setShowArchiveModal(false);
+      setShowDetailModal(false);
+      await loadInventory();
+      showToast(
+        archiveTargetIds.length === 1
+          ? 'Deceased record archived. Payment and SMS history preserved.'
+          : `${archiveTargetIds.length} deceased records archived.`
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to archive record(s).', true);
+    } finally {
+      setArchiveLoading(false);
     }
-    const newInv = inventory.filter(r => !selectedIds.has(r.id));
-    saveInventory(newInv);
-    await loadInventory();
-    setSelectedIds(new Set());
-    setArchiveLoading(false);
-    setShowArchiveModal(false);
-  };
-
-  const calculateDueDate = (totalAmt: string, paidAmt: string) => {
-    const amt = parseFloat(paidAmt) || parseFloat(totalAmt) || 0;
-    if (amt >= 1000) {
-      const years = Math.floor(amt / 1000);
-      const base = new Date();
-      base.setFullYear(base.getFullYear() + years);
-      return base.toISOString().split('T')[0];
-    }
-    return '';
-  };
-
-  const handleAmountChange = (field: 'totalAmount' | 'amountPaid', val: string) => {
-    const nextState = { ...formState, [field]: val };
-    const computed = calculateDueDate(nextState.totalAmount, nextState.amountPaid);
-    if (computed) {
-      nextState.duePaymentSchedule = computed;
-    }
-    setFormState(nextState);
-    setErrors(prev => {
-      const next = { ...prev };
-      delete next[field];
-      if (computed && next.duePaymentSchedule) {
-        delete next.duePaymentSchedule;
-      }
-      return next;
-    });
   };
 
   const openNewRecord = () => {
     setErrors({});
-    setPayorSelectMode(existingPayors.length > 0 ? 'existing' : 'new');
-    const firstPayor = existingPayors[0];
+    setModalError('');
+    setFormStep(1);
+    setEditingOriginal(null);
+    setUnlockRefId(false);
+    setPayorSelectMode('new');
     setFormState({
       id: '',
-      ref: `${new Date().getFullYear()}-000`,
-      payor: firstPayor ? firstPayor.name : '',
-      payorId: firstPayor ? firstPayor.id : '',
-      relationship: 'Relative',
-      graveLocation: '',
+      ref: '',
       deceased: '',
-      gender: 'Male',
-      address: firstPayor ? firstPayor.address : '',
-      contact: firstPayor ? firstPayor.contactNo : '',
+      gender: 'Unknown',
       birthDate: '',
       deathDate: '',
-      yearPaid: new Date().getFullYear().toString(),
-      totalAmount: '',
-      amountPaid: '',
-      duePaymentSchedule: '',
-      civilStatus: 'Single',
-      remarks: ''
+      ageAtDeath: '',
+      ageManuallyEdited: false,
+      civilStatus: '',
+      nationality: 'Filipino',
+      causeOfDeath: '',
+      burialDate: '',
+      sectionBlock: 'Section A',
+      lotNumber: '',
+      graveStatus: 'Occupied',
+      payor: '',
+      payorId: '',
+      relationship: 'Relative',
+      contact: '',
+      address: 'Jasaan, Misamis Oriental',
+      annualRentalRate: '500',
+      totalAmount: '550',
+      amountPaid: '0',
+      additionalInfo: '',
     });
     setShowRecordModal(true);
   };
 
-  const openEditModal = (id: string) => {
-    const r = inventory.find(x => x.id === id);
-    if (!r) return;
+  const openEditModal = (r: DeceasedInventoryItem) => {
     setErrors({});
-    const isUnassigned = !r.payor || r.payor.toLowerCase() === 'unassigned';
-    const matchPayor = existingPayors.find(p => p.id === r.payorId || p.name.toLowerCase() === (r.payor || '').toLowerCase());
-    
+    setModalError('');
+    setFormStep(1);
+    setEditingOriginal(r);
+    setUnlockRefId(false);
+
+    const isUnassigned = !r.payorId && (!r.payor || r.payor.toLowerCase() === 'unassigned');
+    const matchPayor = existingPayors.find(
+      (p) => p.id === r.payorId || p.name.toLowerCase() === (r.payor || '').toLowerCase()
+    );
+
     if (isUnassigned) {
       setPayorSelectMode('unassigned');
     } else if (matchPayor) {
@@ -318,111 +629,315 @@ export default function DeceasedInventoryPage() {
       setPayorSelectMode('new');
     }
 
+    const computedFromDates = calculateAgeAtDeath(r.birthDate, r.deathDate);
+
     setFormState({
       id: r.id,
       ref: r.ref,
+      deceased: r.deceased,
+      gender: r.gender || 'Unknown',
+      birthDate: r.birthDate || '',
+      deathDate: r.deathDate || '',
+      ageAtDeath: r.ageAtDeath !== null && r.ageAtDeath !== undefined ? String(r.ageAtDeath) : '',
+      ageManuallyEdited: r.ageAtDeath !== null && computedFromDates === null,
+      civilStatus: r.civilStatus || '',
+      nationality: r.nationality || 'Filipino',
+      causeOfDeath: r.causeOfDeath || '',
+      burialDate: r.burialDate || '',
+      sectionBlock: r.sectionBlock || '',
+      lotNumber: r.lotNumber || '',
+      graveStatus: r.graveStatus || 'Occupied',
       payor: r.payor || '',
       payorId: r.payorId || matchPayor?.id || '',
       relationship: r.relationship || 'Relative',
-      graveLocation: r.graveLocation || r.remarks || '',
-      deceased: r.deceased,
-      gender: r.gender || 'Male',
-      address: r.address || '',
       contact: r.contact || '',
-      birthDate: r.birthDate || '',
-      deathDate: r.deathDate,
-      yearPaid: r.yearPaid,
-      totalAmount: r.totalAmount?.toString() || '',
-      amountPaid: r.amountPaid?.toString() || '',
-      duePaymentSchedule: r.duePaymentSchedule || '',
-      civilStatus: r.civilStatus || 'Single',
-      remarks: r.remarks || ''
+      address: r.address || '',
+      annualRentalRate: (r.annualRentalRate ?? 500).toString(),
+      totalAmount: r.totalAmount?.toString() || '0',
+      amountPaid: r.amountPaid?.toString() || '0',
+      additionalInfo: r.additionalInfo || '',
     });
     setShowRecordModal(true);
   };
 
-  const saveRecord = async () => {
-    const newErrors: {[key: string]: string} = {};
-    if (!formState.ref?.trim()) newErrors.ref = 'Please enter reference number.';
-    
-    // Payor validation based on mode
-    if (payorSelectMode === 'existing') {
-      if (!formState.payor?.trim() && !formState.payorId) {
-        newErrors.payor = 'Please select a registered payor from the list.';
-      }
-    } else if (payorSelectMode === 'new') {
-      if (!formState.payor?.trim()) {
-        newErrors.payor = "Please enter payor's name.";
-      }
-      if (!formState.contact?.trim()) {
-        newErrors.contact = 'Please enter a valid phone number.';
-      }
-      if (!formState.address?.trim()) {
-        newErrors.address = 'Please enter address.';
+  const handleToolbarEditClick = () => {
+    if (selectedIds.size === 1) {
+      const onlyId = Array.from(selectedIds)[0];
+      const match = inventory.find((item) => item.id === onlyId);
+      if (match) {
+        openEditModal(match);
+        return;
       }
     }
-    // If payorSelectMode === 'unassigned', payor, contact and address are not required!
+    setEditPickerQuery('');
+    setShowEditPickerModal(true);
+  };
 
-    if (!formState.deceased?.trim()) newErrors.deceased = 'Please enter name of deceased.';
-    if (!formState.birthDate) newErrors.birthDate = 'Please enter date of birth.';
-    if (!formState.deathDate) newErrors.deathDate = 'Please enter date of death.';
-    if (formState.totalAmount === '') newErrors.totalAmount = 'Please enter total amount due.';
-    if (formState.amountPaid === '') newErrors.amountPaid = 'Please enter initial payment.';
-    if (!formState.duePaymentSchedule) newErrors.duePaymentSchedule = 'Please select due date.';
-    if (!formState.remarks?.trim() && !formState.graveLocation?.trim()) newErrors.remarks = 'Please enter remarks / lot no.';
+  const validateStep = (step: 1 | 2 | 3): Record<string, string> => {
+    const stepErrors: Record<string, string> = {};
+    const todayIso = new Date().toISOString().split('T')[0] || '';
+
+    if (step === 1) {
+      if (!formState.deceased?.trim() || formState.deceased.trim().length < 2) {
+        stepErrors.deceased = 'Full name of the deceased is required (at least 2 characters).';
+      }
+      if (formState.birthDate && formState.birthDate > todayIso) {
+        stepErrors.birthDate = 'Date of Birth cannot be in the future.';
+      }
+      if (!formState.id && !formState.deathDate) {
+        stepErrors.deathDate = 'Date of Death is required for new deceased registration.';
+      } else if (formState.deathDate && formState.deathDate > todayIso) {
+        stepErrors.deathDate = 'Date of Death cannot be in the future.';
+      } else if (formState.birthDate && formState.deathDate && formState.deathDate < formState.birthDate) {
+        stepErrors.deathDate = 'Date of Death cannot be earlier than Date of Birth.';
+      }
+      if (formState.ageAtDeath.trim() !== '') {
+        const ageNum = Number(formState.ageAtDeath);
+        if (!Number.isInteger(ageNum) || ageNum < 0 || ageNum > 130) {
+          stepErrors.ageAtDeath = 'Enter a valid whole age between 0 and 130.';
+        }
+      }
+    }
+
+    if (step === 2) {
+      if (formState.deathDate && formState.burialDate && formState.burialDate < formState.deathDate) {
+        stepErrors.burialDate = 'Burial Date cannot be earlier than Date of Death.';
+      }
+      if (!formState.sectionBlock?.trim()) {
+        stepErrors.sectionBlock = 'Section / Block is required.';
+      }
+      if (!formState.lotNumber?.trim()) {
+        stepErrors.lotNumber = 'Grave / Lot Number is required.';
+      }
+    }
+
+    if (step === 3) {
+      if (payorSelectMode === 'existing' && !formState.payorId) {
+        stepErrors.payor = 'Select a registered payor or switch to New Payor / Unassigned.';
+      } else if (payorSelectMode === 'new' && !formState.payor?.trim()) {
+        stepErrors.payor = 'Enter the full name of the new responsible payor.';
+      }
+      if (payorSelectMode === 'new' && formState.contact?.trim()) {
+        const digits = formState.contact.replace(/[^0-9]/g, '');
+        if (digits.length < 7 || digits.length > 15) {
+          stepErrors.contact = 'Enter a valid contact number (e.g. 09XX XXX XXXX).';
+        }
+      }
+      const rentalRateNum = parseFloat(formState.annualRentalRate);
+      if (Number.isNaN(rentalRateNum) || rentalRateNum < 0) {
+        stepErrors.annualRentalRate = 'Annual rental rate must be 0 or greater.';
+      }
+      const dueNum = parseFloat(formState.totalAmount) || 0;
+      const paidNum = parseFloat(formState.amountPaid) || 0;
+      if (dueNum < 0) stepErrors.totalAmount = 'Assessment due cannot be negative.';
+      if (paidNum < 0) stepErrors.amountPaid = 'Initial payment cannot be negative.';
+      if (!formState.id && dueNum > 0 && paidNum > dueNum) {
+        stepErrors.amountPaid = 'Initial payment cannot exceed total assessment due.';
+      }
+    }
+
+    return stepErrors;
+  };
+
+  const handleGoToStep = (target: 1 | 2 | 3) => {
+    if (target <= formStep) {
+      setModalError('');
+      setFormStep(target);
+      return;
+    }
+    // Validate intermediate steps before moving forward
+    for (let s = formStep; s < target; s++) {
+      const stepErrs = validateStep(s as 1 | 2 | 3);
+      if (Object.keys(stepErrs).length > 0) {
+        setErrors((prev) => ({ ...prev, ...stepErrs }));
+        setFormStep(s as 1 | 2 | 3);
+        setModalError('Please complete the required fields in this step before proceeding.');
+        return;
+      }
+    }
+    setModalError('');
+    setFormStep(target);
+  };
+
+  const handleNextStep = () => {
+    const stepErrs = validateStep(formStep);
+    if (Object.keys(stepErrs).length > 0) {
+      setErrors((prev) => ({ ...prev, ...stepErrs }));
+      setModalError('Please complete the highlighted fields before continuing to the next step.');
+      return;
+    }
+    setModalError('');
+    setFormStep((prev) => (prev === 1 ? 2 : 3));
+  };
+
+  const saveRecord = async () => {
+    const err1 = validateStep(1);
+    const err2 = validateStep(2);
+    const err3 = validateStep(3);
+    const newErrors: Record<string, string> = { ...err1, ...err2, ...err3 };
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
+      if (Object.keys(err1).length > 0) setFormStep(1);
+      else if (Object.keys(err2).length > 0) setFormStep(2);
+      else setFormStep(3);
+      setModalError('Please review the highlighted fields before saving.');
       return;
     }
+
     setErrors({});
+    setModalError('');
+    setIsSaving(true);
 
-    const totalAmount = parseFloat(formState.totalAmount) || 0;
-    const amountPaid = parseFloat(formState.amountPaid) || 0;
+    try {
+      const resolvedPayorName =
+        payorSelectMode === 'unassigned' ? 'Unassigned' : formState.payor?.trim() || 'Unassigned';
+      const resolvedPayorId =
+        payorSelectMode === 'existing' ? formState.payorId || null : null;
 
-    const resolvedPayorName = payorSelectMode === 'unassigned' ? 'Unassigned' : (formState.payor?.trim() || 'Unassigned');
-    const resolvedPayorId = payorSelectMode === 'unassigned' ? null : (formState.payorId || null);
-    const resolvedGraveLocation = formState.graveLocation?.trim() || formState.remarks?.trim() || 'Unassigned Plot';
+      const parsedAge =
+        formState.ageAtDeath.trim() !== '' && Number.isFinite(Number(formState.ageAtDeath))
+          ? Math.round(Number(formState.ageAtDeath))
+          : null;
 
-    // Save to PostgreSQL Backend
-    const dbData = {
-      PAYORS_NAME: resolvedPayorName,
-      CONTACT_NO: formState.contact?.trim() || 'N/A',
-      NAME_OF_DECEASED: formState.deceased.trim(),
-      ADDRESS: formState.address?.trim() || 'Jasaan, Misamis Oriental',
-      DATE_OF_BIRTH: formState.birthDate || (new Date().toISOString().split('T')[0] as string),
-      DATE_OF_DEATH: formState.deathDate || (new Date().toISOString().split('T')[0] as string),
-      YEAR: parseInt(formState.yearPaid) || new Date().getFullYear(),
-      TOTAL_DUE: totalAmount,
-      PAID: amountPaid,
-      REMARKS: formState.remarks?.trim() || resolvedGraveLocation,
-      payorId: resolvedPayorId,
-      graveLocation: resolvedGraveLocation,
-      relationship: formState.relationship || 'Relative',
-    };
-    
-    if (formState.id && formState.id.length > 20) {
-      // DB record update
-      await updateDeceasedRecord(formState.id, dbData);
-    } else if (!formState.id) {
-      await addDeceasedRecord(dbData);
+      const secClean = formState.sectionBlock.trim();
+      const lotClean = formState.lotNumber.trim();
+      const combinedLocation =
+        secClean && lotClean ? `${secClean} - ${lotClean}` : lotClean || secClean || undefined;
+
+      const rentalRateNum = parseFloat(formState.annualRentalRate);
+      const dueNum = parseFloat(formState.totalAmount) || 0;
+      const paidNum = parseFloat(formState.amountPaid) || 0;
+
+      const payload: any = {
+        REF_NO: formState.id
+          ? unlockRefId
+            ? formState.ref?.trim() || undefined
+            : editingOriginal?.ref
+          : formState.ref?.trim() || undefined,
+        PAYORS_NAME: resolvedPayorName,
+        payorId: payorSelectMode === 'new' ? undefined : resolvedPayorId,
+        CONTACT_NO:
+          payorSelectMode === 'unassigned' ? 'N/A' : formState.contact?.trim() || 'N/A',
+        ADDRESS:
+          payorSelectMode === 'unassigned'
+            ? 'Jasaan, Misamis Oriental'
+            : formState.address?.trim() || 'Jasaan, Misamis Oriental',
+        NAME_OF_DECEASED: formState.deceased.trim(),
+        DATE_OF_BIRTH: formState.birthDate || null,
+        DATE_OF_DEATH: formState.deathDate || null,
+        ageAtDeath: parsedAge,
+        burialDate: formState.burialDate || null,
+        gender: formState.gender || 'Unknown',
+        civilStatus: formState.civilStatus || '',
+        nationality: formState.nationality?.trim() || 'Filipino',
+        causeOfDeath: formState.causeOfDeath?.trim() || null,
+        sectionBlock: secClean,
+        lotNumber: lotClean,
+        graveLocation: combinedLocation,
+        graveStatus: formState.graveStatus || 'Occupied',
+        relationship: formState.relationship?.trim() || 'Relative',
+        additionalInfo: formState.additionalInfo?.trim() || '',
+        annualRentalRate: Number.isFinite(rentalRateNum) && rentalRateNum > 0 ? rentalRateNum : 500,
+        TOTAL_DUE: dueNum,
+      };
+
+      // Only pass PAID on new record creation so edits never overwrite existing payment history
+      if (!formState.id) {
+        payload.PAID = paidNum;
+      }
+
+      const res = formState.id
+        ? await updateDeceasedRecord(formState.id, payload)
+        : await addDeceasedRecord(payload);
+
+      if (!res.success) {
+        setModalError(res.error || 'Failed to save deceased record.');
+        return;
+      }
+
+      const wasEdit = Boolean(formState.id);
+      const savedRef = (res as any).record?.REF_NO || '';
+      const savedPayor = (res as any).record?.PAYORS_NAME || resolvedPayorName;
+      setShowRecordModal(false);
+      setEditingOriginal(null);
+      if (!wasEdit) {
+        resetAllFilters();
+        setCurrentPage(1);
+      }
+      await loadInventory();
+      showToast(
+        wasEdit
+          ? `Updated "${formState.deceased.trim()}" and synced linked Payment Records & SMS.`
+          : `Registered "${formState.deceased.trim()}"${savedRef ? ` (${savedRef})` : ''} and linked to Payor: ${savedPayor}.`
+      );
+    } catch (err: any) {
+      setModalError(err?.message || 'Unexpected error saving record.');
+    } finally {
+      setIsSaving(false);
     }
-
-    await loadInventory();
-    setShowRecordModal(false);
   };
 
   const handleExport = () => {
-    if (inventory.length === 0) return alert('No data to export.');
-    const headers = ['REF. NO.', "PAYOR'S NAME", 'NAME OF DECEASED', 'ADDRESS', 'CONTACT NO.', 'DATE OF DEATH', 'YEAR PAID', 'TOTAL DUE', 'STATUS', 'REMARKS'];
-    const rows = inventory.map(r => [
-      r.ref, r.payor, r.deceased, r.address, r.contact, r.deathDate, r.yearPaid, r.totalAmount, r.paymentStatus, r.remarks
-    ].map(c => `"${String(c || '').replace(/"/g, '""')}"`).join(','));
-    const csv = [headers.map(h => `"${h}"`).join(','), ...rows].join('\n');
+    if (displayData.length === 0) {
+      showToast('No records to export.', true);
+      return;
+    }
+    const headers = [
+      'DECEASED ID',
+      'FULL NAME',
+      'DATE OF BIRTH',
+      'DATE OF DEATH',
+      'AGE AT DEATH',
+      'GENDER',
+      'BURIAL DATE',
+      'GRAVE / LOT NUMBER',
+      'SECTION / BLOCK',
+      'GRAVE STATUS',
+      'CIVIL STATUS',
+      'NATIONALITY',
+      'CAUSE OF DEATH',
+      'RESPONSIBLE PAYOR',
+      'CONTACT NO.',
+      'TOTAL DUE',
+      'PAID',
+      'BALANCE',
+      'PAYMENT STATUS',
+      'DATA STATUS',
+      'ADDITIONAL INFORMATION',
+    ];
+    const rows = displayData.map((r) =>
+      [
+        r.ref,
+        r.deceased,
+        r.birthDate || 'Not Provided',
+        r.deathDate || 'Not Provided',
+        r.ageAtDeath ?? '—',
+        r.gender,
+        r.burialDate || 'Not Provided',
+        r.lotNumber || r.graveLocation,
+        r.sectionBlock || '—',
+        r.graveStatus,
+        r.civilStatus || '—',
+        r.nationality || 'Filipino',
+        r.causeOfDeath || 'Not Recorded',
+        r.payor,
+        r.contact,
+        r.totalAmount,
+        r.amountPaid,
+        r.balance,
+        r.paymentStatus.toUpperCase(),
+        r.needsReview ? `Needs Review (${r.reviewFlags.join('; ')})` : 'Verified',
+        r.additionalInfo || r.remarks,
+      ]
+        .map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`)
+        .join(',')
+    );
+    const csv = [headers.map((h) => `"${h}"`).join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `inventory_${new Date().toISOString().split('T')[0]}.csv`;
+    link.download = `deceased_information_${new Date().toISOString().split('T')[0]}.csv`;
     link.click();
   };
 
@@ -430,411 +945,706 @@ export default function DeceasedInventoryPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
+      setIsImporting(true);
       try {
         const wb = XLSX.read(ev.target?.result, { type: 'array' });
         const sheetName = wb.SheetNames[0];
-        if (!sheetName) return alert('Invalid Excel file: No sheets found');
+        if (!sheetName) {
+          showToast('Invalid Excel/CSV file: No sheets found.', true);
+          return;
+        }
         const ws = wb.Sheets[sheetName];
-        if (!ws) return alert('Invalid Excel file: Worksheet is empty or missing');
-        const rows = XLSX.utils.sheet_to_json(ws, { header: 1 }) as string[][];
-        if (rows.length < 2) return alert('Empty file');
+        if (!ws) {
+          showToast('Invalid Excel/CSV file: Empty worksheet.', true);
+          return;
+        }
 
-        let newRecords: InventoryRecord[] = [...inventory];
-        let imported = 0;
+        const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: '' });
+        if (jsonRows.length === 0) {
+          showToast('No records found in uploaded file.', true);
+          return;
+        }
 
-        const smsStorage = localStorage.getItem('cemeterySmsList');
-        const smsHistory = smsStorage ? JSON.parse(smsStorage) : [];
-        const pmtStorage = localStorage.getItem('cemeteryPayments');
-        const paymentsList = pmtStorage ? JSON.parse(pmtStorage) : [];
+        const pickField = (row: Record<string, any>, aliases: string[]) => {
+          const keys = Object.keys(row);
+          for (const alias of aliases) {
+            const match = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === alias);
+            if (match && row[match] !== '' && row[match] !== undefined) return row[match];
+          }
+          return '';
+        };
 
-        const dbPromises: Promise<any>[] = [];
+        const structuredRows = jsonRows
+          .map((row) => {
+            const deceasedName = String(
+              pickField(row, ['nameofdeceased', 'deceased', 'fullname', 'deceasedname', 'name'])
+            ).trim();
+            if (!deceasedName) return null;
 
-        rows.slice(1).forEach((row) => {
-          if (!row.some(c => c)) return; // skip empty rows
-          const deceased = String(row[2] || '').trim();
-          if (!deceased) return; // name essential
-          const newId = genId();
-          const rec: InventoryRecord = {
-            id: newId, ref: String(row[0] || ''), payor: String(row[1] || ''), deceased,
-            address: String(row[3] || ''), contact: String(row[4] || ''), deathDate: String(row[5] || ''),
-            yearPaid: String(row[6] || ''), totalAmount: parseFloat(String(row[7])) || 0,
-            remarks: String(row[9] || ''), payments: [], amountPaid: 0, balance: parseFloat(String(row[7])) || 0,
-            paymentStatus: 'pending', orNo: '', datePaid: '', verified: false, gender: 'Male', civilStatus: 'Single', nationality: 'Filipino'
-          };
-          newRecords.push(rec);
+            return {
+              REF_NO:
+                String(pickField(row, ['refno', 'deceasedid', 'ref', 'id'])).trim() || undefined,
+              NAME_OF_DECEASED: deceasedName,
+              PAYORS_NAME:
+                String(
+                  pickField(row, ['payorsname', 'payorname', 'payor', 'responsiblepayor'])
+                ).trim() || 'Unassigned',
+              CONTACT_NO:
+                String(pickField(row, ['contactno', 'contact', 'phone', 'mobile'])).trim() || 'N/A',
+              ADDRESS:
+                String(pickField(row, ['address', 'residence'])).trim() ||
+                'Jasaan, Misamis Oriental',
+              DATE_OF_BIRTH: pickField(row, ['dateofbirth', 'birthdate', 'dob', 'born']) || null,
+              DATE_OF_DEATH: pickField(row, ['dateofdeath', 'deathdate', 'dod', 'died']) || null,
+              burialDate: pickField(row, ['burialdate', 'dateburied', 'burial']) || null,
+              gender: String(pickField(row, ['gender', 'sex'])).trim() || 'Unknown',
+              civilStatus:
+                String(pickField(row, ['civilstatus', 'maritalstatus'])).trim() || undefined,
+              causeOfDeath:
+                String(pickField(row, ['causeofdeath', 'cause_of_death', 'cause'])).trim() ||
+                undefined,
+              sectionBlock:
+                String(pickField(row, ['sectionblock', 'section', 'block'])).trim() || undefined,
+              lotNumber:
+                String(pickField(row, ['lotnumber', 'gravelotnumber', 'lot', 'plot'])).trim() ||
+                undefined,
+              graveLocation:
+                String(pickField(row, ['gravelocation', 'location', 'grave'])).trim() || undefined,
+              graveStatus: String(pickField(row, ['gravestatus'])).trim() || undefined,
+              TOTAL_DUE: Number(pickField(row, ['totaldue', 'amountdue', 'fee', 'due'])) || 0,
+              PAID: Number(pickField(row, ['paid', 'amountpaid'])) || 0,
+              additionalInfo:
+                String(
+                  pickField(row, ['additionalinformation', 'additionalinfo', 'notes'])
+                ).trim() || undefined,
+              REMARKS: String(pickField(row, ['remarks'])).trim() || undefined,
+            };
+          })
+          .filter(Boolean) as Array<Record<string, any>>;
 
-          // Add to DB
-          const dbData = {
-            PAYORS_NAME: rec.payor || 'Unknown',
-            CONTACT_NO: rec.contact || 'N/A',
-            NAME_OF_DECEASED: rec.deceased,
-            ADDRESS: rec.address || 'N/A',
-            DATE_OF_BIRTH: new Date().toISOString().split('T')[0] as string,
-            DATE_OF_DEATH: rec.deathDate || (new Date().toISOString().split('T')[0] as string),
-            YEAR: parseInt(rec.yearPaid) || new Date().getFullYear(),
-            TOTAL_DUE: rec.totalAmount,
-            PAID: 0,
-            REMARKS: rec.remarks || ''
-          };
-          dbPromises.push(addDeceasedRecord(dbData));
+        if (structuredRows.length === 0) {
+          showToast('No rows with a valid Deceased Full Name column were found.', true);
+          return;
+        }
 
-          // Add to SMS notification
-          smsHistory.unshift({
-            id: newId,
-            payorName: rec.payor || 'Unknown',
-            contact: rec.contact || '',
-            deceasedName: rec.deceased,
-            amount: rec.totalAmount,
-            dueDate: '',
-            expiryDate: '',
-            status: 'pending',
-            lastReminder: 'None'
-          });
-
-          // Add to Payment records
-          paymentsList.unshift({
-            id: newId,
-            ref: rec.ref || `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-            payorName: rec.payor || 'Unknown',
-            deceasedName: rec.deceased,
-            orNo: '',
-            amountDue: rec.totalAmount,
-            amountPaid: 0,
-            datePaid: '',
-            method: '',
-            yearCovered: rec.yearPaid || new Date().getFullYear().toString(),
-            dueDate: '',
-            remarks: rec.remarks,
-            status: 'pending'
-          });
-
-          imported++;
-        });
-
-        localStorage.setItem('cemeterySmsList', JSON.stringify(smsHistory));
-        localStorage.setItem('cemeteryPayments', JSON.stringify(paymentsList));
-
-        Promise.all(dbPromises).then(() => {
-          loadInventory();
-          alert(`Successfully imported ${imported} records directly to the PostgreSQL database!`);
-        }).catch(err => {
-          console.error("Failed to insert some records to DB", err);
-          saveInventory(newRecords);
-          alert(`Imported ${imported} records, but some failed to save to DB.`);
-        });
-      } catch (err) {
-        alert('Failed to parse file.');
+        const res = await bulkImportDeceasedRecords(structuredRows);
+        if (res.success) {
+          await loadInventory();
+          showToast(
+            `Import complete: ${res.imported} imported, ${res.skippedDuplicates} duplicates skipped` +
+            (res.errors && res.errors.length > 0 ? `, ${res.errors.length} warnings.` : '.')
+          );
+        } else {
+          showToast(res.error || 'Import failed.', true);
+        }
+      } catch (err: any) {
+        showToast('Failed to parse file: ' + (err?.message || 'Invalid format'), true);
+      } finally {
+        setIsImporting(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
       }
     };
     reader.readAsArrayBuffer(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const toggleSelectAll = (checked: boolean) => {
-    if (checked) setSelectedIds(new Set(displayData.map(d => d.id)));
-    else setSelectedIds(new Set());
-  };
-
-  const saveEdits = () => {
-    let newInv = [...inventory];
-    Object.keys(editableRefs.current).forEach(key => {
-      const cell = editableRefs.current[key];
-      if (!cell) return;
-      const [id, field] = key.split('_');
-      if (!id || !field) return;
-      const idx = newInv.findIndex(r => r.id === id);
-      if (idx > -1) {
-        const input = cell.querySelector('input');
-        if (input) {
-          (newInv[idx] as any)[field] = input.value;
-        }
-      }
-    });
-    saveInventory(newInv);
-    setEditMode(false);
-  };
-
-  // Pagination calculations
-  const indexOfLastRecord = currentPage * rowsPerPage;
-  const indexOfFirstRecord = indexOfLastRecord - rowsPerPage;
-  const currentRecords = displayData.slice(indexOfFirstRecord, indexOfLastRecord);
-  const totalPages = Math.ceil(displayData.length / rowsPerPage);
-
-  const getPageNumbers = () => {
-    const pages = [];
-    const maxVisiblePages = 5;
-    if (totalPages <= maxVisiblePages) {
-      for (let i = 1; i <= totalPages; i++) {
-        pages.push(i);
-      }
+    if (checked) {
+      setSelectedIds(new Set(currentRecords.map((d) => d.id)));
     } else {
-      if (currentPage <= 3) {
-        pages.push(1, 2, 3, 4, '...', totalPages);
-      } else if (currentPage >= totalPages - 2) {
-        pages.push(1, '...', totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
-      } else {
-        pages.push(1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages);
-      }
+      setSelectedIds(new Set());
     }
-    return pages;
   };
 
-  const showingStart = displayData.length === 0 ? 0 : indexOfFirstRecord + 1;
-  const showingEnd = Math.min(indexOfLastRecord, displayData.length);
+  const autoAgeFromDates = calculateAgeAtDeath(formState.birthDate, formState.deathDate);
+
+  const renderSortArrow = (field: SortField) => {
+    if (sortField !== field) return null;
+    return <span className={styles.sortIndicator}>{sortDir === 'asc' ? '↑' : '↓'}</span>;
+  };
 
   return (
-    <div>
+    <div className={styles.pageWrap}>
+      {/* Page Header */}
       <div className={styles.headerRow}>
-        <div className={styles.title}>
+        <div className={styles.titleBlock}>
           <h3>Deceased Information</h3>
+          <p>
+            Master registry of deceased persons, vital dates, burial locations, and connected payor
+            &amp; payment records
+          </p>
         </div>
-        <Link
-          href="/admin/payors"
-          style={{
-            padding: '7px 16px',
-            borderRadius: '8px',
-            background: 'rgba(200, 168, 75, 0.1)',
-            border: '1px solid #C8A84B',
-            color: '#E2C97E',
-            fontSize: '0.82rem',
-            fontWeight: 700,
-            textDecoration: 'none',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <span>👥</span> Payor Management &amp; Rental Dues →
-        </Link>
-      </div>
-
-      <div className={styles.summaryCards}>
-        <div className={styles.summaryCard}>
-          <div className={styles.label}>Total Records</div>
-          <div className={styles.value}>{totalRecs}</div>
-          <div className={styles.sub}>Deceased entries</div>
-        </div>
-        <div className={`${styles.summaryCard} ${styles.cardPaid}`}>
-          <div className={styles.label}>Fully Paid</div>
-          <div className={styles.value}>{paidRecs}</div>
-          <div className={styles.sub}>Cleared accounts</div>
-        </div>
-        <div className={`${styles.summaryCard} ${styles.cardPartial}`}>
-          <div className={styles.label}>Partial</div>
-          <div className={styles.value}>{partialRecs}</div>
-          <div className={styles.sub}>Has balance</div>
-        </div>
-        <div className={`${styles.summaryCard} ${styles.cardPending}`}>
-          <div className={styles.label}>Pending</div>
-          <div className={styles.value}>{pendingRecs}</div>
-          <div className={styles.sub}>Awaiting payment</div>
-        </div>
-        <div className={`${styles.summaryCard} ${styles.cardMale}`}>
-          <div className={styles.label}>Male</div>
-          <div className={styles.value}>{maleRecs}</div>
-          <div className={styles.sub}>Deceased</div>
-        </div>
-        <div className={`${styles.summaryCard} ${styles.cardFemale}`}>
-          <div className={styles.label}>Female</div>
-          <div className={styles.value}>{femaleRecs}</div>
-          <div className={styles.sub}>Deceased</div>
-        </div>
-      </div>
-
-      <div className={styles.statusPills}>
-        <span className={`${styles.statusPill} ${filterStatus === 'all' ? styles.statusPillActive : ''}`} onClick={() => setFilterStatus('all')}>All</span>
-        <span className={`${styles.statusPill} ${filterStatus === 'paid' ? styles.statusPillActive : ''}`} onClick={() => setFilterStatus('paid')}>✓ Paid</span>
-        <span className={`${styles.statusPill} ${filterStatus === 'partial' ? styles.statusPillActive : ''}`} onClick={() => setFilterStatus('partial')}>◐ Partial</span>
-        <span className={`${styles.statusPill} ${filterStatus === 'pending' ? styles.statusPillActive : ''}`} onClick={() => setFilterStatus('pending')}>⧖ Pending</span>
-      </div>
-
-      <div className={styles.filterSection}>
-        <div className={styles.filterGroup}>
-          <label>Search Name</label>
-          <input className={styles.filterInput} value={filterName} onChange={e => setFilterName(e.target.value)} placeholder="Deceased or payor name…" />
-        </div>
-        <div className={styles.filterGroup} style={{ maxWidth: 140 }}>
-          <label>Year</label>
-          <input className={styles.filterInput} value={filterYear} onChange={e => setFilterYear(e.target.value)} placeholder="e.g. 2025…" />
-        </div>
-      </div>
-
-      <div className={styles.actionBar}>
-        <div className={styles.actionGroup}>
-          <button className={styles.btnOutline} style={{ display: 'flex', alignItems: 'center' }} onClick={() => fileInputRef.current?.click()}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-            Import
-          </button>
-          <div className={styles.actionDivider}></div>
-          <button className={styles.btnOutline} style={{ display: 'flex', alignItems: 'center' }} onClick={handleExport}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-            Export CSV
+        <div className={styles.headerActions}>
+          <Link href="/admin/payment-records" className={styles.btnOutline}>
+            Payment Records →
+          </Link>
+          <button type="button" className={styles.btnGold} onClick={openNewRecord}>
+            + Add Deceased Record
           </button>
         </div>
-        <div className={styles.actionGroup}>
-          <button className={styles.btnOutline} style={{ display: 'flex', alignItems: 'center' }} onClick={openNewRecord}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-            Add Row
-          </button>
-          <div className={styles.actionDivider}></div>
-          {!editMode ? (
-            <button className={styles.btnEdit} style={{ display: 'flex', alignItems: 'center' }} onClick={() => setEditMode(true)}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.839a.5.5 0 0 1-.62-.62l.84-2.871a2 2 0 0 1 .506-.854z"/></svg>
-              Edit
-            </button>
-          ) : (
-            <>
-              <button className={styles.btnSave} style={{ display: 'flex', alignItems: 'center' }} onClick={saveEdits}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                Save Changes
-              </button>
-              <button className={styles.btnDanger} style={{ display: 'flex', alignItems: 'center' }} onClick={handleArchiveSelected}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
-                Archive
-              </button>
-            </>
-          )}
-        </div>
-        {editMode && (
-          <span className={styles.editModeIndicator}>
-            <span className={styles.dot}></span>Edit Mode Active
-          </span>
-        )}
       </div>
 
-      <input type="file" ref={fileInputRef} onChange={handleImport} accept=".csv,.xlsx,.xls" style={{ display: 'none' }} />
+      {/* Feedback Toast */}
+      {toast && (
+        <div className={`${styles.toastBanner} ${toast.isError ? styles.toastBannerError : ''}`}>
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            className={`${styles.btnGhost} ${styles.btnCompact}`}
+            onClick={() => setToast(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
-      <div className={styles.panel}>
-        <div className={styles.panelHead}>
+      {/* Audit Result Banner */}
+      {auditResult && (
+        <div className={styles.auditBanner}>
           <div>
-            <h4>Burial Records</h4>
-            <p>Showing {showingStart} to {showingEnd} of {displayData.length} records</p>
+            <strong>Data Validation &amp; Sync Complete:</strong> Scanned{' '}
+            <strong>{auditResult.totalScanned}</strong> records ·{' '}
+            <strong>{auditResult.verifiedCount}</strong> verified ·{' '}
+            <strong>{auditResult.flaggedCount}</strong> flagged for review ·{' '}
+            <strong>{auditResult.syncedLinks}</strong> payment records synchronized.
+          </div>
+          <button
+            type="button"
+            className={`${styles.btnOutline} ${styles.btnCompact}`}
+            onClick={() => setAuditResult(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* 4 Clean KPI Cards */}
+      <div className={styles.kpiGrid}>
+        <div className={`${styles.kpiCard} ${styles.kpiGold}`}>
+          <div className={styles.kpiLabel}>Total Deceased</div>
+          <div className={styles.kpiValue}>{totalRecs}</div>
+          <div className={styles.kpiSub}>{occupiedRecs} occupied burial plots</div>
+        </div>
+        <div className={`${styles.kpiCard} ${styles.kpiGreen}`}>
+          <div className={styles.kpiLabel}>Verified Records</div>
+          <div className={styles.kpiValue}>{verifiedRecs}</div>
+          <div className={styles.kpiSub}>Complete &amp; validated profiles</div>
+        </div>
+        <div className={`${styles.kpiCard} ${styles.kpiAmber}`}>
+          <div className={styles.kpiLabel}>Needs Review</div>
+          <div className={styles.kpiValue}>{reviewRecs}</div>
+          <div className={styles.kpiSub}>{verifyGraveRecs} plots awaiting verification</div>
+        </div>
+        <div className={`${styles.kpiCard} ${styles.kpiBlue}`}>
+          <div className={styles.kpiLabel}>Connected Payors</div>
+          <div className={styles.kpiValue}>{assignedPayorRecs}</div>
+          <div className={styles.kpiSub}>
+            {unassignedPayorRecs === 0
+              ? 'All records linked to a payor'
+              : `${unassignedPayorRecs} unassigned payor`}
           </div>
         </div>
-        <div className={styles.tblWrapper}>
-          <table className={styles.table}>
+      </div>
+
+      {/* Unified Search, Filters, Sorting & Utility Toolbar */}
+      <div className={styles.toolbarCard}>
+        <div className={styles.toolbarTop}>
+          <div className={styles.filterField}>
+            <label htmlFor="deceased-search">Search Deceased Registry</label>
+            <div className={styles.searchWrap}>
+              <span className={styles.searchIcon}>🔍</span>
+              <input
+                id="deceased-search"
+                type="text"
+                className={styles.searchInput}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by full name, Deceased ID, grave/lot, section..."
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.searchClear}
+                  onClick={() => setSearchQuery('')}
+                  title="Clear search"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className={styles.filterField}>
+            <label htmlFor="filter-grave-status">Grave Status</label>
+            <select
+              id="filter-grave-status"
+              className={styles.filterSelect}
+              value={filterGraveStatus}
+              onChange={(e) => setFilterGraveStatus(e.target.value)}
+            >
+              <option value="all">All Grave Statuses</option>
+              {GRAVE_STATUSES.map((gs) => (
+                <option key={gs} value={gs}>
+                  {gs}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.filterField}>
+            <label htmlFor="filter-section">Section / Block</label>
+            <select
+              id="filter-section"
+              className={styles.filterSelect}
+              value={filterSection}
+              onChange={(e) => setFilterSection(e.target.value)}
+            >
+              <option value="all">All Sections</option>
+              {sectionOptions.map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.filterField}>
+            <label htmlFor="filter-year">Burial / Death Year</label>
+            <select
+              id="filter-year"
+              className={styles.filterSelect}
+              value={filterYear}
+              onChange={(e) => setFilterYear(e.target.value)}
+            >
+              <option value="all">All Years</option>
+              {yearOptions.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.filterField}>
+            <label htmlFor="sort-select">Sort By</label>
+            <select
+              id="sort-select"
+              className={styles.filterSelect}
+              value={`${sortField}:${sortDir}`}
+              onChange={(e) => {
+                const [f, d] = e.target.value.split(':') as [SortField, SortDir];
+                setSortField(f);
+                setSortDir(d);
+              }}
+            >
+              <option value="newest:desc">Newest Added</option>
+              <option value="name:asc">Full Name (A–Z)</option>
+              <option value="name:desc">Full Name (Z–A)</option>
+              <option value="burialDate:desc">Burial Date (Latest)</option>
+              <option value="deathDate:desc">Date of Death (Latest)</option>
+              <option value="lotNumber:asc">Grave / Lot Number</option>
+              <option value="ref:asc">Deceased ID</option>
+              <option value="review:desc">Needs Review First</option>
+            </select>
+          </div>
+
+          {hasActiveFilters && (
+            <button type="button" className={styles.btnGhost} onClick={resetAllFilters}>
+              Reset
+            </button>
+          )}
+        </div>
+
+        <div className={styles.toolbarBottom}>
+          <div className={styles.pillGroup}>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${quickFilter === 'all' ? styles.filterPillActive : ''}`}
+              onClick={() => setQuickFilter('all')}
+            >
+              All <span className={styles.pillCount}>({totalRecs})</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${quickFilter === 'occupied' ? styles.filterPillActive : ''}`}
+              onClick={() => setQuickFilter('occupied')}
+            >
+              Occupied <span className={styles.pillCount}>({occupiedRecs})</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${quickFilter === 'needsVerification' ? styles.filterPillActive : ''}`}
+              onClick={() => setQuickFilter('needsVerification')}
+            >
+              Needs Verification <span className={styles.pillCount}>({verifyGraveRecs})</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${quickFilter === 'verified' ? styles.filterPillActive : ''}`}
+              onClick={() => setQuickFilter('verified')}
+            >
+              Verified <span className={styles.pillCount}>({verifiedRecs})</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${quickFilter === 'review' ? styles.filterPillActive : ''}`}
+              onClick={() => setQuickFilter('review')}
+            >
+              Needs Review <span className={styles.pillCount}>({reviewRecs})</span>
+            </button>
+            {unassignedPayorRecs > 0 && (
+              <button
+                type="button"
+                className={`${styles.filterPill} ${quickFilter === 'unassignedPayor' ? styles.filterPillActive : ''}`}
+                onClick={() => setQuickFilter('unassignedPayor')}
+              >
+                Unassigned Payor <span className={styles.pillCount}>({unassignedPayorRecs})</span>
+              </button>
+            )}
+          </div>
+
+          <div className={styles.utilityActions}>
+            <button
+              type="button"
+              className={`${styles.btnGhost} ${styles.btnCompact}`}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isImporting}
+            >
+              {isImporting ? 'Importing…' : 'Import CSV/Excel'}
+            </button>
+            <button
+              type="button"
+              className={`${styles.btnGhost} ${styles.btnCompact}`}
+              onClick={handleExport}
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              className={`${styles.btnGold} ${styles.btnCompact}`}
+              onClick={openNewRecord}
+            >
+              + Manual Record
+            </button>
+            <button
+              type="button"
+              className={`${styles.btnOutline} ${styles.btnCompact}`}
+              onClick={handleToolbarEditClick}
+              title={
+                selectedIds.size === 1
+                  ? 'Edit the selected deceased record'
+                  : 'Search and select a deceased record to edit'
+              }
+            >
+              ✎ Edit Record
+            </button>
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                className={`${styles.btnDanger} ${styles.btnCompact}`}
+                onClick={() =>
+                  openArchiveDialog(
+                    Array.from(selectedIds),
+                    `${selectedIds.size} selected deceased record(s)`
+                  )
+                }
+              >
+                Archive Selected ({selectedIds.size})
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleImport}
+        accept=".csv,.xlsx,.xls"
+        style={{ display: 'none' }}
+      />
+
+      {/* Main Deceased Information Table */}
+      <div className={styles.panel}>
+        <div className={styles.panelHead}>
+          <div className={styles.panelHeadTitle}>
+            <h4>Registered Deceased Persons</h4>
+            <p>
+              Showing {showingStart}–{showingEnd} of {displayData.length} record
+              {displayData.length === 1 ? '' : 's'} · Click any row to view full profile, payor &amp;
+              payment summary
+            </p>
+          </div>
+        </div>
+
+        <div className={styles.tableWrapper}>
+          <table className={styles.dataTable}>
             <thead>
               <tr>
-                {editMode && <th className={`${styles.th} ${styles.colCb}`}><input type="checkbox" onChange={e => toggleSelectAll(e.target.checked)} /></th>}
-                <th className={`${styles.th} ${styles.colRef}`}>REF. NO.</th>
-                <th className={`${styles.th} ${styles.colPayor}`}>PAYOR'S NAME</th>
-                <th className={`${styles.th} ${styles.colContact}`}>CONTACT NO.</th>
-                <th className={`${styles.th} ${styles.colDeceased}`}>NAME OF DECEASED</th>
-                <th className={`${styles.th} ${styles.colAddr}`}>ADDRESS</th>
-                <th className={`${styles.th} ${styles.colDob}`}>DATE OF BIRTH</th>
-                <th className={`${styles.th} ${styles.colDod}`}>DATE OF DEATH</th>
-                <th className={`${styles.th} ${styles.colYear}`}>YEAR</th>
-                <th className={`${styles.th} ${styles.colTotal}`}>TOTAL DUE</th>
-                <th className={`${styles.th} ${styles.colPaid}`}>PAID</th>
-                <th className={`${styles.th} ${styles.colBalance}`}>BALANCE</th>
-                <th className={`${styles.th} ${styles.colStatus}`}>STATUS</th>
-                <th className={`${styles.th} ${styles.colRemarks}`}>REMARKS</th>
-                <th className={`${styles.th} ${styles.colActions}`}>ACTIONS</th>
+                <th className={`${styles.th} ${styles.colCheck}`}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible rows"
+                    checked={
+                      currentRecords.length > 0 &&
+                      currentRecords.every((r) => selectedIds.has(r.id))
+                    }
+                    onChange={(e) => toggleSelectAll(e.target.checked)}
+                  />
+                </th>
+                <th
+                  className={`${styles.th} ${styles.colId} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('ref')}
+                >
+                  Deceased ID{renderSortArrow('ref')}
+                </th>
+                <th
+                  className={`${styles.th} ${styles.colName} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('name')}
+                >
+                  Full Name{renderSortArrow('name')}
+                </th>
+                <th className={`${styles.th} ${styles.colDob}`}>Date of Birth</th>
+                <th
+                  className={`${styles.th} ${styles.colDod} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('deathDate')}
+                >
+                  Date of Death{renderSortArrow('deathDate')}
+                </th>
+                <th className={`${styles.th} ${styles.colAge} ${styles.thCenter}`}>Age at Death</th>
+                <th className={`${styles.th} ${styles.colGender}`}>Gender</th>
+                <th
+                  className={`${styles.th} ${styles.colBurial} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('burialDate')}
+                >
+                  Burial Date{renderSortArrow('burialDate')}
+                </th>
+                <th
+                  className={`${styles.th} ${styles.colLot} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('lotNumber')}
+                >
+                  Grave / Lot No.{renderSortArrow('lotNumber')}
+                </th>
+                <th className={`${styles.th} ${styles.colSection}`}>Section / Block</th>
+                <th className={`${styles.th} ${styles.colStatus}`}>Status</th>
+                <th className={`${styles.th} ${styles.colActions} ${styles.thCenter}`}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {currentRecords.map(r => {
-                const { totalDue, totalPaid, balance, paymentStatus, pct } = calculateBalance(r);
-                return (
-                  <tr key={r.id} className={styles.tr}>
-                    {editMode && (
-                      <td className={`${styles.td} ${styles.colCb}`}>
-                        <input type="checkbox" checked={selectedIds.has(r.id)} onChange={e => {
-                          const newSet = new Set(selectedIds);
-                          if (e.target.checked) newSet.add(r.id); else newSet.delete(r.id);
-                          setSelectedIds(newSet);
-                        }} />
-                      </td>
-                    )}
-                    <td className={`${styles.td} ${styles.colRef} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_ref`] = el }}>
-                      {editMode ? <input defaultValue={r.ref} /> : r.ref}
-                    </td>
-                    <td className={`${styles.td} ${styles.colPayor} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_payor`] = el }}>
-                      {editMode ? (
-                        <input defaultValue={r.payor} />
-                      ) : (
-                        r.payor && r.payor.toLowerCase() !== 'unassigned' && r.payor.toLowerCase() !== 'unknown' ? (
-                          <Link
-                            href={`/admin/payors?search=${encodeURIComponent(r.payor)}`}
-                            title={`View ${r.payor} in Payor Management`}
-                            style={{ color: '#E2C97E', textDecoration: 'none', fontWeight: 600 }}
-                          >
-                            {r.payor}
-                          </Link>
-                        ) : (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{ color: '#f59e0b', fontSize: '0.78rem', fontStyle: 'italic' }}>⚠️ Unassigned</span>
-                            <Link
-                              href="/admin/payors"
-                              style={{ color: '#E2C97E', fontSize: '0.72rem', textDecoration: 'underline' }}
-                              title="Assign a payor in Payor Management"
-                            >
-                              Assign
-                            </Link>
-                          </span>
-                        )
-                      )}
-                    </td>
-                    <td className={`${styles.td} ${styles.colContact} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_contact`] = el }}>
-                      {editMode ? <input defaultValue={r.contact} /> : r.contact}
-                    </td>
-                    <td className={`${styles.td} ${styles.colDeceased} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_deceased`] = el }}>
-                      {editMode ? <input defaultValue={r.deceased} /> : r.deceased}
-                    </td>
-                    <td className={`${styles.td} ${styles.colAddr} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_address`] = el }}>
-                      {editMode ? <input defaultValue={r.address} /> : r.address}
-                    </td>
-                    <td className={`${styles.td} ${styles.colDob} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_birthDate`] = el }}>
-                      {editMode ? <input defaultValue={r.birthDate} /> : r.birthDate}
-                    </td>
-                    <td className={`${styles.td} ${styles.colDod} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_deathDate`] = el }}>
-                      {editMode ? <input defaultValue={r.deathDate} /> : r.deathDate}
-                    </td>
-                    <td className={`${styles.td} ${styles.colYear} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_yearPaid`] = el }}>
-                      {editMode ? <input defaultValue={r.yearPaid} /> : r.yearPaid}
-                    </td>
+              {loading ? (
+                <tr>
+                  <td colSpan={12} className={styles.loadingCell}>
+                    Loading deceased records…
+                  </td>
+                </tr>
+              ) : (
+                currentRecords.map((r) => {
+                  const isSelected = selectedIds.has(r.id);
+                  const lotLabel =
+                    r.lotNumber ||
+                    (r.graveLocation && r.graveLocation !== 'Unassigned Plot'
+                      ? r.graveLocation
+                      : '');
 
-                    <td className={`${styles.td} ${styles.colTotal}`} style={{ color: '#7A7570' }}>₱{fmtNum(totalDue)}</td>
-                    <td className={`${styles.td} ${styles.colPaid}`}>
-                      <span className={paymentStatus === 'paid' ? styles.amtPaid : paymentStatus === 'partial' ? styles.amtPartial : styles.amtPending}>₱{fmtNum(totalPaid)}</span>
-                    </td>
-                    <td className={`${styles.td} ${styles.colBalance}`}>
-                      <div className={balance === 0 && totalPaid > 0 ? styles.amtPaid : balance > 0 && totalPaid > 0 ? styles.amtPartial : styles.amtPending}>
-                        {balance === 0 && totalPaid > 0 ? <span style={{ color: '#a5d6a7', fontSize: '.7rem' }}>CLEARED</span> : `₱${fmtNum(balance)}`}
-                      </div>
-                      <div className={styles.balanceBar}><div className={`${styles.balanceFill} ${pct >= 100 ? styles.fillPaid : pct > 0 ? styles.fillPartial : styles.fillPending}`} style={{ width: `${pct}%` }}></div></div>
-                    </td>
-                    <td className={`${styles.td} ${styles.colStatus}`}>
-                      <span className={`${styles.badgeCell} ${paymentStatus === 'paid' ? styles.badgePaidCell : paymentStatus === 'partial' ? styles.badgePartialCell : styles.badgePendingCell}`}>
-                        <span className={styles.badgeDot}></span>{paymentStatus.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className={`${styles.td} ${styles.colRemarks} ${editMode ? styles.editableCell : ''}`} ref={el => { editableRefs.current[`${r.id}_remarks`] = el }}>
-                      {editMode ? <input defaultValue={r.remarks} /> : r.remarks}
-                    </td>
-                    <td className={`${styles.td} ${styles.colActions}`}>
-                      <div className={styles.tblActionGroup}>
-                        <button className={styles.tblBtn} onClick={() => { setPaymentDetails(r); setShowPaymentModal(true); }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Payments">
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-                        </button>
-                        <button className={styles.tblBtn} onClick={() => openEditModal(r.id)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Edit">
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.839a.5.5 0 0 1-.62-.62l.84-2.871a2 2 0 0 1 .506-.854z"/></svg>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                  return (
+                    <tr
+                      key={r.id}
+                      className={`${styles.tr} ${isSelected ? styles.trSelected : ''}`}
+                      onClick={() => {
+                        setDetailRecord(r);
+                        setShowDetailModal(true);
+                      }}
+                    >
+                      <td
+                        className={`${styles.td} ${styles.colCheck}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.deceased}`}
+                          checked={isSelected}
+                          onChange={(e) => {
+                            const next = new Set(selectedIds);
+                            if (e.target.checked) next.add(r.id);
+                            else next.delete(r.id);
+                            setSelectedIds(next);
+                          }}
+                        />
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colId}`} title={r.ref}>
+                        <span className={styles.refBadge}>{r.ref}</span>
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colName}`} title={r.deceased}>
+                        <div className={styles.nameCell}>
+                          <span className={styles.namePrimary}>{r.deceased}</span>
+                          <span className={styles.nameMeta}>
+                            Payor: {r.payor || 'Unassigned'}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colDob} ${styles.tdNumeric}`}>
+                        {r.birthDate ? (
+                          formatDateDisplay(r.birthDate)
+                        ) : (
+                          <span className={styles.mutedText}>—</span>
+                        )}
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colDod} ${styles.tdNumeric}`}>
+                        {r.deathDate ? (
+                          formatDateDisplay(r.deathDate)
+                        ) : (
+                          <span className={styles.mutedText}>—</span>
+                        )}
+                      </td>
+
+                      <td
+                        className={`${styles.td} ${styles.colAge} ${styles.tdCenter} ${styles.tdNumeric}`}
+                      >
+                        {r.ageAtDeath !== null ? (
+                          <span className={styles.ageBadge}>{r.ageAtDeath} yrs</span>
+                        ) : (
+                          <span className={styles.mutedText}>—</span>
+                        )}
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colGender}`}>
+                        <span className={getGenderTagClass(r.gender)}>
+                          {r.gender || 'Unknown'}
+                        </span>
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colBurial} ${styles.tdNumeric}`}>
+                        {r.burialDate ? (
+                          formatDateDisplay(r.burialDate)
+                        ) : (
+                          <span className={styles.mutedText}>—</span>
+                        )}
+                      </td>
+
+                      <td
+                        className={`${styles.td} ${styles.colLot}`}
+                        title={lotLabel || 'Unassigned'}
+                      >
+                        {lotLabel ? (
+                          <span className={styles.lotBadge}>{lotLabel}</span>
+                        ) : (
+                          <span className={`${styles.lotBadge} ${styles.lotUnassigned}`}>
+                            Unassigned
+                          </span>
+                        )}
+                      </td>
+
+                      <td
+                        className={`${styles.td} ${styles.colSection}`}
+                        title={r.sectionBlock || 'Unassigned'}
+                      >
+                        {r.sectionBlock ? (
+                          <span className={styles.sectionText}>{r.sectionBlock}</span>
+                        ) : (
+                          <span className={styles.mutedText}>—</span>
+                        )}
+                      </td>
+
+                      <td className={`${styles.td} ${styles.colStatus}`}>
+                        <div className={styles.statusCell}>
+                          <span
+                            className={`${styles.statusBadge} ${getGraveStatusBadgeClass(r.graveStatus)}`}
+                          >
+                            <span className={styles.statusDot} />
+                            {r.graveStatus}
+                          </span>
+                          {r.needsReview ? (
+                            <span
+                              className={styles.reviewTag}
+                              title={r.reviewFlags.join(' • ')}
+                            >
+                              ⚠ {r.reviewFlags.length} review{' '}
+                              {r.reviewFlags.length === 1 ? 'flag' : 'flags'}
+                            </span>
+                          ) : (
+                            <span className={styles.verifiedTag}>✓ Verified</span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td
+                        className={`${styles.td} ${styles.colActions} ${styles.tdCenter}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className={styles.actionBtnGroup}>
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => {
+                              setDetailRecord(r);
+                              setShowDetailModal(true);
+                            }}
+                            title="View full deceased details"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => openEditModal(r)}
+                            title="Edit deceased record"
+                          >
+                            Edit
+                          </button>
+                          {r.needsReview ? (
+                            <button
+                              type="button"
+                              className={`${styles.rowBtn} ${styles.rowBtnVerify}`}
+                              disabled={verifyingId === r.id}
+                              onClick={() => handleMarkVerified(r.id)}
+                              title="Mark record as verified"
+                            >
+                              ✓
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className={`${styles.rowBtn} ${styles.rowBtnDanger}`}
+                              onClick={() =>
+                                openArchiveDialog([r.id], `${r.deceased} (${r.ref})`)
+                              }
+                              title="Archive deceased record"
+                            >
+                              Archive
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
-          {displayData.length === 0 && (
+
+          {!loading && displayData.length === 0 && (
             <div className={styles.emptyState}>
-              <div className={styles.icon} style={{ display: 'flex', justifyContent: 'center', marginBottom: '15px' }}>
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#666" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
+              <div className={styles.emptyIcon}>📋</div>
+              <h5>No Deceased Records Found</h5>
+              <p>
+                {hasActiveFilters
+                  ? 'No records match your current search or filter settings. Try clearing filters to view all active records.'
+                  : 'There are no registered deceased records yet. Add the first deceased record to get started.'}
+              </p>
+              <div className={styles.emptyActions}>
+                {hasActiveFilters && (
+                  <button type="button" className={styles.btnOutline} onClick={resetAllFilters}>
+                    Reset Search &amp; Filters
+                  </button>
+                )}
+                <button type="button" className={styles.btnGold} onClick={openNewRecord}>
+                  + Add Deceased Record
+                </button>
               </div>
-              <h5>No Records Found</h5>
-              <p>Import an Excel file or add a new row to get started.</p>
             </div>
           )}
         </div>
@@ -843,11 +1653,12 @@ export default function DeceasedInventoryPage() {
         {displayData.length > 0 && (
           <div className={styles.panelFooter}>
             <div className={styles.paginationInfo}>
-              Showing <strong>{showingStart}</strong> to <strong>{showingEnd}</strong> of <strong>{displayData.length}</strong> records
+              Showing <strong>{showingStart}</strong>–<strong>{showingEnd}</strong> of{' '}
+              <strong>{displayData.length}</strong> records
             </div>
             <div className={styles.paginationControls}>
               <div className={styles.rowsPerPage}>
-                <span>Rows per page:</span>
+                <span>Rows:</span>
                 <select
                   value={rowsPerPage}
                   onChange={(e) => {
@@ -856,7 +1667,6 @@ export default function DeceasedInventoryPage() {
                   }}
                   className={styles.rowsSelect}
                 >
-                  <option value={5}>5</option>
                   <option value={10}>10</option>
                   <option value={25}>25</option>
                   <option value={50}>50</option>
@@ -865,51 +1675,53 @@ export default function DeceasedInventoryPage() {
               </div>
               <div className={styles.pageButtons}>
                 <button
+                  type="button"
                   className={styles.pageBtn}
                   onClick={() => setCurrentPage(1)}
-                  disabled={currentPage === 1}
+                  disabled={safePage === 1}
                   title="First Page"
                 >
                   «
                 </button>
                 <button
+                  type="button"
                   className={styles.pageBtn}
-                  onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                  disabled={safePage === 1}
                   title="Previous Page"
                 >
                   ‹
                 </button>
-                {getPageNumbers().map((pg, idx) => {
-                  if (pg === '...') {
-                    return (
-                      <span key={`ellipsis-${idx}`} className={styles.pageEllipsis}>
-                        ...
-                      </span>
-                    );
-                  }
-                  return (
+                {getPageNumbers().map((pg, idx) =>
+                  pg === '...' ? (
+                    <span key={`ellipsis-${idx}`} className={styles.pageEllipsis}>
+                      …
+                    </span>
+                  ) : (
                     <button
                       key={`page-${pg}`}
-                      className={`${styles.pageBtn} ${currentPage === pg ? styles.pageBtnActive : ''}`}
+                      type="button"
+                      className={`${styles.pageBtn} ${safePage === pg ? styles.pageBtnActive : ''}`}
                       onClick={() => setCurrentPage(pg as number)}
                     >
                       {pg}
                     </button>
-                  );
-                })}
+                  )
+                )}
                 <button
+                  type="button"
                   className={styles.pageBtn}
-                  onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                  disabled={safePage === totalPages}
                   title="Next Page"
                 >
                   ›
                 </button>
                 <button
+                  type="button"
                   className={styles.pageBtn}
                   onClick={() => setCurrentPage(totalPages)}
-                  disabled={currentPage === totalPages}
+                  disabled={safePage === totalPages}
                   title="Last Page"
                 >
                   »
@@ -920,453 +1732,1412 @@ export default function DeceasedInventoryPage() {
         )}
       </div>
 
-      {showRecordModal && (
-        <div className={styles.modal}>
-          <div className={`${styles.modalContent} ${styles.modalLg}`}>
+      {/* ================================================================
+          RECORD DETAILS MODAL (5 Clean Sections)
+         ================================================================ */}
+      {showDetailModal && detailRecord && (
+        <div
+          className={styles.modal}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDetailModal(false);
+          }}
+        >
+          <div className={`${styles.modalContent} ${styles.modalDetail}`}>
             <div className={styles.modalHeader}>
-              <h3>{formState.id ? 'Edit Record' : 'Add New Record'}</h3>
-              <span className={styles.modalClose} onClick={() => { setShowRecordModal(false); setErrors({}); }}>&times;</span>
+              <div className={styles.modalHeaderTitle}>
+                <h3>{detailRecord.deceased}</h3>
+                <div className={styles.modalHeaderMeta}>
+                  <span className={styles.refBadge}>{detailRecord.ref}</span>
+                  <span
+                    className={`${styles.statusBadge} ${getGraveStatusBadgeClass(detailRecord.graveStatus)}`}
+                  >
+                    <span className={styles.statusDot} />
+                    {detailRecord.graveStatus}
+                  </span>
+                  {detailRecord.needsReview ? (
+                    <span className={styles.reviewTag}>
+                      ⚠ Needs Review ({detailRecord.reviewFlags.length})
+                    </span>
+                  ) : (
+                    <span className={styles.verifiedTag}>✓ Verified Record</span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                onClick={() => setShowDetailModal(false)}
+                aria-label="Close details modal"
+              >
+                ×
+              </button>
             </div>
+
             <div className={styles.modalBody}>
-              <div className={styles.formSectionLabel}>Responsible Payor & Location</div>
-              
-              <div style={{ display: 'flex', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={styles.btnOutline}
-                  style={{
-                    flex: '1 1 140px',
-                    padding: '8px 12px',
-                    fontSize: '0.82rem',
-                    borderColor: payorSelectMode === 'existing' ? '#E2C97E' : '#2A2927',
-                    color: payorSelectMode === 'existing' ? '#E2C97E' : '#A8A29E',
-                    backgroundColor: payorSelectMode === 'existing' ? 'rgba(226,201,126,0.12)' : 'transparent',
-                    cursor: 'pointer',
-                    borderRadius: '8px',
-                    transition: 'all 0.2s',
-                  }}
-                  onClick={() => {
-                    setPayorSelectMode('existing');
-                    if (existingPayors.length > 0 && !formState.payorId) {
-                      const first = existingPayors[0];
-                      if (first) {
-                        setFormState(p => ({
-                          ...p,
-                          payor: first.name,
-                          payorId: first.id,
-                          contact: first.contactNo || p.contact,
-                          address: first.address || p.address,
-                        }));
-                      }
-                    }
-                  }}
-                >
-                  👥 Select Existing Payor
-                </button>
-                <button
-                  type="button"
-                  className={styles.btnOutline}
-                  style={{
-                    flex: '1 1 140px',
-                    padding: '8px 12px',
-                    fontSize: '0.82rem',
-                    borderColor: payorSelectMode === 'new' ? '#E2C97E' : '#2A2927',
-                    color: payorSelectMode === 'new' ? '#E2C97E' : '#A8A29E',
-                    backgroundColor: payorSelectMode === 'new' ? 'rgba(226,201,126,0.12)' : 'transparent',
-                    cursor: 'pointer',
-                    borderRadius: '8px',
-                    transition: 'all 0.2s',
-                  }}
-                  onClick={() => {
-                    setPayorSelectMode('new');
-                    setFormState(p => ({ ...p, payor: '', payorId: '', contact: '', address: '' }));
-                  }}
-                >
-                  ➕ New Payor Account
-                </button>
-                <button
-                  type="button"
-                  className={styles.btnOutline}
-                  style={{
-                    flex: '1 1 140px',
-                    padding: '8px 12px',
-                    fontSize: '0.82rem',
-                    borderColor: payorSelectMode === 'unassigned' ? '#f59e0b' : '#2A2927',
-                    color: payorSelectMode === 'unassigned' ? '#f59e0b' : '#A8A29E',
-                    backgroundColor: payorSelectMode === 'unassigned' ? 'rgba(245,158,11,0.12)' : 'transparent',
-                    cursor: 'pointer',
-                    borderRadius: '8px',
-                    transition: 'all 0.2s',
-                  }}
-                  onClick={() => {
-                    setPayorSelectMode('unassigned');
-                    setFormState(p => ({
-                      ...p,
-                      payor: 'Unassigned',
-                      payorId: '',
-                      contact: 'N/A',
-                      address: 'Jasaan, Misamis Oriental',
-                    }));
-                  }}
-                >
-                  ⚠️ Unassigned (Assign Later)
-                </button>
+              {/* Review Banner when flagged */}
+              {detailRecord.needsReview && (
+                <div className={styles.reviewBanner}>
+                  <div className={styles.reviewBannerHead}>
+                    <span className={styles.reviewBannerTitle}>
+                      Data Quality Review ({detailRecord.reviewFlags.length}{' '}
+                      {detailRecord.reviewFlags.length === 1 ? 'item' : 'items'})
+                    </span>
+                    <div className={styles.reviewBannerActions}>
+                      <button
+                        type="button"
+                        className={`${styles.btnOutline} ${styles.btnCompact}`}
+                        onClick={() => {
+                          setShowDetailModal(false);
+                          openEditModal(detailRecord);
+                        }}
+                      >
+                        Edit to Fix
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btnGold} ${styles.btnCompact}`}
+                        disabled={verifyingId === detailRecord.id}
+                        onClick={() => handleMarkVerified(detailRecord.id)}
+                      >
+                        {verifyingId === detailRecord.id ? 'Verifying…' : 'Mark Verified'}
+                      </button>
+                    </div>
+                  </div>
+                  <ul className={styles.flagList}>
+                    {detailRecord.reviewFlags.map((flag, i) => (
+                      <li key={i}>{flag}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* 1. Personal Information */}
+              <div className={styles.detailSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>1</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Personal Information</h4>
+                      <p className={styles.sectionDesc}>
+                        Identity and vital statistics of the deceased person
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className={styles.detailGrid}>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Deceased ID</div>
+                    <div className={`${styles.detailValue} ${styles.detailValueGold}`}>
+                      {detailRecord.ref}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Full Name</div>
+                    <div className={styles.detailValue}>{detailRecord.deceased}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Gender</div>
+                    <div className={styles.detailValue}>{detailRecord.gender || 'Unknown'}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Age at Death</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.ageAtDeath !== null
+                        ? `${detailRecord.ageAtDeath} years`
+                        : 'Not Provided'}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Date of Birth</div>
+                    <div className={styles.detailValue}>
+                      {formatDateDisplay(detailRecord.birthDate)}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Date of Death</div>
+                    <div className={styles.detailValue}>
+                      {formatDateDisplay(detailRecord.deathDate)}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Civil Status</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.civilStatus || 'Not Provided'}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Nationality</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.nationality || 'Filipino'}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Cause of Death</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.causeOfDeath || 'Not Recorded'}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {payorSelectMode === 'existing' && (
-                <div className={styles.formRow}>
-                  <div className={styles.formGroup} style={{ flex: 2 }}>
-                    <label>Responsible Payor *</label>
-                    <select
-                      className={`${styles.formControl} ${errors.payor ? styles.inputError : ''}`}
-                      value={formState.payorId}
-                      onChange={e => {
-                        const selId = e.target.value;
-                        const found = existingPayors.find(p => p.id === selId);
-                        if (found) {
-                          setFormState(prev => ({
-                            ...prev,
-                            payorId: found.id,
-                            payor: found.name,
-                            contact: found.contactNo || prev.contact,
-                            address: found.address || prev.address,
-                          }));
-                        } else {
-                          setFormState(prev => ({ ...prev, payorId: '', payor: '' }));
-                        }
-                      }}
+              {/* 2. Burial Information */}
+              <div className={styles.detailSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>2</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Burial Information</h4>
+                      <p className={styles.sectionDesc}>
+                        Interment schedule, plot status, and burial remarks
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className={styles.detailGrid3}>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Burial Date</div>
+                    <div className={styles.detailValue}>
+                      {formatDateDisplay(detailRecord.burialDate)}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Grave Status</div>
+                    <div className={styles.detailValue}>{detailRecord.graveStatus}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Annual Rental Rate</div>
+                    <div className={styles.detailValue}>
+                      ₱{fmtNum(detailRecord.annualRentalRate)} / yr
+                    </div>
+                  </div>
+                  <div className={`${styles.detailItem} ${styles.detailItemFull}`}>
+                    <div className={styles.detailLabel}>Additional Information / Notes</div>
+                    <div
+                      className={`${styles.detailValue} ${!detailRecord.additionalInfo && !detailRecord.remarks
+                          ? styles.detailValueMuted
+                          : ''
+                        }`}
                     >
-                      <option value="">-- Select from {existingPayors.length} registered payors --</option>
-                      {existingPayors.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.deceasedCount} relatives · {p.contactNo || 'No contact'})
+                      {detailRecord.additionalInfo ||
+                        detailRecord.remarks ||
+                        'No additional notes recorded.'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Grave / Lot Location */}
+              <div className={styles.detailSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>3</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Grave / Lot Location</h4>
+                      <p className={styles.sectionDesc}>
+                        Assigned cemetery section, lot number, and canonical reference
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className={styles.detailGrid3}>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Section / Block</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.sectionBlock || 'Unassigned'}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Grave / Lot Number</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.lotNumber || 'Unassigned'}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Full Plot Reference</div>
+                    <div className={`${styles.detailValue} ${styles.detailValueGold}`}>
+                      {detailRecord.graveLocation}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Related Payor */}
+              <div className={styles.detailSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>4</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Related Payor</h4>
+                      <p className={styles.sectionDesc}>
+                        Connected family contact responsible for rental fees and SMS notifications
+                      </p>
+                    </div>
+                  </div>
+                  <span className={styles.mutedText}>
+                    {detailRecord.smsCount} SMS log{detailRecord.smsCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div className={styles.detailGrid}>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Payor Name</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.payor && detailRecord.payor.toLowerCase() !== 'unassigned' ? (
+                        <Link
+                          href={`/admin/payment-records?search=${encodeURIComponent(detailRecord.payor)}`}
+                          className={styles.detailLink}
+                        >
+                          {detailRecord.payor}
+                        </Link>
+                      ) : (
+                        <span className={styles.reviewTag}>Unassigned</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Relationship</div>
+                    <div className={styles.detailValue}>{detailRecord.relationship}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Contact Number</div>
+                    <div className={styles.detailValue}>{detailRecord.contact || 'N/A'}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Address</div>
+                    <div className={styles.detailValue}>{detailRecord.address || '—'}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. Payment Summary */}
+              <div className={styles.detailSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>5</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Payment Summary</h4>
+                      <p className={styles.sectionDesc}>
+                        Live financial status synchronized with Payment Records
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`${styles.payStatusBadge} ${detailRecord.paymentStatus === 'paid'
+                        ? styles.payBadgePaid
+                        : detailRecord.paymentStatus === 'partial'
+                          ? styles.payBadgePartial
+                          : styles.payBadgeUnpaid
+                      }`}
+                  >
+                    {detailRecord.paymentStatus === 'paid'
+                      ? 'Paid / Cleared'
+                      : detailRecord.paymentStatus === 'partial'
+                        ? 'Partially Paid'
+                        : 'Unpaid'}
+                  </span>
+                </div>
+
+                <div className={styles.paymentKpiRow}>
+                  <div className={styles.paymentKpiBox}>
+                    <div className={styles.detailLabel}>Total Assessment Due</div>
+                    <div className={styles.paymentKpiVal}>
+                      ₱{fmtNum(detailRecord.totalAmount)}
+                    </div>
+                  </div>
+                  <div className={styles.paymentKpiBox}>
+                    <div className={styles.detailLabel}>Total Paid</div>
+                    <div className={`${styles.paymentKpiVal} ${styles.valGreen}`}>
+                      ₱{fmtNum(detailRecord.amountPaid)}
+                    </div>
+                  </div>
+                  <div className={styles.paymentKpiBox}>
+                    <div className={styles.detailLabel}>Remaining Balance</div>
+                    <div
+                      className={`${styles.paymentKpiVal} ${detailRecord.balance === 0 ? styles.valGreen : styles.valAmber
+                        }`}
+                    >
+                      {detailRecord.balance === 0 ? 'CLEARED' : `₱${fmtNum(detailRecord.balance)}`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.progressTrack}>
+                  <div
+                    className={`${styles.progressFill} ${detailRecord.paymentStatus === 'paid'
+                        ? styles.fillPaid
+                        : detailRecord.paymentStatus === 'partial'
+                          ? styles.fillPartial
+                          : styles.fillUnpaid
+                      }`}
+                    style={{
+                      width: `${detailRecord.totalAmount > 0
+                          ? Math.min(
+                            100,
+                            (detailRecord.amountPaid / detailRecord.totalAmount) * 100
+                          )
+                          : detailRecord.paymentStatus === 'paid'
+                            ? 100
+                            : 0
+                        }%`,
+                    }}
+                  />
+                </div>
+
+                {detailRecord.payments.length > 0 ? (
+                  <div className={styles.txList}>
+                    {detailRecord.payments.map((p) => (
+                      <div key={p.id} className={styles.txItem}>
+                        <div className={styles.txLeft}>
+                          <span className={styles.txAmount}>
+                            ₱{fmtNum(p.amount)} · {p.method}
+                          </span>
+                          <span className={styles.txMeta}>
+                            {p.date ? formatDateDisplay(p.date) : 'Date N/A'}
+                            {p.remarks ? ` · ${p.remarks}` : ''}
+                          </span>
+                        </div>
+                        <span className={styles.refBadge}>
+                          {p.or ? `OR #${p.or}` : p.ref}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={styles.mutedText}>
+                    No payment transactions recorded yet for this deceased person.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className={styles.modalFooter}>
+              <div className={styles.footerLinks}>
+                <Link
+                  href={`/admin/payment-records?search=${encodeURIComponent(detailRecord.deceased)}`}
+                  className={styles.btnOutline}
+                >
+                  Open Payment Records →
+                </Link>
+                <Link
+                  href={`/admin/sms?deceasedId=${encodeURIComponent(detailRecord.id)}`}
+                  className={styles.btnOutline}
+                >
+                  Send SMS Notification →
+                </Link>
+              </div>
+              <div className={styles.modalFooterRight}>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  onClick={() =>
+                    openArchiveDialog(
+                      [detailRecord.id],
+                      `${detailRecord.deceased} (${detailRecord.ref})`
+                    )
+                  }
+                >
+                  Archive
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  onClick={() => {
+                    setShowDetailModal(false);
+                    openEditModal(detailRecord);
+                  }}
+                >
+                  Edit Record
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnGold}
+                  onClick={() => setShowDetailModal(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================
+          ADD / EDIT DECEASED FORM MODAL (3 Clean Sections)
+         ================================================================ */}
+      {showRecordModal && (
+        <div
+          className={styles.modal}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSaving) {
+              setShowRecordModal(false);
+              setErrors({});
+              setModalError('');
+            }
+          }}
+        >
+          <div className={`${styles.modalContent} ${styles.modalForm}`}>
+            <div className={styles.modalHeader}>
+              <div className={styles.modalHeaderTitle}>
+                <h3>
+                  {formState.id ? 'Edit Deceased Record' : 'Add New Deceased Record'}
+                </h3>
+                <div className={styles.modalHeaderMeta}>
+                  {formState.id && editingOriginal ? (
+                    <>
+                      <span>Editing:</span>
+                      <strong style={{ color: 'var(--admin-text-main)' }}>
+                        {editingOriginal.deceased}
+                      </strong>
+                      <span className={styles.refBadge}>{editingOriginal.ref}</span>
+                    </>
+                  ) : (
+                    <span>
+                      Register directly without an inquiry · Automatically links to Payor &amp;
+                      Payment Records · <span className={styles.reqStar}>*</span> Required
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={isSaving}
+                onClick={() => {
+                  setShowRecordModal(false);
+                  setErrors({});
+                  setModalError('');
+                }}
+                aria-label="Close form modal"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* 3-Step Guided Wizard Stepper */}
+            <div className={styles.wizardStepper} role="tablist" aria-label="Registration Steps">
+              {[
+                { step: 1 as const, label: 'Personal Info', sub: 'Name, dates & demographics' },
+                { step: 2 as const, label: 'Burial Location', sub: 'Section, lot & plot status' },
+                { step: 3 as const, label: 'Payor & Fees', sub: 'Responsible payor & rate' },
+              ].map((item) => {
+                const isActive = formStep === item.step;
+                const isDone = formStep > item.step;
+                return (
+                  <button
+                    key={item.step}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`${styles.wizardStepBtn} ${
+                      isActive ? styles.wizardStepActive : isDone ? styles.wizardStepDone : ''
+                    }`}
+                    onClick={() => handleGoToStep(item.step)}
+                    disabled={isSaving}
+                  >
+                    <span className={styles.wizardStepCircle}>{isDone ? '✓' : item.step}</span>
+                    <span className={styles.wizardStepMeta}>
+                      <span className={styles.wizardStepLabel}>{item.label}</span>
+                      <span className={styles.wizardStepSub}>{item.sub}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className={styles.wizardProgressTrack}>
+              <div
+                className={styles.wizardProgressFill}
+                style={{ width: `${(formStep / 3) * 100}%` }}
+              />
+            </div>
+
+            <div className={styles.modalBody}>
+              {modalError && <div className={styles.modalErrorBanner}>{modalError}</div>}
+
+              {formState.id && editingOriginal && (
+                <div className={styles.editContextBanner}>
+                  <div className={styles.editContextInfo}>
+                    <span className={styles.editContextTitle}>
+                      Connected Record Sync Active ({editingOriginal.ref})
+                    </span>
+                    <span className={styles.editContextSub}>
+                      Updates to name, grave/lot, burial date, or payor will automatically sync to
+                      Payment Records and SMS Notifications without altering past payment history.
+                    </span>
+                  </div>
+                  <span
+                    className={`${styles.payStatusBadge} ${editingOriginal.paymentStatus === 'paid'
+                        ? styles.payBadgePaid
+                        : editingOriginal.paymentStatus === 'partial'
+                          ? styles.payBadgePartial
+                          : styles.payBadgeUnpaid
+                      }`}
+                  >
+                    {editingOriginal.payments.length} payment
+                    {editingOriginal.payments.length === 1 ? '' : 's'} logged
+                  </span>
+                </div>
+              )}
+
+              {/* Step 1: Personal Information */}
+              {formStep === 1 && (
+              <div className={styles.formSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>1</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Personal Information</h4>
+                      <p className={styles.sectionDesc}>
+                        Deceased person&apos;s legal name, vital dates, age, and demographics
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.formGrid2}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-deceased-name">
+                      <span>
+                        Full Name<span className={styles.reqStar}>*</span>
+                      </span>
+                    </label>
+                    <input
+                      id="field-deceased-name"
+                      type="text"
+                      className={`${styles.formControl} ${errors.deceased ? styles.inputInvalid : ''}`}
+                      value={formState.deceased}
+                      onChange={(e) => handleFieldChange('deceased', e.target.value)}
+                      placeholder="e.g. Dela Cruz, Juan Santos"
+                    />
+                    {errors.deceased && <span className={styles.fieldError}>{errors.deceased}</span>}
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-gender">
+                      <span>Gender</span>
+                    </label>
+                    <select
+                      id="field-gender"
+                      className={styles.formControl}
+                      value={formState.gender}
+                      onChange={(e) => handleFieldChange('gender', e.target.value)}
+                    >
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Unknown">Unknown</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className={styles.formGrid3}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-dob">
+                      <span>Date of Birth</span>
+                    </label>
+                    <input
+                      id="field-dob"
+                      type="date"
+                      className={`${styles.formControl} ${errors.birthDate ? styles.inputInvalid : ''}`}
+                      value={formState.birthDate}
+                      onChange={(e) => handleFieldChange('birthDate', e.target.value)}
+                    />
+                    {errors.birthDate && (
+                      <span className={styles.fieldError}>{errors.birthDate}</span>
+                    )}
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-dod">
+                      <span>
+                        Date of Death
+                        {!formState.id && <span className={styles.reqStar}>*</span>}
+                      </span>
+                    </label>
+                    <input
+                      id="field-dod"
+                      type="date"
+                      className={`${styles.formControl} ${errors.deathDate ? styles.inputInvalid : ''}`}
+                      value={formState.deathDate}
+                      onChange={(e) => handleFieldChange('deathDate', e.target.value)}
+                    />
+                    {errors.deathDate && (
+                      <span className={styles.fieldError}>{errors.deathDate}</span>
+                    )}
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-age">
+                      <span>Age at Death</span>
+                      {autoAgeFromDates !== null && (
+                        <span className={styles.fieldHint}>Auto</span>
+                      )}
+                    </label>
+                    <input
+                      id="field-age"
+                      type="number"
+                      min={0}
+                      max={130}
+                      className={`${styles.formControl} ${errors.ageAtDeath ? styles.inputInvalid : ''}`}
+                      value={formState.ageAtDeath}
+                      onChange={(e) => handleFieldChange('ageAtDeath', e.target.value)}
+                      placeholder="Auto from DOB & DOD"
+                    />
+                    {errors.ageAtDeath && (
+                      <span className={styles.fieldError}>{errors.ageAtDeath}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className={styles.formGrid2}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-civil-status">
+                      <span>Civil Status</span>
+                    </label>
+                    <select
+                      id="field-civil-status"
+                      className={styles.formControl}
+                      value={formState.civilStatus}
+                      onChange={(e) => handleFieldChange('civilStatus', e.target.value)}
+                    >
+                      <option value="">Not Specified</option>
+                      <option value="Single">Single</option>
+                      <option value="Married">Married</option>
+                      <option value="Widowed">Widowed</option>
+                      <option value="Separated">Separated</option>
+                    </select>
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-nationality">
+                      <span>Nationality</span>
+                    </label>
+                    <input
+                      id="field-nationality"
+                      type="text"
+                      className={styles.formControl}
+                      value={formState.nationality}
+                      onChange={(e) => handleFieldChange('nationality', e.target.value)}
+                      placeholder="Filipino"
+                    />
+                  </div>
+                </div>
+
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel} htmlFor="field-cause-of-death">
+                    <span>Cause of Death</span>
+                  </label>
+                  <input
+                    id="field-cause-of-death"
+                    type="text"
+                    list="standard-causes-of-death"
+                    className={styles.formControl}
+                    value={formState.causeOfDeath}
+                    onChange={(e) => handleFieldChange('causeOfDeath', e.target.value)}
+                    placeholder="Select or type cause of death (e.g. Cardiovascular Disease, Pneumonia)"
+                  />
+                  <datalist id="standard-causes-of-death">
+                    {STANDARD_CAUSES_OF_DEATH.map((cause) => (
+                      <option key={cause} value={cause} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+              )}
+
+              {/* Step 2: Burial Information */}
+              {formStep === 2 && (
+              <div className={styles.formSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>2</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Burial Information</h4>
+                      <p className={styles.sectionDesc}>
+                        Interment date, cemetery section, grave/lot assignment, and plot status
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.formGrid2}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-burial-date">
+                      <span>Burial Date</span>
+                    </label>
+                    <input
+                      id="field-burial-date"
+                      type="date"
+                      className={`${styles.formControl} ${errors.burialDate ? styles.inputInvalid : ''}`}
+                      value={formState.burialDate}
+                      onChange={(e) => handleFieldChange('burialDate', e.target.value)}
+                    />
+                    {errors.burialDate && (
+                      <span className={styles.fieldError}>{errors.burialDate}</span>
+                    )}
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-grave-status">
+                      <span>Grave Status</span>
+                    </label>
+                    <select
+                      id="field-grave-status"
+                      className={styles.formControl}
+                      value={formState.graveStatus}
+                      onChange={(e) => handleFieldChange('graveStatus', e.target.value)}
+                    >
+                      {GRAVE_STATUSES.map((gs) => (
+                        <option key={gs} value={gs}>
+                          {gs}
                         </option>
                       ))}
                     </select>
-                    {errors.payor && <span className={styles.errorText}>{errors.payor}</span>}
-                  </div>
-                  <div className={styles.formGroup} style={{ flex: 1 }}>
-                    <label>Relationship to Payor</label>
-                    <select
-                      className={styles.formControl}
-                      value={formState.relationship}
-                      onChange={e => handleFieldChange('relationship', e.target.value)}
-                    >
-                      <option value="Spouse">Spouse</option>
-                      <option value="Parent">Parent</option>
-                      <option value="Child">Child</option>
-                      <option value="Sibling">Sibling</option>
-                      <option value="Grandparent">Grandparent</option>
-                      <option value="Relative">Relative</option>
-                      <option value="Other">Other</option>
-                    </select>
                   </div>
                 </div>
+
+                <div className={styles.formGrid2}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-section-block">
+                      <span>
+                        Section / Block<span className={styles.reqStar}>*</span>
+                      </span>
+                    </label>
+                    <input
+                      id="field-section-block"
+                      list="section-block-options"
+                      className={`${styles.formControl} ${errors.sectionBlock ? styles.inputInvalid : ''}`}
+                      value={formState.sectionBlock}
+                      onChange={(e) => handleFieldChange('sectionBlock', e.target.value)}
+                      placeholder="e.g. Section A, Lower Cemetery"
+                    />
+                    <datalist id="section-block-options">
+                      {sectionOptions.map((sec) => (
+                        <option key={sec} value={sec} />
+                      ))}
+                    </datalist>
+                    {errors.sectionBlock && (
+                      <span className={styles.fieldError}>{errors.sectionBlock}</span>
+                    )}
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-lot-number">
+                      <span>
+                        Grave / Lot Number<span className={styles.reqStar}>*</span>
+                      </span>
+                    </label>
+                    <input
+                      id="field-lot-number"
+                      type="text"
+                      className={`${styles.formControl} ${errors.lotNumber ? styles.inputInvalid : ''}`}
+                      value={formState.lotNumber}
+                      onChange={(e) => handleFieldChange('lotNumber', e.target.value)}
+                      placeholder="e.g. Plot 15, Lot 4"
+                    />
+                    {errors.lotNumber && (
+                      <span className={styles.fieldError}>{errors.lotNumber}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel} htmlFor="field-ref-id">
+                    <span>
+                      Deceased ID{' '}
+                      <span className={styles.fieldHint}>
+                        ({formState.id ? 'Unique identifier' : 'Auto-generated if left blank'})
+                      </span>
+                    </span>
+                    {formState.id && (
+                      <button
+                        type="button"
+                        className={styles.fieldInlineAction}
+                        onClick={() => setUnlockRefId((prev) => !prev)}
+                      >
+                        {unlockRefId ? 'Lock ID' : 'Unlock to edit ID'}
+                      </button>
+                    )}
+                  </label>
+                  <input
+                    id="field-ref-id"
+                    type="text"
+                    className={`${styles.formControl} ${errors.ref ? styles.inputInvalid : ''}`}
+                    value={formState.ref}
+                    onChange={(e) => handleFieldChange('ref', e.target.value)}
+                    disabled={Boolean(formState.id) && !unlockRefId}
+                    placeholder="e.g. DEC-20261127-1042"
+                  />
+                  {errors.ref && <span className={styles.fieldError}>{errors.ref}</span>}
+                </div>
+              </div>
               )}
 
-              {payorSelectMode === 'new' && (
-                <>
-                  <div className={styles.formRow}>
-                    <div className={styles.formGroup} style={{ flex: 2 }}>
-                      <label>New Payor Full Name *</label>
-                      <input
-                        className={`${styles.formControl} ${errors.payor ? styles.inputError : ''}`}
-                        value={formState.payor}
-                        onChange={e => handleFieldChange('payor', e.target.value)}
-                        placeholder="e.g. Juan Dela Cruz"
-                      />
-                      {errors.payor && <span className={styles.errorText}>{errors.payor}</span>}
+              {/* Step 3: Additional Information & Connected Records */}
+              {formStep === 3 && (
+              <div className={styles.formSectionCard}>
+                <div className={styles.sectionHeader}>
+                  <div className={styles.sectionHeaderLeft}>
+                    <span className={styles.sectionNum}>3</span>
+                    <div>
+                      <h4 className={styles.sectionTitle}>Additional Information</h4>
+                      <p className={styles.sectionDesc}>
+                        Responsible payor link, assessment fee setup, and burial remarks
+                      </p>
                     </div>
-                    <div className={styles.formGroup} style={{ flex: 1 }}>
-                      <label>Relationship to Payor</label>
+                  </div>
+                </div>
+
+                {/* Responsible Payor Assignment */}
+                <div className={styles.formGroup}>
+                  <span className={styles.subBlockTitle}>Responsible Payor</span>
+                  <div className={styles.modeSegment}>
+                    <button
+                      type="button"
+                      className={`${styles.modeBtn} ${payorSelectMode === 'existing' ? styles.modeBtnActive : ''
+                        }`}
+                      onClick={() => {
+                        setPayorSelectMode('existing');
+                        if (errors.payor) {
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.payor;
+                            return next;
+                          });
+                        }
+                      }}
+                    >
+                      Select Existing Payor
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.modeBtn} ${payorSelectMode === 'new' ? styles.modeBtnActive : ''
+                        }`}
+                      onClick={() => {
+                        setPayorSelectMode('new');
+                        setFormState((p) => ({
+                          ...p,
+                          payor: '',
+                          payorId: '',
+                          contact: '',
+                          address: 'Jasaan, Misamis Oriental',
+                        }));
+                      }}
+                    >
+                      New Payor Account
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.modeBtn} ${payorSelectMode === 'unassigned' ? styles.modeBtnWarnActive : ''
+                        }`}
+                      onClick={() => {
+                        setPayorSelectMode('unassigned');
+                        setFormState((p) => ({
+                          ...p,
+                          payor: 'Unassigned',
+                          payorId: '',
+                          contact: 'N/A',
+                          address: 'Jasaan, Misamis Oriental',
+                        }));
+                      }}
+                    >
+                      Unassigned
+                    </button>
+                  </div>
+                </div>
+
+                {payorSelectMode === 'existing' && (
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-existing-payor">
+                        <span>
+                          Registered Payor<span className={styles.reqStar}>*</span>
+                        </span>
+                      </label>
                       <select
+                        id="field-existing-payor"
+                        className={`${styles.formControl} ${errors.payor ? styles.inputInvalid : ''}`}
+                        value={formState.payorId}
+                        onChange={(e) => {
+                          const selId = e.target.value;
+                          const found = existingPayors.find((p) => p.id === selId);
+                          if (found) {
+                            setFormState((prev) => ({
+                              ...prev,
+                              payorId: found.id,
+                              payor: found.name,
+                              contact: found.contactNo || prev.contact,
+                              address: found.address || prev.address,
+                            }));
+                            if (errors.payor) {
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next.payor;
+                                return next;
+                              });
+                            }
+                          } else {
+                            setFormState((prev) => ({ ...prev, payorId: '', payor: '' }));
+                          }
+                        }}
+                      >
+                        <option value="">
+                          -- Select from {existingPayors.length} registered payors --
+                        </option>
+                        {existingPayors.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.deceasedCount} linked · {p.contactNo || 'No contact'})
+                          </option>
+                        ))}
+                      </select>
+                      {errors.payor && <span className={styles.fieldError}>{errors.payor}</span>}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-relationship-existing">
+                        <span>Relationship to Deceased</span>
+                      </label>
+                      <input
+                        id="field-relationship-existing"
+                        type="text"
                         className={styles.formControl}
                         value={formState.relationship}
-                        onChange={e => handleFieldChange('relationship', e.target.value)}
-                      >
-                        <option value="Spouse">Spouse</option>
-                        <option value="Parent">Parent</option>
-                        <option value="Child">Child</option>
-                        <option value="Sibling">Sibling</option>
-                        <option value="Grandparent">Grandparent</option>
-                        <option value="Relative">Relative</option>
-                        <option value="Other">Other</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className={styles.formRow}>
-                    <div className={styles.formGroup}>
-                      <label>Payor Contact No. *</label>
-                      <input
-                        className={`${styles.formControl} ${errors.contact ? styles.inputError : ''}`}
-                        value={formState.contact}
-                        onChange={e => handleFieldChange('contact', e.target.value)}
-                        placeholder="e.g. 0917-123-4567"
+                        onChange={(e) => handleFieldChange('relationship', e.target.value)}
+                        placeholder="e.g. Spouse, Child, Parent, Sibling"
                       />
-                      {errors.contact && <span className={styles.errorText}>{errors.contact}</span>}
-                    </div>
-                    <div className={styles.formGroup}>
-                      <label>Payor Address *</label>
-                      <input
-                        className={`${styles.formControl} ${errors.address ? styles.inputError : ''}`}
-                        value={formState.address}
-                        onChange={e => handleFieldChange('address', e.target.value)}
-                        placeholder="e.g. Barangay Bobontugan, Jasaan"
-                      />
-                      {errors.address && <span className={styles.errorText}>{errors.address}</span>}
                     </div>
                   </div>
-                </>
-              )}
-
-              {payorSelectMode === 'unassigned' && (
-                <div style={{ padding: '12px 14px', borderRadius: '8px', backgroundColor: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', marginBottom: '14px', color: '#f59e0b', fontSize: '0.84rem', lineHeight: '1.4' }}>
-                  ℹ️ <strong>No payor assigned.</strong> This deceased record will be registered in Cemetery Records and will appear in Payor Management under <em>Unassigned Deceased Records</em>, ready to be linked whenever the responsible relative or payor is identified.
-                </div>
-              )}
-
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Reference No. *</label>
-                  <input
-                    className={`${styles.formControl} ${errors.ref ? styles.inputError : ''}`}
-                    value={formState.ref}
-                    onChange={e => handleFieldChange('ref', e.target.value)}
-                  />
-                  {errors.ref && <span className={styles.errorText}>{errors.ref}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Grave / Lot Location *</label>
-                  <input
-                    className={`${styles.formControl} ${errors.remarks ? styles.inputError : ''}`}
-                    value={formState.graveLocation || formState.remarks}
-                    onChange={e => {
-                      handleFieldChange('graveLocation', e.target.value);
-                      handleFieldChange('remarks', e.target.value);
-                    }}
-                    placeholder="e.g. Section B, Row 4, Plot 12"
-                  />
-                  {errors.remarks && <span className={styles.errorText}>{errors.remarks}</span>}
-                </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Name of Deceased *</label>
-                  <input
-                    className={`${styles.formControl} ${errors.deceased ? styles.inputError : ''}`}
-                    value={formState.deceased}
-                    onChange={e => handleFieldChange('deceased', e.target.value)}
-                  />
-                  {errors.deceased && <span className={styles.errorText}>{errors.deceased}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Gender *</label>
-                  <select
-                    className={`${styles.formControl} ${errors.gender ? styles.inputError : ''}`}
-                    value={formState.gender}
-                    onChange={e => handleFieldChange('gender', e.target.value)}
-                  >
-                    <option>Male</option>
-                    <option>Female</option>
-                  </select>
-                  {errors.gender && <span className={styles.errorText}>{errors.gender}</span>}
-                </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Date of Birth *</label>
-                  <input
-                    type="date"
-                    className={`${styles.formControl} ${errors.birthDate ? styles.inputError : ''}`}
-                    value={formState.birthDate}
-                    onChange={e => handleFieldChange('birthDate', e.target.value)}
-                  />
-                  {errors.birthDate && <span className={styles.errorText}>{errors.birthDate}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Date of Death *</label>
-                  <input
-                    type="date"
-                    className={`${styles.formControl} ${errors.deathDate ? styles.inputError : ''}`}
-                    value={formState.deathDate}
-                    onChange={e => handleFieldChange('deathDate', e.target.value)}
-                  />
-                  {errors.deathDate && <span className={styles.errorText}>{errors.deathDate}</span>}
-                </div>
-              </div>
-              <div className={styles.formSectionLabel}>Payment Setup</div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Total Amount Due (₱) *</label>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <input
-                      type="number"
-                      className={`${styles.formControl} ${errors.totalAmount ? styles.inputError : ''}`}
-                      value={formState.totalAmount}
-                      onChange={e => handleAmountChange('totalAmount', e.target.value)}
-                      placeholder="e.g. 1000"
-                    />
-                    <button type="button" className={styles.btnOutline} style={{ padding: '0 8px', fontSize: '0.8rem', whiteSpace: 'nowrap' }} onClick={() => handleAmountChange('totalAmount', '1000')}>₱1k</button>
-                    <button type="button" className={styles.btnOutline} style={{ padding: '0 8px', fontSize: '0.8rem', whiteSpace: 'nowrap' }} onClick={() => handleAmountChange('totalAmount', '2000')}>₱2k</button>
-                  </div>
-                  {errors.totalAmount && <span className={styles.errorText}>{errors.totalAmount}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Initial Payment (₱) *</label>
-                  <input
-                    type="number"
-                    className={`${styles.formControl} ${errors.amountPaid ? styles.inputError : ''}`}
-                    value={formState.amountPaid}
-                    onChange={e => handleAmountChange('amountPaid', e.target.value)}
-                    placeholder="e.g. 5000"
-                    disabled={!!formState.id}
-                    title={formState.id ? "Use the Payment module or table actions to add payments after creation." : "Initial payment amount"}
-                  />
-                  {errors.amountPaid && <span className={styles.errorText}>{errors.amountPaid}</span>}
-                </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>Due Date *</label>
-                  <input
-                    type="date"
-                    className={`${styles.formControl} ${errors.duePaymentSchedule ? styles.inputError : ''}`}
-                    value={formState.duePaymentSchedule}
-                    onChange={e => handleFieldChange('duePaymentSchedule', e.target.value)}
-                  />
-                  {errors.duePaymentSchedule && <span className={styles.errorText}>{errors.duePaymentSchedule}</span>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>Civil Status *</label>
-                  <select
-                    className={`${styles.formControl} ${errors.civilStatus ? styles.inputError : ''}`}
-                    value={formState.civilStatus}
-                    onChange={e => handleFieldChange('civilStatus', e.target.value)}
-                  >
-                    <option>Single</option>
-                    <option>Married</option>
-                    <option>Widowed</option>
-                    <option>Separated</option>
-                  </select>
-                  {errors.civilStatus && <span className={styles.errorText}>{errors.civilStatus}</span>}
-                </div>
-              </div>
-              <div className={styles.formGroup}>
-                <label>Remarks / Lot No. *</label>
-                <input
-                  className={`${styles.formControl} ${errors.remarks ? styles.inputError : ''}`}
-                  value={formState.remarks}
-                  onChange={e => handleFieldChange('remarks', e.target.value)}
-                />
-                {errors.remarks && <span className={styles.errorText}>{errors.remarks}</span>}
-              </div>
-            </div>
-            <div className={styles.modalFooter} style={{ justifyContent: formState.id ? 'space-between' : 'flex-end' }}>
-              {formState.id && (
-                <button
-                  className={styles.btnDanger}
-                  style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-                  onClick={() => {
-                    if (!confirm(`Are you sure you want to delete the record for "${formState.deceased}"? This cannot be undone.`)) return;
-                    const newInv = inventory.filter(r => r.id !== formState.id);
-                    saveInventory(newInv);
-                    setShowRecordModal(false);
-                    setErrors({});
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                  Delete Record
-                </button>
-              )}
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button className={styles.btnOutline} onClick={() => { setShowRecordModal(false); setErrors({}); }}>Cancel</button>
-                <button className={styles.btnGold} onClick={saveRecord}>Save Record</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showPaymentModal && paymentDetails && (
-        <div className={styles.modal}>
-          <div className={`${styles.modalContent} ${styles.modalLg}`}>
-            <div className={styles.modalHeader}>
-              <h3>Payment Details — {paymentDetails.deceased}</h3>
-              <span className={styles.modalClose} onClick={() => setShowPaymentModal(false)}>&times;</span>
-            </div>
-            <div className={styles.modalBody}>
-              {(() => {
-                const { totalDue, totalPaid, balance, pct } = calculateBalance(paymentDetails);
-                return (
-                  <>
-                    <div className={styles.balanceSummary}>
-                      <div className={styles.bsItem}><div className={styles.bsLabel}>Total Due</div><div className={styles.bsValue}>₱{fmtNum(totalDue)}</div></div>
-                      <div className={styles.bsItem}><div className={styles.bsLabel}>Total Paid</div><div className={styles.bsValue} style={{ color: '#a5d6a7' }}>₱{fmtNum(totalPaid)}</div></div>
-                      <div className={styles.bsItem}><div className={styles.bsLabel}>Balance</div><div className={styles.bsValue}>{balance === 0 ? 'CLEARED' : `₱${fmtNum(balance)}`}</div></div>
-                    </div>
-                    <div className={styles.balanceBar} style={{ height: 6, marginBottom: 18 }}><div className={`${styles.balanceFill} ${pct >= 100 ? styles.fillPaid : pct > 0 ? styles.fillPartial : styles.fillPending}`} style={{ width: `${pct}%` }}></div></div>
-                  </>
-                );
-              })()}
-              <div className={styles.formSectionLabel}>Transaction History</div>
-              <ul className={styles.paymentTimeline}>
-                {paymentDetails.payments && paymentDetails.payments.length > 0 ? (
-                  paymentDetails.payments.map((p, i) => (
-                    <li className={styles.ptItem} key={i}>
-                      <div className={styles.ptDot} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-                      </div>
-                      <div className={styles.ptBody}>
-                        <div className={styles.ptTitle}>₱{fmtNum(p.amount)} via {p.method}</div>
-                        <div className={styles.ptMeta}>{p.date} · Recorded by {p.by}</div>
-                        {p.or && <div className={styles.ptDetail}>OR No: <strong>{p.or}</strong></div>}
-                      </div>
-                    </li>
-                  ))
-                ) : (
-                  <li style={{ color: '#7A7570', fontSize: '.82rem', padding: '12px 0' }}>No transactions recorded yet.</li>
                 )}
-              </ul>
+
+                {payorSelectMode === 'new' && (
+                  <>
+                    <div className={styles.formGrid2}>
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="field-new-payor-name">
+                          <span>
+                            New Payor Full Name<span className={styles.reqStar}>*</span>
+                          </span>
+                        </label>
+                        <input
+                          id="field-new-payor-name"
+                          type="text"
+                          className={`${styles.formControl} ${errors.payor ? styles.inputInvalid : ''}`}
+                          value={formState.payor}
+                          onChange={(e) => handleFieldChange('payor', e.target.value)}
+                          placeholder="e.g. Dela Cruz, Maria"
+                        />
+                        {errors.payor && <span className={styles.fieldError}>{errors.payor}</span>}
+                      </div>
+
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="field-relationship-new">
+                          <span>Relationship to Deceased</span>
+                        </label>
+                        <input
+                          id="field-relationship-new"
+                          type="text"
+                          className={styles.formControl}
+                          value={formState.relationship}
+                          onChange={(e) => handleFieldChange('relationship', e.target.value)}
+                          placeholder="e.g. Spouse, Child, Relative"
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.formGrid2}>
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="field-payor-contact">
+                          <span>Contact Number</span>
+                        </label>
+                        <input
+                          id="field-payor-contact"
+                          type="tel"
+                          className={`${styles.formControl} ${errors.contact ? styles.inputInvalid : ''}`}
+                          value={formState.contact}
+                          onChange={(e) => handleFieldChange('contact', e.target.value)}
+                          placeholder="09XX XXX XXXX"
+                        />
+                        {errors.contact && (
+                          <span className={styles.fieldError}>{errors.contact}</span>
+                        )}
+                      </div>
+
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="field-payor-address">
+                          <span>Address</span>
+                        </label>
+                        <input
+                          id="field-payor-address"
+                          type="text"
+                          className={styles.formControl}
+                          value={formState.address}
+                          onChange={(e) => handleFieldChange('address', e.target.value)}
+                          placeholder="Barangay, Jasaan, Misamis Oriental"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Assessment & Payment Setup */}
+                <div className={styles.subBlock}>
+                  <span className={styles.subBlockTitle}>Assessment &amp; Rental Fee Setup</span>
+                  <div className={styles.formGrid3}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-annual-rate">
+                        <span>Annual Rental Rate (₱/yr)</span>
+                      </label>
+                      <input
+                        id="field-annual-rate"
+                        type="number"
+                        min={0}
+                        step="1"
+                        className={`${styles.formControl} ${errors.annualRentalRate ? styles.inputInvalid : ''}`}
+                        value={formState.annualRentalRate}
+                        onChange={(e) => handleFieldChange('annualRentalRate', e.target.value)}
+                        placeholder="500"
+                      />
+                      {errors.annualRentalRate && (
+                        <span className={styles.fieldError}>{errors.annualRentalRate}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-total-due">
+                        <span>Total Assessment Due (₱)</span>
+                      </label>
+                      <input
+                        id="field-total-due"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        className={`${styles.formControl} ${errors.totalAmount ? styles.inputInvalid : ''}`}
+                        value={formState.totalAmount}
+                        onChange={(e) => handleFieldChange('totalAmount', e.target.value)}
+                        placeholder="550"
+                      />
+                      {errors.totalAmount && (
+                        <span className={styles.fieldError}>{errors.totalAmount}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-initial-paid">
+                        <span>{formState.id ? 'Recorded Paid Amount (₱)' : 'Initial Payment (₱)'}</span>
+                      </label>
+                      <input
+                        id="field-initial-paid"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        className={`${styles.formControl} ${errors.amountPaid ? styles.inputInvalid : ''}`}
+                        value={formState.amountPaid}
+                        onChange={(e) => handleFieldChange('amountPaid', e.target.value)}
+                        disabled={Boolean(formState.id)}
+                      />
+                      {errors.amountPaid && (
+                        <span className={styles.fieldError}>{errors.amountPaid}</span>
+                      )}
+                    </div>
+                  </div>
+                  {formState.id && (
+                    <div className={styles.infoNotice}>
+                      Paid amounts are locked here to protect transaction integrity. Record new
+                      payments or adjustments in the <strong>Payment Records</strong> module.
+                    </div>
+                  )}
+                </div>
+
+                {/* Notes / Remarks */}
+                <div className={styles.subBlock}>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-additional-info">
+                      <span>Burial Notes / Additional Information</span>
+                    </label>
+                    <textarea
+                      id="field-additional-info"
+                      rows={2}
+                      className={styles.formControl}
+                      value={formState.additionalInfo}
+                      onChange={(e) => handleFieldChange('additionalInfo', e.target.value)}
+                      placeholder="Optional plot landmarks, permit numbers, transfer notes, or burial remarks..."
+                    />
+                  </div>
+                </div>
+              </div>
+              )}
             </div>
+
             <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} onClick={() => setShowPaymentModal(false)}>Close</button>
+              <div className={styles.wizardFooterLeft}>
+                <span className={styles.wizardStepCounter}>Step {formStep} of 3</span>
+                {formState.id && editingOriginal && (
+                  <button
+                    type="button"
+                    className={styles.btnDanger}
+                    disabled={isSaving}
+                    onClick={() => {
+                      setShowRecordModal(false);
+                      openArchiveDialog(
+                        [editingOriginal.id],
+                        `${editingOriginal.deceased} (${editingOriginal.ref})`
+                      );
+                    }}
+                  >
+                    Archive Record
+                  </button>
+                )}
+              </div>
+
+              <div className={styles.modalFooterRight}>
+                {formStep === 1 ? (
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    disabled={isSaving}
+                    onClick={() => {
+                      setShowRecordModal(false);
+                      setErrors({});
+                      setModalError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    disabled={isSaving}
+                    onClick={() => {
+                      setModalError('');
+                      setFormStep((prev) => (prev === 3 ? 2 : 1));
+                    }}
+                  >
+                    ← Back
+                  </button>
+                )}
+
+                {formStep < 3 ? (
+                  <button
+                    type="button"
+                    className={styles.btnGold}
+                    disabled={isSaving}
+                    onClick={handleNextStep}
+                  >
+                    {formStep === 1 ? 'Next: Burial Location →' : 'Next: Payor & Fees →'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.btnGold}
+                    disabled={isSaving}
+                    onClick={saveRecord}
+                  >
+                    {isSaving
+                      ? 'Saving…'
+                      : formState.id
+                        ? 'Save Changes'
+                        : 'Add Deceased Record'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
       )}
 
+      {/* ================================================================
+          ARCHIVE CONFIRMATION MODAL
+         ================================================================ */}
       {showArchiveModal && (
-        <div className={styles.modal}>
-          <div className={styles.modalContent} style={{ maxWidth: '420px' }}>
+        <div
+          className={styles.modal}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !archiveLoading) setShowArchiveModal(false);
+          }}
+        >
+          <div className={styles.modalContent}>
             <div className={styles.modalHeader}>
-              <h3 style={{ color: '#FFD580' }}>📦 Archive Records</h3>
-              <span className={styles.modalClose} onClick={() => setShowArchiveModal(false)}>&times;</span>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Archive Deceased Record</h3>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={archiveLoading}
+                onClick={() => setShowArchiveModal(false)}
+                aria-label="Close archive confirmation"
+              >
+                ×
+              </button>
             </div>
             <div className={styles.modalBody}>
-              <p style={{ marginBottom: '16px', color: '#F0EDE6', fontSize: '0.9rem' }}>
-                You are about to archive <strong>{selectedIds.size}</strong> record(s). Archived records can be viewed and restored from the <strong>Archive</strong> section.
+              <p className={styles.archiveLead}>
+                You are about to archive <strong>{archiveTargetLabel}</strong>. Archived records can
+                be restored anytime from the <strong>Archive</strong> module without losing
+                connected payment or SMS history.
               </p>
               <div className={styles.formGroup}>
-                <label>Reason for Archiving <span style={{ fontSize: '0.75rem', color: '#7A7570', fontWeight: 'normal' }}>(Optional)</span></label>
+                <label className={styles.fieldLabel} htmlFor="archive-reason-input">
+                  <span>Reason for Archiving (Optional)</span>
+                </label>
                 <input
+                  id="archive-reason-input"
                   type="text"
                   className={styles.formControl}
                   value={archiveReason}
                   onChange={(e) => setArchiveReason(e.target.value)}
-                  placeholder="e.g. Record expired, duplicate, etc."
+                  placeholder="e.g. Exhumed, transferred to another cemetery, duplicate..."
                   autoFocus
                 />
               </div>
             </div>
             <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} onClick={() => setShowArchiveModal(false)} disabled={archiveLoading}>Cancel</button>
-              <button className={styles.btnGold} onClick={executeArchive} disabled={archiveLoading}>
-                {archiveLoading ? 'Archiving…' : '📦 Confirm Archive'}
-              </button>
+              <div className={styles.modalFooterRight}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  onClick={() => setShowArchiveModal(false)}
+                  disabled={archiveLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  onClick={executeArchive}
+                  disabled={archiveLoading}
+                >
+                  {archiveLoading ? 'Archiving…' : 'Confirm Archive'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* ================================================================
+          QUICK SEARCH & EDIT RECORD PICKER MODAL
+         ================================================================ */}
+      {showEditPickerModal && (() => {
+        const q = editPickerQuery.trim().toLowerCase();
+        const matches = q
+          ? inventory.filter(
+              (r) =>
+                r.deceased.toLowerCase().includes(q) ||
+                r.ref.toLowerCase().includes(q) ||
+                r.graveLocation.toLowerCase().includes(q) ||
+                r.payor.toLowerCase().includes(q)
+            )
+          : inventory;
+        const visibleMatches = matches.slice(0, 10);
+
+        return (
+          <div
+            className={styles.modal}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowEditPickerModal(false);
+            }}
+          >
+            <div className={`${styles.modalContent} ${styles.editPickerModal}`}>
+              <div className={styles.modalHeader}>
+                <div className={styles.modalHeaderTitle}>
+                  <h3>Edit Deceased Record</h3>
+                  <div className={styles.modalHeaderMeta}>
+                    <span>
+                      Search by name, Deceased ID, grave/lot, or payor to open its edit form
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={styles.modalClose}
+                  aria-label="Close edit picker"
+                  onClick={() => setShowEditPickerModal(false)}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className={styles.modalBody}>
+                <div className={styles.searchWrap}>
+                  <span className={styles.searchIcon}>🔍</span>
+                  <input
+                    type="text"
+                    autoFocus
+                    className={styles.searchInput}
+                    value={editPickerQuery}
+                    onChange={(e) => setEditPickerQuery(e.target.value)}
+                    placeholder="Type deceased full name, ID, plot, or payor…"
+                  />
+                  {editPickerQuery && (
+                    <button
+                      type="button"
+                      className={styles.searchClear}
+                      aria-label="Clear search"
+                      onClick={() => setEditPickerQuery('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                {visibleMatches.length === 0 ? (
+                  <div className={styles.editPickerPrompt}>
+                    {q
+                      ? `No deceased records matched "${editPickerQuery.trim()}".`
+                      : 'No deceased records found.'}
+                  </div>
+                ) : (
+                  <div className={styles.editPickerList}>
+                    {visibleMatches.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        className={styles.editPickerItem}
+                        onClick={() => {
+                          setShowEditPickerModal(false);
+                          openEditModal(r);
+                        }}
+                      >
+                        <div className={styles.editPickerMain}>
+                          <div className={styles.editPickerTop}>
+                            <span className={styles.editPickerName}>{r.deceased}</span>
+                            <span className={styles.refBadge}>{r.ref}</span>
+                          </div>
+                          <div className={styles.editPickerSub}>
+                            <span>{r.graveLocation}</span>
+                            <span>·</span>
+                            <span>Payor: {r.payor}</span>
+                          </div>
+                        </div>
+                        <span className={`${styles.btnOutline} ${styles.btnCompact}`}>
+                          Edit →
+                        </span>
+                      </button>
+                    ))}
+                    {matches.length > visibleMatches.length && (
+                      <div className={styles.editPickerMore}>
+                        Showing {visibleMatches.length} of {matches.length}{' '}
+                        {q ? 'matching records' : 'records'} — type above to search all records
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.modalFooter}>
+                <div className={styles.modalFooterRight}>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    onClick={() => setShowEditPickerModal(false)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

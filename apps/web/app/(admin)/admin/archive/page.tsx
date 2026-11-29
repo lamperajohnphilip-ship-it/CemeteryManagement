@@ -13,7 +13,7 @@ interface ArchivedRecord {
   contact: string;
   birthDate: string;
   deathDate: string;
-  yearPaid: string;
+  graveLocation: string;
   totalAmount: number;
   amountPaid: number;
   balance: number;
@@ -81,7 +81,7 @@ export default function ArchivePage() {
           address: r.ADDRESS,
           birthDate: r.DATE_OF_BIRTH ? new Date(r.DATE_OF_BIRTH).toISOString().substring(0, 10) : '',
           deathDate: r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().substring(0, 10) : '',
-          yearPaid: r.YEAR?.toString() || '',
+          graveLocation: r.graveLocation || r.REMARKS || '—',
           totalAmount: r.TOTAL_DUE,
           amountPaid: r.PAID,
           balance: r.BALANCE,
@@ -288,7 +288,7 @@ export default function ArchivePage() {
                   <th className={styles.th}>NAME OF DECEASED</th>
                   <th className={styles.th}>ADDRESS</th>
                   <th className={styles.th}>DATE OF DEATH</th>
-                  <th className={styles.th}>YEAR</th>
+                  <th className={styles.th}>GRAVE / LOT</th>
                   <th className={styles.th}>TOTAL DUE</th>
                   <th className={styles.th}>STATUS</th>
                   <th className={styles.th}>ARCHIVED ON</th>
@@ -307,7 +307,7 @@ export default function ArchivePage() {
                     <td className={styles.td}><strong>{r.deceased}</strong></td>
                     <td className={styles.td}>{r.address}</td>
                     <td className={styles.td}>{fmtDate(r.deathDate)}</td>
-                    <td className={styles.td}>{r.yearPaid}</td>
+                    <td className={styles.td}>{r.graveLocation}</td>
                     <td className={styles.td}>₱{fmtNum(r.totalAmount)}</td>
                     <td className={styles.td}>
                       <span className={`${styles.badge} ${r.paymentStatus === 'paid' ? styles.badgePaid : r.paymentStatus === 'partial' ? styles.badgePartial : styles.badgePending}`}>
@@ -315,7 +315,7 @@ export default function ArchivePage() {
                       </span>
                     </td>
                     <td className={styles.td}>{fmtDate(r.archivedAt)}</td>
-                    <td className={styles.td}><span className={styles.reason}>{r.archiveReason || <em style={{color:'#5A5550'}}>—</em>}</span></td>
+                    <td className={styles.td}><span className={styles.reason}>{r.archiveReason || <em style={{color:'#4B6356'}}>—</em>}</span></td>
                     <td className={styles.td}>
                       <div className={styles.actionBtns}>
                         <button className={styles.restoreRowBtn} onClick={async () => {
@@ -367,7 +367,7 @@ export default function ArchivePage() {
         <div className={styles.modal}>
           <div className={styles.modalBox}>
             <div className={styles.modalHeader}>
-              <h3 style={{ color: '#ef9a9a' }}>🗑 Permanently Delete</h3>
+              <h3 style={{ color: 'var(--status-err-text)' }}>🗑 Permanently Delete</h3>
               <span className={styles.modalClose} onClick={() => { if (!deleting) setShowDeleteModal(false); }}>×</span>
             </div>
             <div className={styles.modalBody}>

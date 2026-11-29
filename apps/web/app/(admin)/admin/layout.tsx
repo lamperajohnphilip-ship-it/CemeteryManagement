@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import styles from './layout.module.css';
+import { ThemeHeaderControls } from '../../../components/ThemeCustomizer';
+import { useTheme } from '../../../components/ThemeProvider';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -12,13 +14,52 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [authChecked, setAuthChecked] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  const { setAdminAccountKey } = useTheme();
 
-  const [adminProfile, setAdminProfile] = useState<{ name?: string; role?: string; avatar?: string } | null>(null);
+  const [adminProfile, setAdminProfile] = useState<{ name?: string; email?: string; role?: string; avatar?: string | null } | null>(null);
+  const [systemLogo, setSystemLogo] = useState<string | null>(null);
 
   const toggleSidebar = () => setCollapsed(!collapsed);
   const toggleMobile = () => setMobileOpen(!mobileOpen);
 
-  // ── Server-Verified Auth Guard & Inactivity Monitor ─────
+  // Load municipal logo from public settings & react immediately to Settings updates
+  useEffect(() => {
+    const loadBranding = () => {
+      fetch('/api/settings/public', { cache: 'no-store' })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data && 'systemLogo' in data) {
+            setSystemLogo(data.systemLogo || null);
+          }
+        })
+        .catch(() => {});
+    };
+    loadBranding();
+
+    const onBrandUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ systemLogo?: string | null }>).detail;
+      if (detail && 'systemLogo' in detail) {
+        setSystemLogo(detail.systemLogo ?? null);
+      } else {
+        loadBranding();
+      }
+    };
+    const onProfileUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ name?: string; role?: string; avatar?: string | null }>).detail;
+      if (detail) {
+        setAdminProfile((prev) => ({ ...prev, ...detail }));
+      }
+    };
+
+    window.addEventListener('eternalrest:branding-updated', onBrandUpdate);
+    window.addEventListener('eternalrest:profile-updated', onProfileUpdate);
+    return () => {
+      window.removeEventListener('eternalrest:branding-updated', onBrandUpdate);
+      window.removeEventListener('eternalrest:profile-updated', onProfileUpdate);
+    };
+  }, []);
+
+  // ── Server-Verified Auth Guard & Per-Account Theme Scoping ─────
   useEffect(() => {
     let isMounted = true;
     import('../../actions/auth')
@@ -26,7 +67,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       .then((prof) => {
         if (!isMounted) return;
         if (prof) {
-          setAdminProfile(prof);
+          let cachedAvatar: string | null = null;
+          try {
+            const cached = localStorage.getItem('adminProfile');
+            if (cached) cachedAvatar = JSON.parse(cached)?.avatar || null;
+          } catch {}
+          setAdminProfile({ ...prof, avatar: cachedAvatar });
+          const accountId = (prof as { email?: string; name?: string }).email || prof.name || null;
+          if (accountId) {
+            setAdminAccountKey(accountId);
+          }
           setAuthChecked(true);
         } else {
           router.replace('/admin-log');
@@ -39,17 +89,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => {
       isMounted = false;
     };
-  }, [router]);
-
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('adminTheme') || 'dark';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-  }, []);
+  }, [router, setAdminAccountKey]);
 
   useEffect(() => {
     if (!authChecked) return;
 
-    let timeoutMinutes = 60;
+    const timeoutMinutes = 60;
     let lastActivity = Date.now();
     const updateActivity = () => {
       lastActivity = Date.now();
@@ -84,12 +129,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const menuItems = [
     { name: 'CEMETERY OVERVIEW', path: '/admin/cemetery-overview', icon: '⊞' },
     { name: 'DECEASED INFORMATION', path: '/admin/deceased-information', icon: '📋' },
+    { name: 'ANALYTICS', path: '/admin/analytics', icon: '📊' },
     { name: 'INQUIRIES', path: '/admin/inquiries', icon: '✉️' },
     { name: 'GRAVE MAP', path: '/admin/grave-mapping', icon: '🗺' },
     { name: 'SMS NOTIFICATIONS', path: '/admin/sms', icon: '💬' },
     { name: 'ANNOUNCEMENTS', path: '/admin/announcements', icon: '📣' },
     { name: 'PAYMENT RECORDS', path: '/admin/payment-records', icon: '💰' },
-    { name: 'PAYOR MANAGEMENT', path: '/admin/payors', icon: '👥' },
     { name: 'USER FEEDBACK', path: '/admin/reports', icon: '💭' },
     { name: 'ARCHIVE', path: '/admin/archive', icon: '📦' },
     ...(isSuperAdmin ? [{ name: 'SETTINGS', path: '/admin/settings', icon: '⚙️' }] : [])
@@ -100,7 +145,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     try {
       const { logoutAdmin } = await import('../../actions/auth');
       await logoutAdmin();
-    } catch (e) {}
+    } catch {}
     router.replace('/admin-log');
   };
 
@@ -109,10 +154,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return (
       <div style={{
         minHeight: '100vh', display: 'flex', alignItems: 'center',
-        justifyContent: 'center', background: '#0A0800', color: '#7A7570',
-        fontSize: '0.85rem', fontFamily: 'Jost, sans-serif'
+        justifyContent: 'center', background: 'var(--bg-page)', color: 'var(--text-secondary)',
+        fontSize: '0.88rem', fontFamily: 'Jost, sans-serif'
       }}>
-        <span style={{ opacity: 0.5 }}>Verifying session…</span>
+        <span style={{ opacity: 0.85 }}>Verifying session…</span>
       </div>
     );
   }
@@ -121,7 +166,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     <div className={styles.adminLayout}>
       <div className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${mobileOpen ? styles.mobileOpen : ''}`}>
         <div className={styles.sbLogo}>
-          <div className={styles.sbSeal}>⚱</div>
+          <div className={styles.sbSeal} style={{ overflow: 'hidden' }}>
+            {systemLogo ? (
+              <img src={systemLogo} alt="System Logo" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+            ) : (
+              '⚱'
+            )}
+          </div>
           <div className={styles.sbTitle}>
             <h3>CemeteryMS</h3>
             <p>Jasaan Admin Portal</p>
@@ -154,8 +205,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </div>
           )}
           <div className={styles.sbProfile} onClick={() => setShowLogout(!showLogout)}>
-            <div className={styles.sbAvatar}>
-              {adminProfile?.name
+            <div className={styles.sbAvatar} style={{ overflow: 'hidden' }}>
+              {adminProfile?.avatar ? (
+                <img src={adminProfile.avatar} alt="Admin Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              ) : adminProfile?.name
                 ? adminProfile.name
                     .split(' ')
                     .map((n) => n[0])
@@ -182,6 +235,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <span className={styles.searchIcon}>⌕</span>
             <input type="text" placeholder="Search grave, records..." />
           </div>
+          <ThemeHeaderControls variant="topbar" />
           <div className={styles.tbBtn}>🔔<span className={styles.notifPip}></span></div>
         </div>
 

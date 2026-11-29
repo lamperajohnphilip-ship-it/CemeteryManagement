@@ -1,3 +1,8 @@
+/* ================================================================
+   Eternal Rest — Admin Payor Management Module Styles
+   Unified Emerald Garden & Ivory Theme
+   ================================================================ */
+
 .container {
   display: flex;
   flex-direction: column;
@@ -13,16 +18,18 @@
 }
 
 .titleArea h2 {
-  font-size: 1.5rem;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.85rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   margin: 0 0 4px 0;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
 }
 
 .titleArea p {
   font-size: 0.84rem;
-  color: #9ca3af;
+  color: var(--text-secondary);
   margin: 0;
 }
 
@@ -41,8 +48,9 @@
 }
 
 .statCard {
-  background: #14161b;
-  border: 1px solid #282b33;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid var(--primary);
   border-radius: 10px;
   padding: 16px 18px;
   display: flex;
@@ -50,12 +58,14 @@
   gap: 6px;
   position: relative;
   overflow: hidden;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .statCard:hover {
-  border-color: #3f4452;
+  border-color: var(--border-strong);
   transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 .statCardTop {
@@ -69,7 +79,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #9ca3af;
+  color: var(--text-secondary);
 }
 
 .statIcon {
@@ -78,40 +88,42 @@
 }
 
 .statValue {
-  font-size: 1.6rem;
+  font-size: 1.65rem;
   font-weight: 700;
-  color: #ffffff;
-  font-family: inherit;
+  color: var(--text-primary);
+  font-family: 'Cormorant Garamond', serif;
   line-height: 1.2;
 }
 
 .statSub {
-  font-size: 0.72rem;
-  color: #6b7280;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
 }
 
 .statCardOverdue {
-  border-color: rgba(239, 68, 68, 0.35);
-  background: #181315;
+  border-color: var(--status-err-border);
+  border-top-color: #991B1B;
+  background: var(--bg-surface);
 }
 
 .statCardOverdue .statValue {
-  color: #f87171;
+  color: var(--status-err-text);
 }
 
 .statCardBalance {
-  border-color: rgba(251, 191, 36, 0.35);
-  background: #181612;
+  border-color: var(--status-warn-border);
+  border-top-color: var(--brass);
+  background: var(--bg-surface);
 }
 
 .statCardBalance .statValue {
-  color: #fbbf24;
+  color: var(--brass-text);
 }
 
 /* ── Filter & Search Toolbar ── */
 .toolbar {
-  background: #14161b;
-  border: 1px solid #282b33;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
   border-radius: 10px;
   padding: 14px 18px;
   display: flex;
@@ -119,6 +131,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  box-shadow: var(--shadow-xs);
 }
 
 .searchWrap {
@@ -133,7 +146,7 @@
   left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  color: #6b7280;
+  color: var(--text-secondary);
   font-size: 0.85rem;
   pointer-events: none;
 }
@@ -141,19 +154,24 @@
 .searchInput {
   width: 100%;
   padding: 9px 12px 9px 34px;
-  background: #111317;
-  border: 1px solid #323742;
-  border-radius: 6px;
-  color: #ffffff;
-  font-size: 0.82rem;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 0.84rem;
   outline: none;
   box-sizing: border-box;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.searchInput::placeholder {
+  color: var(--text-tertiary);
 }
 
 .searchInput:focus {
-  border-color: #6b7280;
-  background: #14171d;
+  border-color: var(--primary-secondary);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
 .filterGroup {
@@ -164,46 +182,53 @@
 }
 
 .selectInput {
-  background: #111317;
-  border: 1px solid #323742;
-  border-radius: 6px;
-  color: #e5e7eb;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-primary);
   padding: 8px 12px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   outline: none;
   cursor: pointer;
+  transition: border-color 0.15s ease;
 }
 
 .selectInput:focus {
-  border-color: #6b7280;
+  border-color: var(--primary-secondary);
 }
 
 .btnPrimary {
-  background: #2563eb;
-  color: #ffffff;
-  border: 1px solid #3b82f6;
-  border-radius: 6px;
+  background: var(--primary);
+  color: #FFFFFF;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
   padding: 8px 16px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .btnPrimary:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: var(--primary-secondary);
+  border-color: var(--primary-secondary);
+}
+
+.btnPrimary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .btnSecondary {
-  background: #1e222b;
-  color: #e5e7eb;
-  border: 1px solid #374151;
-  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 8px 14px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
@@ -213,16 +238,18 @@
 }
 
 .btnSecondary:hover:not(:disabled) {
-  background: #2b313e;
-  color: #ffffff;
+  background: var(--bg-subtle);
+  border-color: var(--primary-secondary);
+  color: var(--primary-text);
 }
 
 /* ── Table Styling ── */
 .tableWrap {
-  background: #14161b;
-  border: 1px solid #282b33;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
   border-radius: 10px;
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .tableScroll {
@@ -234,31 +261,31 @@
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   min-width: 980px;
 }
 
 .table th {
-  background: #111317;
-  color: #9ca3af;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
   font-weight: 700;
-  font-size: 0.68rem;
+  font-size: 0.69rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   padding: 12px 16px;
-  border-bottom: 1px solid #282b33;
+  border-bottom: 1px solid var(--border-color);
   white-space: nowrap;
 }
 
 .table td {
   padding: 14px 16px;
-  border-bottom: 1px solid #1f2229;
-  color: #e5e7eb;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
   vertical-align: middle;
 }
 
 .table tbody tr:hover {
-  background: #181a21;
+  background: var(--bg-hover);
 }
 
 .payorNameCell {
@@ -269,13 +296,13 @@
 
 .payorName {
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   font-size: 0.9rem;
 }
 
 .payorContact {
-  font-size: 0.72rem;
-  color: #9ca3af;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -283,9 +310,9 @@
 
 /* Deceased relatives count badge (CLICKABLE) */
 .deceasedCountBadge {
-  background: #1b2230;
-  border: 1px solid #3b82f6;
-  color: #93c5fd;
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  color: var(--primary-text);
   border-radius: 6px;
   padding: 5px 10px;
   font-size: 0.74rem;
@@ -299,14 +326,15 @@
 }
 
 .deceasedCountBadge:hover {
-  background: #233048;
-  color: #bfdbfe;
-  transform: scale(1.02);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+  transform: translateY(-1px);
 }
 
 .deceasedPreviewList {
-  font-size: 0.7rem;
-  color: #9ca3af;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
   margin-top: 4px;
   max-width: 220px;
   white-space: nowrap;
@@ -316,12 +344,13 @@
 
 .gravePill {
   display: inline-block;
-  background: #1a1d24;
-  border: 1px solid #374151;
-  color: #cbd5e1;
-  font-size: 0.68rem;
-  padding: 2px 6px;
-  border-radius: 4px;
+  background: var(--status-neutral-bg);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
   margin: 2px 4px 2px 0;
   white-space: nowrap;
 }
@@ -331,13 +360,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: rgba(239, 68, 68, 0.12);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+  border: 1px solid var(--status-err-border);
   white-space: nowrap;
 }
 
@@ -345,32 +374,32 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: rgba(34, 197, 94, 0.12);
-  color: #4ade80;
-  border: 1px solid rgba(34, 197, 94, 0.35);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+  border: 1px solid var(--status-ok-border);
   white-space: nowrap;
 }
 
 .unpaidYearsHighlight {
   font-weight: 700;
-  color: #f87171;
+  color: var(--status-err-text);
   font-size: 0.84rem;
 }
 
 .unpaidYearsRange {
-  font-size: 0.7rem;
-  color: #9ca3af;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
   margin-top: 2px;
 }
 
 .outstandingAmount {
   font-weight: 700;
   font-size: 0.92rem;
-  color: #fbbf24;
+  color: var(--brass-text);
 }
 
 /* Table Row Actions */
@@ -381,40 +410,42 @@
 }
 
 .btnActionSm {
-  padding: 5px 9px;
-  border-radius: 5px;
-  font-size: 0.72rem;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid #374151;
-  background: #1e222b;
-  color: #e5e7eb;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   transition: all 0.15s ease;
   white-space: nowrap;
 }
 
 .btnActionSm:hover {
-  background: #2d3342;
-  color: #ffffff;
-  border-color: #6b7280;
+  background: var(--bg-subtle);
+  color: var(--primary-text);
+  border-color: var(--primary-secondary);
 }
 
 .btnActionPay {
-  background: #1a2a1f;
-  border-color: #22c55e;
-  color: #4ade80;
+  background: var(--status-ok-bg);
+  border-color: var(--status-ok-border);
+  color: var(--primary-text);
 }
 
 .btnActionPay:hover {
-  background: #23392a;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
 }
 
 /* ── Modal Dialogs ── */
 .modalOverlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.82);
-  backdrop-filter: blur(6px);
+  background: var(--overlay-bg);
+  backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -423,16 +454,16 @@
 }
 
 .modal {
-  background: #14161b;
-  border: 1px solid #282b33;
-  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
   width: 100%;
   max-width: 600px;
   max-height: 92vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 20px 44px rgba(17, 42, 30, 0.16);
 }
 
 .modalXl {
@@ -444,14 +475,15 @@
   justify-content: space-between;
   align-items: center;
   padding: 16px 22px;
-  background: #111317;
-  border-bottom: 1px solid #282b33;
+  background: var(--bg-page);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .modalHeader h3 {
-  font-size: 1.15rem;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.35rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   margin: 0;
   display: flex;
   align-items: center;
@@ -459,12 +491,12 @@
 }
 
 .modalClose {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  background: #1e222b;
-  border: 1px solid #374151;
-  color: #9ca3af;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -474,15 +506,16 @@
 }
 
 .modalClose:hover {
-  background: #323744;
-  color: #ffffff;
-  border-color: #6b7280;
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+  border-color: var(--primary-secondary);
 }
 
 .modalBody {
   padding: 20px 22px;
   overflow-y: auto;
   flex: 1;
+  color: var(--text-primary);
 }
 
 .modalFooter {
@@ -490,15 +523,15 @@
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 22px;
-  background: #111317;
-  border-top: 1px solid #282b33;
+  background: var(--bg-page);
+  border-top: 1px solid var(--border-color);
 }
 
 /* Payor Detail Banner in Modal */
 .payorBanner {
-  background: #181a21;
-  border: 1px solid #282b33;
-  border-radius: 8px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
   padding: 16px 18px;
   display: flex;
   justify-content: space-between;
@@ -509,15 +542,16 @@
 }
 
 .bannerName {
-  font-size: 1.2rem;
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.35rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   margin-bottom: 4px;
 }
 
 .bannerMeta {
-  font-size: 0.78rem;
-  color: #9ca3af;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -525,29 +559,30 @@
 
 .bannerStats {
   display: flex;
-  gap: 14px;
+  gap: 12px;
   align-items: center;
 }
 
 .bannerStatBox {
-  background: #111317;
-  border: 1px solid #282b33;
-  border-radius: 6px;
-  padding: 8px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 14px;
   text-align: right;
 }
 
 .bannerStatLabel {
-  font-size: 0.62rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  color: #8e95a5;
+  color: var(--text-secondary);
   text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
 .bannerStatValue {
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   font-weight: 700;
-  color: #fbbf24;
+  color: var(--brass-text);
 }
 
 /* Deceased Person Breakdown Cards in Modal */
@@ -558,9 +593,9 @@
 }
 
 .relativeCard {
-  background: #15171d;
-  border: 1px solid #282b33;
-  border-radius: 8px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -573,46 +608,47 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 10px;
-  border-bottom: 1px solid #22252e;
+  border-bottom: 1px solid var(--border-color);
   padding-bottom: 10px;
 }
 
 .relativeName {
   font-size: 1rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .relTag {
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  background: #1e222b;
-  border: 1px solid #374151;
-  color: #9ca3af;
-  padding: 2px 7px;
-  border-radius: 4px;
+  background: var(--status-neutral-bg);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  border-radius: 5px;
 }
 
 .relativeDetailsGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 10px;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .detailItemLabel {
-  font-size: 0.62rem;
+  font-size: 0.64rem;
   font-weight: 700;
   text-transform: uppercase;
-  color: #8e95a5;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
   margin-bottom: 2px;
 }
 
 .detailItemValue {
-  color: #e5e7eb;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -626,26 +662,32 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #9ca3af;
+  color: var(--text-secondary);
   margin-bottom: 5px;
   display: block;
 }
 
 .formInput {
   width: 100%;
-  background: #111317;
-  border: 1px solid #323742;
-  border-radius: 6px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 9px 12px;
-  color: #ffffff;
-  font-size: 0.82rem;
+  color: var(--text-primary);
+  font-size: 0.84rem;
   outline: none;
   box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.formInput::placeholder {
+  color: var(--text-tertiary);
 }
 
 .formInput:focus {
-  border-color: #6b7280;
-  background: #14171d;
+  border-color: var(--primary-secondary);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
 .formRow {
@@ -655,10 +697,10 @@
 }
 
 .btnAddPayor {
-  background: #16a34a;
-  color: #ffffff;
-  border: 1px solid #22c55e;
-  border-radius: 7px;
+  background: var(--primary);
+  color: #FFFFFF;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
   padding: 8px 16px;
   font-size: 0.82rem;
   font-weight: 700;
@@ -670,36 +712,40 @@
 }
 
 .btnAddPayor:hover {
-  background: #15803d;
-  border-color: #16a34a;
+  background: var(--primary-secondary);
+  border-color: var(--primary-secondary);
   transform: translateY(-1px);
 }
 
 .btnActionEdit {
-  color: #60a5fa !important;
-  border-color: rgba(96, 165, 250, 0.3) !important;
+  color: var(--primary-secondary) !important;
+  border-color: var(--status-ok-border) !important;
+  background: var(--bg-subtle) !important;
 }
 
 .btnActionEdit:hover {
-  background: rgba(96, 165, 250, 0.1) !important;
-  border-color: #60a5fa !important;
+  background: var(--status-ok-bg) !important;
+  border-color: var(--primary-secondary) !important;
+  color: var(--primary-text) !important;
 }
 
 .btnActionDanger {
-  color: #f87171 !important;
-  border-color: rgba(248, 113, 113, 0.3) !important;
+  color: var(--status-err-text) !important;
+  border-color: var(--status-err-border) !important;
+  background: var(--status-err-bg) !important;
 }
 
 .btnActionDanger:hover {
-  background: rgba(248, 113, 113, 0.1) !important;
-  border-color: #f87171 !important;
+  background: var(--status-err-bg) !important;
+  border-color: #B91C1C !important;
+  color: var(--status-err-text) !important;
 }
 
 .modeToggleGroup {
   display: flex;
   gap: 8px;
-  background: #101216;
-  border: 1px solid #282b33;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 4px;
   margin-bottom: 16px;
@@ -709,11 +755,11 @@
   flex: 1;
   padding: 8px 12px;
   border-radius: 6px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   background: transparent;
-  color: #9ca3af;
+  color: var(--text-secondary);
   border: none;
   transition: all 0.15s ease;
   display: flex;
@@ -722,141 +768,76 @@
   gap: 6px;
 }
 
+.modeToggleBtn:hover {
+  color: var(--text-primary);
+}
+
 .modeToggleBtnActive {
-  background: #2563eb;
-  color: #ffffff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+  background: var(--primary);
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px var(--primary-ring);
+}
+
+.modeToggleBtnActive:hover {
+  color: #FFFFFF;
 }
 
 .selectDropdown {
   width: 100%;
-  background: #111317;
-  border: 1px solid #323742;
-  border-radius: 6px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 9px 12px;
-  color: #ffffff;
-  font-size: 0.82rem;
+  color: var(--text-primary);
+  font-size: 0.84rem;
   outline: none;
   box-sizing: border-box;
 }
 
 .selectDropdown:focus {
-  border-color: #6b7280;
+  border-color: var(--primary-secondary);
+  background: var(--bg-surface);
 }
 
 .infoBanner {
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(37, 99, 235, 0.25);
-  border-radius: 6px;
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  border-radius: 8px;
   padding: 10px 14px;
-  font-size: 0.78rem;
-  color: #93c5fd;
+  font-size: 0.8rem;
+  color: var(--primary-text);
   margin-bottom: 14px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .emptyDeceasedBox {
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px dashed #323742;
-  border-radius: 8px;
+  background: var(--bg-page);
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
   padding: 32px 20px;
   text-align: center;
-  color: #9ca3af;
-  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
 }
 
-/* Light Theme Overrides */
-:global(html[data-theme="light"]) .statCard {
-  background: #ffffff;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .statValue {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .toolbar {
-  background: #ffffff;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .searchInput {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .tableWrap {
-  background: #ffffff;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .table th {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #64748b;
-}
-:global(html[data-theme="light"]) .table td {
-  border-color: #f1f5f9;
-  color: #1e293b;
-}
-:global(html[data-theme="light"]) .table tbody tr:hover {
-  background: #f8fafc;
-}
-:global(html[data-theme="light"]) .payorName {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .modal {
-  background: #ffffff;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .modalHeader {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .modalHeader h3 {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .modalFooter {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .payorBanner {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .bannerName {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .relativeCard {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-}
-:global(html[data-theme="light"]) .relativeName {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .detailItemValue {
-  color: #0f172a;
-}
-:global(html[data-theme="light"]) .formInput {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-  color: #0f172a;
-}
-
 /* ── View Switcher & Unassigned Alert ── */
 .viewTabs {
   display: flex;
   gap: 10px;
-  border-bottom: 1px solid #282b33;
+  border-bottom: 1px solid var(--border-color);
   padding-bottom: 12px;
   align-items: center;
   flex-wrap: wrap;
 }
 
 .viewTab {
-  background: #15181f;
-  color: #9ca3af;
-  border: 1px solid #282b33;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
   padding: 9px 18px;
   border-radius: 8px;
   font-size: 0.84rem;
@@ -869,31 +850,37 @@
 }
 
 .viewTab:hover {
-  background: #1c202a;
-  color: #ffffff;
-  border-color: #3b4252;
+  background: var(--bg-subtle);
+  color: var(--primary-text);
+  border-color: var(--status-ok-border);
 }
 
 .viewTabActive {
-  background: #1c2333;
-  color: #E2C97E;
-  border-color: #E2C97E;
-  box-shadow: 0 0 12px rgba(226, 201, 126, 0.15);
+  background: var(--primary);
+  color: #FFFFFF;
+  border-color: var(--primary);
+  box-shadow: 0 4px 12px var(--primary-ring);
+}
+
+.viewTabActive:hover {
+  background: var(--primary-secondary);
+  border-color: var(--primary-secondary);
+  color: #FFFFFF;
 }
 
 .tabBadgeWarning {
-  background: #f59e0b;
-  color: #000000;
+  background: var(--brass);
+  color: #FFFFFF;
   padding: 2px 7px;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 0.7rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
 .alertBanner {
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
   border-radius: 10px;
   padding: 12px 18px;
   display: flex;
@@ -901,16 +888,16 @@
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  color: #fde68a;
+  color: var(--brass-text);
   font-size: 0.86rem;
 }
 
 .btnBannerAction {
-  background: #f59e0b;
-  color: #000000;
+  background: var(--brass-dark);
+  color: #FFFFFF;
   border: none;
-  border-radius: 6px;
-  padding: 6px 14px;
+  border-radius: 7px;
+  padding: 7px 14px;
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
@@ -919,26 +906,26 @@
 }
 
 .btnBannerAction:hover {
-  background: #d97706;
+  background: #7D5D2E;
 }
 
 .badgeUnpaid {
-  background: #2b1719;
-  border: 1px solid rgba(239, 68, 68, 0.5);
-  color: #f87171;
-  padding: 3px 8px;
-  border-radius: 5px;
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+  padding: 3px 9px;
+  border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 700;
   display: inline-block;
 }
 
 .badgePartial {
-  background: #272115;
-  border: 1px solid rgba(245, 158, 11, 0.5);
-  color: #fbbf24;
-  padding: 3px 8px;
-  border-radius: 5px;
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--brass-text);
+  padding: 3px 9px;
+  border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 700;
   display: inline-block;
@@ -952,11 +939,11 @@
 }
 
 .filterPillBtn {
-  background: #111317;
-  border: 1px solid #282b33;
-  color: #9ca3af;
-  padding: 6px 12px;
-  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  padding: 6px 13px;
+  border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
@@ -964,12 +951,19 @@
 }
 
 .filterPillBtn:hover {
-  border-color: #4b5563;
-  color: #ffffff;
+  border-color: var(--primary-secondary);
+  color: var(--primary-text);
+  background: var(--bg-subtle);
 }
 
 .filterPillBtnActive {
-  background: #1e2535;
-  border-color: #3b82f6;
-  color: #93c5fd;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.filterPillBtnActive:hover {
+  background: var(--primary-secondary);
+  border-color: var(--primary-secondary);
+  color: #FFFFFF;
 }

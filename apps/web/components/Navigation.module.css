@@ -1,6 +1,6 @@
 /* ========================================================
    HORIZONTAL TOP NAVIGATION BAR (ETERNAL REST)
-   Clean, premium top navbar replacing the legacy sidebar.
+   Emerald Garden & Ivory Design System
    ======================================================== */
 
 .header {
@@ -13,32 +13,30 @@
 }
 
 .maintenanceBanner {
-  background: linear-gradient(135deg, #7f1d1d, #991b1b);
-  color: #fef2f2;
+  background: #991B1B;
+  color: #FFFFFF;
   padding: 10px 16px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 500;
   text-align: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  border-bottom: 1px solid var(--nav-border);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
 
-/* Primary Top Navigation Container */
+/* Primary Top Navigation Container — Deep Emerald */
 .nav {
   height: 68px;
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
+  grid-template-columns: minmax(190px, 1fr) auto minmax(160px, 1fr);
   align-items: center;
   padding: 0 3.5rem;
-  background: rgba(22, 20, 17, 0.96);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid rgba(201, 168, 76, 0.15);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  background: var(--nav-bg);
+  border-bottom: 1px solid rgba(197, 155, 95, 0.28);
+  box-shadow: 0 4px 18px rgba(17, 42, 30, 0.14);
 }
 
 /* Left Brand / Logo */
@@ -53,27 +51,37 @@
   align-items: center;
   gap: 0.7rem;
   text-decoration: none;
-  color: #c9a84c;
+  color: #FFFFFF;
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .navLogo:hover {
-  opacity: 0.88;
+  opacity: 0.92;
 }
 
 .logoIcon {
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  color: #c9a84c;
+  color: var(--brass);
+}
+
+.logoImg {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid var(--brass);
+  background: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
 }
 
 .logoText {
   font-family: 'Cinzel', serif;
-  font-size: 1.05rem;
+  font-size: 1.04rem;
   font-weight: 600;
   letter-spacing: 0.22em;
-  color: #c9a84c;
+  color: #FFFFFF;
   white-space: nowrap;
 }
 
@@ -90,7 +98,7 @@
   align-items: stretch;
   justify-content: center;
   height: 100%;
-  gap: 2.2rem;
+  gap: 2.1rem;
 }
 
 /* Individual Navigation Link */
@@ -100,12 +108,12 @@
   align-items: center;
   justify-content: center;
   height: 100%;
-  padding: 0 0.8rem;
-  color: #b8b0a1; /* Muted gray / warm beige */
+  padding: 0 0.75rem;
+  color: #E6EFEA;
   font-family: 'DM Mono', monospace;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+  font-size: 0.76rem;
+  font-weight: 500;
+  letter-spacing: 0.13em;
   text-transform: uppercase;
   text-decoration: none;
   white-space: nowrap;
@@ -113,64 +121,67 @@
 }
 
 .navLink:hover {
-  color: #e53935; /* Hover transitions to active red */
+  color: #FFFFFF;
 }
 
 .navLinkActive {
-  color: #e53935; /* Active red text color */
+  color: #FFFFFF;
+  font-weight: 600;
 }
 
-/* Active Red Underline Bar at the bottom */
+/* Active Warm Brass Underline Bar at the bottom */
 .activeUnderline {
   position: absolute;
   bottom: 0;
   left: 0;
   right: 0;
   height: 3px;
-  background-color: #e53935;
+  background-color: var(--brass);
   border-radius: 2px 2px 0 0;
-  box-shadow: 0 -1px 8px rgba(229, 57, 53, 0.45);
+  box-shadow: 0 -1px 8px rgba(197, 155, 95, 0.4);
 }
 
-/* Right Action Buttons (Theme Toggle & Admin) */
+/* Right Action Buttons */
 .navActions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.8rem;
+  gap: 8px;
 }
 
 .actionBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.55rem;
-  min-height: 34px;
-  padding: 0.4rem 0.9rem;
-  border: 1px solid rgba(201, 168, 76, 0.28);
-  border-radius: 5px;
-  background: rgba(201, 168, 76, 0.04);
-  color: #c9a84c;
+  gap: 0.5rem;
+  min-height: 36px;
+  padding: 0.42rem 0.95rem;
+  border: 1px solid rgba(197, 155, 95, 0.48);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
   font-family: 'DM Mono', monospace;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.09em;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease, transform 0.18s ease;
 }
 
 .actionBtn:hover {
-  border-color: rgba(229, 195, 101, 0.7);
-  background: rgba(201, 168, 76, 0.12);
-  color: #d8c27a;
+  border-color: var(--brass);
+  background: var(--primary-secondary);
+  color: #FFFFFF;
+  transform: translateY(-1px);
 }
 
 .actionIcon {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
+  color: var(--brass);
 }
 
 /* ========================================================
@@ -183,11 +194,11 @@
   }
 
   .navLinksScroll {
-    gap: 1.4rem;
+    gap: 1.35rem;
   }
 
   .navLink {
-    font-size: 0.73rem;
+    font-size: 0.72rem;
     padding: 0 0.5rem;
     letter-spacing: 0.11em;
   }
@@ -227,7 +238,7 @@
   }
 
   .actionBtn {
-    min-height: 30px;
+    min-height: 32px;
     padding: 0.3rem 0.65rem;
     font-size: 0.68rem;
   }
@@ -236,7 +247,7 @@
     grid-area: menu;
     width: 100%;
     height: 44px;
-    border-top: 1px solid rgba(201, 168, 76, 0.1);
+    border-top: 1px solid rgba(230, 239, 234, 0.16);
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
