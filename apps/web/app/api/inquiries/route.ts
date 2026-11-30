@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getInquiries, submitInquiry, updateInquiryStatus } from '../../actions/inquiry';
+import { getInquiries, submitInquiry, updateInquiryStatus, verifyDocument } from '../../actions/inquiry';
 import { verifyAdminSession } from '../../../lib/auth';
 import { prisma } from '../../../lib/prisma';
 
@@ -78,9 +78,18 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const data = await request.json();
-    const { id, status, remarks } = data;
-    if (!id || !status) {
-      return NextResponse.json({ success: false, message: 'Missing inquiry ID or status' }, { status: 400 });
+    const { id, status, remarks, documentStatus, documentNotes } = data;
+    if (!id) {
+      return NextResponse.json({ success: false, message: 'Missing inquiry ID' }, { status: 400 });
+    }
+
+    if (documentStatus) {
+      const result = await verifyDocument(Number(id), documentStatus, documentNotes);
+      return NextResponse.json(result);
+    }
+
+    if (!status) {
+      return NextResponse.json({ success: false, message: 'Missing status' }, { status: 400 });
     }
 
     const result = await updateInquiryStatus(Number(id), status, remarks);

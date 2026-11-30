@@ -641,7 +641,7 @@ export default function CemeteryThreeMap({
       style={{
         width: 44,
         height: 44,
-        border: active ? '1px solid #c9a84c' : '1px solid transparent',
+        border: active ? '1px solid #C59B5F' : '1px solid transparent',
         borderRadius: 4,
         background: active ? '#4d472b' : 'transparent',
         color: active ? '#fff2b0' : '#d8d1bc',

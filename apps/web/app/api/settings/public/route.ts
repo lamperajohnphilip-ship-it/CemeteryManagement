@@ -10,6 +10,7 @@ export async function GET() {
       select: {
         systemName: true,
         systemDescription: true,
+        systemLogo: true,
         contactNumber: true,
         officialEmail: true,
         officeAddress: true,
@@ -28,6 +29,7 @@ export async function GET() {
 
     if (!settings) {
       return NextResponse.json({
+        systemLogo: null,
         maintenanceMode: false,
         maintenanceMessage: '',
         userAccessEnabled: true,

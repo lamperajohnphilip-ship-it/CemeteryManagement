@@ -3,6 +3,7 @@
 import { prisma } from '../../lib/prisma';
 import { verifyPassword, hashPassword } from '../../lib/crypto';
 import { sendSmsNotification } from './sms';
+import { getSemaphoreConfig } from '../../lib/semaphore-client';
 import { sendTestSystemEmail } from '../../lib/email';
 import { requireAdmin, requireRole } from '../../lib/auth';
 import crypto from 'crypto';
@@ -63,7 +64,7 @@ export async function getOrCreateSystemSettings() {
         notifSystem: true,
         smsEnabled: true,
         smsProvider: 'Semaphore',
-        smsSenderName: 'SEMAPHORE',
+        smsSenderName: process.env.SEMAPHORE_SENDER_NAME?.trim() || 'EternalRest',
         emailEnabled: true,
         emailSenderName: 'Municipality of Jasaan Cemetery Management System',
         emailSenderAddress: 'admin@jasaan.gov.ph',
@@ -74,7 +75,7 @@ export async function getOrCreateSystemSettings() {
         graveLocatorEnabled: true,
         maintenanceMode: false,
         maintenanceMessage: 'The cemetery management portal is currently undergoing scheduled maintenance. Please check back shortly.',
-        defaultTheme: 'dark',
+        defaultTheme: 'light',
         sidebarBehavior: 'expanded',
         layoutDensity: 'normal',
         itemsPerPage: 25,
@@ -98,7 +99,21 @@ export async function getSettingsData(adminEmail?: string) {
   try {
     const session = await requireAdmin();
     const targetEmail = adminEmail || session.email;
-    const [settings, admin, auditLogs, auditCount] = await Promise.all([
+    const [
+      settings,
+      admin,
+      auditLogs,
+      auditCount,
+      adminAccounts,
+      deceasedCount,
+      archivedDeceasedCount,
+      paymentCount,
+      payorCount,
+      inquiryCount,
+      pendingInquiriesCount,
+      announcementCount,
+      smsCount,
+    ] = await Promise.all([
       getOrCreateSystemSettings(),
       prisma.admin.findUnique({
         where: { email: targetEmail },
@@ -120,21 +135,37 @@ export async function getSettingsData(adminEmail?: string) {
         take: 50,
       }),
       prisma.adminAuditLog.count(),
+      prisma.admin.findMany({
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          username: true,
+          contactNumber: true,
+          role: true,
+          department: true,
+          sessionTimeout: true,
+          createdAt: true,
+        },
+      }),
+      prisma.deceasedRecord.count({ where: { isArchived: false } }),
+      prisma.deceasedRecord.count({ where: { isArchived: true } }),
+      prisma.paymentRecord.count(),
+      prisma.payor.count(),
+      prisma.inquiries.count(),
+      prisma.inquiries.count({ where: { STATUS: { in: ['Pending', 'PENDING'] } } }),
+      prisma.announcement.count(),
+      prisma.smsNotification.count(),
     ]);
 
-    // Check backend status of SMS gateway without revealing API keys
-    const rawApiKey =
-      process.env.SEMAPHORE_API_KEY ||
-      process.env.SEMAPHORE ||
-      '7b6050e0796a02631c5d5887ed34a916';
-    const isSmsConfigured =
-      !!rawApiKey &&
-      rawApiKey.toLowerCase() !== 'your_semaphore_api_key_here' &&
-      rawApiKey.toLowerCase() !== 'your_new_semaphore_api_key';
+    // Check backend status of SMS and Email gateways strictly from server environment variables
+    const semaphoreCfg = getSemaphoreConfig();
+    const isSmsConfigured = semaphoreCfg.isConfigured;
 
     const isEmailConfigured = !!(
-      (process.env.EMAIL_USER || process.env.SMTP_USER || process.env.GMAIL_SENDER_EMAIL || 'lamperajohnphilip@gmail.com') &&
-      (process.env.EMAIL_APP_PASSWORD || process.env.EMAIL_PASSWORD || process.env.SMTP_PASS || process.env.GMAIL_API_KEY || 'ekkejcrefcsbofav')
+      (process.env.EMAIL_USER || process.env.SMTP_USER || process.env.GMAIL_SENDER_EMAIL) &&
+      (process.env.EMAIL_APP_PASSWORD || process.env.EMAIL_PASSWORD || process.env.SMTP_PASS || process.env.GMAIL_API_KEY)
     );
 
     return {
@@ -154,6 +185,18 @@ export async function getSettingsData(adminEmail?: string) {
       },
       auditLogs,
       auditCount,
+      adminAccounts,
+      stats: {
+        deceasedCount,
+        archivedDeceasedCount,
+        paymentCount,
+        payorCount,
+        inquiryCount,
+        pendingInquiriesCount,
+        announcementCount,
+        smsCount,
+        adminCount: adminAccounts.length,
+      },
       gateways: {
         smsConfigured: isSmsConfigured,
         smsProvider: settings.smsProvider,
@@ -294,7 +337,7 @@ export async function updateAdminPassword(
     const hashedNewPassword = hashPassword(newPassword);
 
     await prisma.admin.update({
-      where: { email },
+      where: { email: targetEmail },
       data: {
         password: hashedNewPassword,
       },
@@ -491,15 +534,18 @@ export async function testSmsConnection(
     });
 
     if (result.success) {
+      const providerStatus = result.status || 'Queued';
       await recordAuditLog(
-        `Executed SMS Gateway Test to ${recipientPhone} (Successful)`,
+        `Executed SMS Gateway Test to ${result.recipient || recipientPhone} (Provider Status: ${providerStatus}${result.messageId ? `, ID: ${result.messageId}` : ''})`,
         'SETTINGS_CHANGED',
         'Success',
         adminEmail
       );
       return {
         success: true,
-        message: `Test SMS dispatched successfully to ${recipientPhone}!`,
+        status: providerStatus,
+        messageId: result.messageId || null,
+        message: `Test SMS accepted by Semaphore for ${result.recipient || recipientPhone} (Status: ${providerStatus}${result.messageId ? `, Ref #${result.messageId}` : ''}).`,
       };
     } else {
       await recordAuditLog(
@@ -878,6 +924,7 @@ export async function updateBackupConfig(
  */
 export async function getAuditLogs(params: {
   category?: string;
+  status?: string;
   search?: string;
   page?: number;
   limit?: number;
@@ -892,6 +939,10 @@ export async function getAuditLogs(params: {
 
     if (params.category && params.category !== 'ALL') {
       whereClause.category = params.category;
+    }
+
+    if (params.status && params.status !== 'ALL') {
+      whereClause.status = params.status;
     }
 
     if (params.search?.trim()) {
@@ -926,6 +977,261 @@ export async function getAuditLogs(params: {
 }
 
 /**
+ * 11. Audit & Activity: Export filtered audit trail as CSV for municipal reporting.
+ */
+export async function exportAuditLogsCsv(params: {
+  category?: string;
+  status?: string;
+  search?: string;
+}) {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const whereClause: any = {};
+    if (params.category && params.category !== 'ALL') whereClause.category = params.category;
+    if (params.status && params.status !== 'ALL') whereClause.status = params.status;
+    if (params.search?.trim()) {
+      whereClause.OR = [
+        { activity: { contains: params.search.trim(), mode: 'insensitive' } },
+        { admin: { contains: params.search.trim(), mode: 'insensitive' } },
+        { details: { contains: params.search.trim(), mode: 'insensitive' } },
+      ];
+    }
+
+    const logs = await prisma.adminAuditLog.findMany({
+      where: whereClause,
+      orderBy: { createdAt: 'desc' },
+      take: 1000,
+    });
+
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['Timestamp', 'Category', 'Status', 'Administrator', 'Activity', 'Details'].join(',');
+    const rows = logs.map((l) =>
+      [
+        esc(new Date(l.createdAt).toLocaleString('en-US', { timeZone: 'Asia/Manila' })),
+        esc(l.category),
+        esc(l.status),
+        esc(l.admin),
+        esc(l.activity),
+        esc(l.details || ''),
+      ].join(',')
+    );
+
+    await recordAuditLog(
+      `Exported Audit Trail CSV (${logs.length} entries)`,
+      'SETTINGS_CHANGED',
+      'Success',
+      session.name || session.email
+    );
+
+    return {
+      success: true,
+      csv: [header, ...rows].join('\n'),
+      count: logs.length,
+      filename: `cemetery_audit_logs_${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  } catch (error: any) {
+    console.error('exportAuditLogsCsv error:', error);
+    return { success: false, error: error?.message || 'Failed to export audit logs.' };
+  }
+}
+
+/**
+ * 2. Account Security: Save session inactivity timeout for admin and system defaults.
+ */
+export async function updateSessionTimeout(timeoutMinutes: number) {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const cleanMinutes = Math.min(1440, Math.max(15, Number(timeoutMinutes) || 60));
+
+    await Promise.all([
+      prisma.systemSetting.upsert({
+        where: { id: 'default' },
+        update: { sessionTimeout: cleanMinutes },
+        create: { id: 'default', sessionTimeout: cleanMinutes },
+      }),
+      prisma.admin.updateMany({
+        where: { email: session.email },
+        data: { sessionTimeout: cleanMinutes },
+      }),
+    ]);
+
+    await recordAuditLog(
+      `Updated Session Inactivity Timeout to ${cleanMinutes} minutes`,
+      'SETTINGS_CHANGED',
+      'Success',
+      session.name || session.email
+    );
+
+    return { success: true, sessionTimeout: cleanMinutes };
+  } catch (error: any) {
+    console.error('updateSessionTimeout error:', error);
+    return { success: false, error: error?.message || 'Failed to save session timeout.' };
+  }
+}
+
+/**
+ * Admin Team Management: Create a new administrator or staff account.
+ */
+export async function createAdminAccount(data: {
+  name: string;
+  email: string;
+  username?: string;
+  password: string;
+  role: string;
+  department?: string;
+  contactNumber?: string;
+}) {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const email = data.email?.trim().toLowerCase();
+    const name = data.name?.trim();
+    const username = data.username?.trim() || null;
+
+    if (!name || !email || !data.password) {
+      return { success: false, error: 'Full name, email address, and password are required.' };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+    if (data.password.length < 8 || !/[A-Z]/.test(data.password) || !/[a-z]/.test(data.password) || !/[0-9]/.test(data.password)) {
+      return { success: false, error: 'Password must be at least 8 characters and include uppercase, lowercase, and a number.' };
+    }
+
+    const existingEmail = await prisma.admin.findUnique({ where: { email } });
+    if (existingEmail) {
+      return { success: false, error: 'An administrator account with this email already exists.' };
+    }
+    if (username) {
+      const existingUsername = await prisma.admin.findUnique({ where: { username } });
+      if (existingUsername) {
+        return { success: false, error: 'This username is already taken.' };
+      }
+    }
+
+    const created = await prisma.admin.create({
+      data: {
+        name,
+        email,
+        username,
+        password: hashPassword(data.password),
+        role: data.role?.trim() || 'Staff Administrator',
+        department: data.department?.trim() || 'MEEDO - Municipal Environment & Natural Resources Office',
+        contactNumber: data.contactNumber?.trim() || null,
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        username: true,
+        contactNumber: true,
+        role: true,
+        department: true,
+        sessionTimeout: true,
+        createdAt: true,
+      },
+    });
+
+    await recordAuditLog(
+      `Created Admin Account: ${created.name} (${created.email})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      session.name || session.email,
+      `Role: ${created.role}, Department: ${created.department || 'Default'}`
+    );
+
+    return { success: true, admin: created };
+  } catch (error: any) {
+    console.error('createAdminAccount error:', error);
+    return { success: false, error: error?.message || 'Failed to create administrator account.' };
+  }
+}
+
+/**
+ * Admin Team Management: Remove a non-self administrator account safely.
+ */
+export async function deleteAdminAccount(targetAdminId: string) {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    if (!targetAdminId) {
+      return { success: false, error: 'Administrator ID is required.' };
+    }
+
+    const target = await prisma.admin.findUnique({ where: { id: targetAdminId } });
+    if (!target) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    if (target.id === session.adminId || target.email.toLowerCase() === session.email.toLowerCase()) {
+      return { success: false, error: 'You cannot delete your own active administrator account.' };
+    }
+
+    if (target.role.toLowerCase() === 'super administrator') {
+      const superCount = await prisma.admin.count({
+        where: { role: { equals: 'Super Administrator', mode: 'insensitive' } },
+      });
+      if (superCount <= 1) {
+        return { success: false, error: 'Cannot remove the last remaining Super Administrator account.' };
+      }
+    }
+
+    await prisma.admin.delete({ where: { id: targetAdminId } });
+
+    await recordAuditLog(
+      `Removed Admin Account: ${target.name || target.email} (${target.role})`,
+      'SETTINGS_CHANGED',
+      'Warning',
+      session.name || session.email
+    );
+
+    return { success: true };
+  } catch (error: any) {
+    console.error('deleteAdminAccount error:', error);
+    return { success: false, error: error?.message || 'Failed to remove administrator account.' };
+  }
+}
+
+/**
+ * 3. System Settings: Reset general system configuration to Jasaan MEEDO defaults.
+ */
+export async function resetSystemSettingsToDefaults() {
+  try {
+    const session = await requireRole(['Super Administrator']);
+
+    const updated = await prisma.systemSetting.upsert({
+      where: { id: 'default' },
+      update: {
+        systemName: 'Eternal Rest - Cemetery Management System',
+        systemDescription: 'Web and Mobile-based Cemetery Management System for the Municipality of Jasaan',
+        contactNumber: '+63 88 888 0000',
+        officialEmail: 'admin@jasaan.gov.ph',
+        officeAddress: 'MEEDO Office, Municipal Hall, Jasaan, Misamis Oriental',
+        timeZone: 'Asia/Manila',
+        dateFormat: 'YYYY-MM-DD',
+        timeFormat: '12-hour',
+        itemsPerPage: 25,
+        defaultDashboardPage: '/admin/cemetery-overview',
+        language: 'English',
+      },
+      create: {
+        id: 'default',
+      },
+    });
+
+    await recordAuditLog(
+      'Reset System Configuration to Jasaan Municipal Defaults',
+      'SYSTEM_CONFIG_CHANGED',
+      'Warning',
+      session.name || session.email
+    );
+
+    return { success: true, settings: updated };
+  } catch (error: any) {
+    console.error('resetSystemSettingsToDefaults error:', error);
+    return { success: false, error: error?.message || 'Failed to reset system defaults.' };
+  }
+}
+
+/**
  * 11. Audit & Activity: Clear or reset audit logs with administrative confirmation.
  */
 export async function clearAuditLogs(adminEmail?: string) {
@@ -950,5 +1256,344 @@ export async function clearAuditLogs(adminEmail?: string) {
   } catch (error: any) {
     console.error('clearAuditLogs error:', error);
     return { success: false, error: error?.message || 'Failed to clear audit logs.' };
+  }
+}
+
+/**
+ * Cemetery Operations: Live billing summary, rental fee overview & data integrity checks.
+ */
+export async function getCemeteryOperationalDiagnostics() {
+  try {
+    await requireAdmin();
+
+    const activeDeceased = await prisma.deceasedRecord.findMany({
+      where: { isArchived: false },
+      select: {
+        STATUS: true,
+        TOTAL_DUE: true,
+        PAID: true,
+        BALANCE: true,
+        CONTACT_NO: true,
+        graveLocation: true,
+        sectionBlock: true,
+        lotNumber: true,
+        needsReview: true,
+        payorId: true,
+        annualRentalRate: true,
+      },
+    });
+
+    let paidCount = 0;
+    let partialCount = 0;
+    let unpaidCount = 0;
+    let totalCollected = 0;
+    let totalBalance = 0;
+    let missingContactCount = 0;
+    let missingLocationCount = 0;
+    let needsReviewCount = 0;
+    let unassignedPayorCount = 0;
+    let unsetRateCount = 0;
+    const rateCounts = new Map<number, number>();
+
+    for (const r of activeDeceased) {
+      const st = (r.STATUS || '').toUpperCase();
+      if (st === 'PAID') paidCount++;
+      else if (st === 'PARTIAL') partialCount++;
+      else unpaidCount++;
+
+      totalCollected += Number(r.PAID || 0);
+      totalBalance += Math.max(0, Number(r.BALANCE || 0));
+
+      const contact = (r.CONTACT_NO || '').trim();
+      if (!contact || contact === '-' || contact.toLowerCase() === 'n/a' || contact.toLowerCase() === 'none') {
+        missingContactCount++;
+      }
+
+      const loc = (r.graveLocation || r.sectionBlock || r.lotNumber || '').trim();
+      if (!loc || loc === '-' || loc.toLowerCase() === 'unassigned') {
+        missingLocationCount++;
+      }
+
+      if (r.needsReview) needsReviewCount++;
+      if (!r.payorId) unassignedPayorCount++;
+
+      const rate = Number(r.annualRentalRate || 0);
+      if (rate <= 0) {
+        unsetRateCount++;
+      } else {
+        rateCounts.set(rate, (rateCounts.get(rate) || 0) + 1);
+      }
+    }
+
+    // Determine most common active annual rental rate (default ₱500)
+    let commonRate = 500;
+    let maxRateCount = 0;
+    for (const [rate, count] of rateCounts.entries()) {
+      if (count > maxRateCount) {
+        maxRateCount = count;
+        commonRate = rate;
+      }
+    }
+
+    return {
+      success: true,
+      diagnostics: {
+        totalActiveGraves: activeDeceased.length,
+        paidCount,
+        partialCount,
+        unpaidCount,
+        totalCollected,
+        totalBalance,
+        missingContactCount,
+        missingLocationCount,
+        needsReviewCount,
+        unassignedPayorCount,
+        unsetRateCount,
+        commonAnnualRate: commonRate,
+      },
+    };
+  } catch (error: any) {
+    console.error('getCemeteryOperationalDiagnostics error:', error);
+    return { success: false, error: error?.message || 'Failed to run operational diagnostics.' };
+  }
+}
+
+/**
+ * Cemetery Operations: Standardize annual grave rental rate across active records.
+ */
+export async function standardizeAnnualRentalRate(rate: number, scope: 'missing_only' | 'all_active') {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const cleanRate = Number(rate);
+    if (!Number.isFinite(cleanRate) || cleanRate <= 0 || cleanRate > 100000) {
+      return { success: false, error: 'Please enter a valid annual rental rate between ₱1 and ₱100,000.' };
+    }
+
+    const whereClause =
+      scope === 'missing_only'
+        ? { isArchived: false, OR: [{ annualRentalRate: null }, { annualRentalRate: { lte: 0 } }] }
+        : { isArchived: false };
+
+    const result = await prisma.deceasedRecord.updateMany({
+      where: whereClause,
+      data: { annualRentalRate: cleanRate },
+    });
+
+    await recordAuditLog(
+      `Standardized Annual Grave Rental Rate to ₱${cleanRate.toLocaleString()} (${result.count} records updated)`,
+      'SYSTEM_CONFIG_CHANGED',
+      'Success',
+      session.name || session.email,
+      `Scope: ${scope === 'missing_only' ? 'Records missing a rental rate' : 'All active grave records'}`
+    );
+
+    return { success: true, updatedCount: result.count, rate: cleanRate };
+  } catch (error: any) {
+    console.error('standardizeAnnualRentalRate error:', error);
+    return { success: false, error: error?.message || 'Failed to update annual rental rate.' };
+  }
+}
+
+/**
+ * Municipal Reports: Export Active Deceased Masterlist as CSV.
+ */
+export async function exportDeceasedMasterlistCsv() {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const records = await prisma.deceasedRecord.findMany({
+      where: { isArchived: false },
+      orderBy: { NAME_OF_DECEASED: 'asc' },
+    });
+
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const fmtDate = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+    const header = [
+      'Ref No.',
+      'Deceased Name',
+      'Date of Birth',
+      'Date of Death',
+      'Burial Date',
+      'Section / Block',
+      'Lot / Plot',
+      'Grave Location',
+      'Grave Status',
+      'Payor Name',
+      'Contact No.',
+      'Address',
+      'Annual Rate (PHP)',
+      'Total Due (PHP)',
+      'Paid (PHP)',
+      'Balance (PHP)',
+      'Payment Status',
+      'Remarks',
+    ].join(',');
+
+    const rows = records.map((r) =>
+      [
+        esc(r.REF_NO),
+        esc(r.NAME_OF_DECEASED),
+        esc(fmtDate(r.DATE_OF_BIRTH)),
+        esc(fmtDate(r.DATE_OF_DEATH)),
+        esc(fmtDate(r.burialDate)),
+        esc(r.sectionBlock || ''),
+        esc(r.lotNumber || ''),
+        esc(r.graveLocation || ''),
+        esc(r.graveStatus || 'Occupied'),
+        esc(r.PAYORS_NAME),
+        esc(r.CONTACT_NO),
+        esc(r.ADDRESS),
+        esc(r.annualRentalRate ?? 500),
+        esc(r.TOTAL_DUE ?? 0),
+        esc(r.PAID ?? 0),
+        esc(r.BALANCE ?? 0),
+        esc(r.STATUS),
+        esc(r.REMARKS || ''),
+      ].join(',')
+    );
+
+    await recordAuditLog(
+      `Exported Active Deceased Masterlist CSV (${records.length} records)`,
+      'BACKUP',
+      'Success',
+      session.name || session.email
+    );
+
+    return {
+      success: true,
+      csv: [header, ...rows].join('\n'),
+      count: records.length,
+      filename: `jasaan_deceased_masterlist_${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  } catch (error: any) {
+    console.error('exportDeceasedMasterlistCsv error:', error);
+    return { success: false, error: error?.message || 'Failed to export deceased masterlist.' };
+  }
+}
+
+/**
+ * Municipal Reports: Export Payment Ledger as CSV for Municipal Treasurer reporting.
+ */
+export async function exportPaymentLedgerCsv() {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const payments = await prisma.paymentRecord.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = [
+      'Ref No.',
+      'OR No.',
+      'Date Paid',
+      'Payor Name',
+      'Contact No.',
+      'Deceased Name',
+      'Year Covered',
+      'Total Due (PHP)',
+      'Amount Paid (PHP)',
+      'Balance (PHP)',
+      'Payment Method',
+      'Status',
+      'Remarks',
+    ].join(',');
+
+    const rows = payments.map((p) =>
+      [
+        esc(p.REF_NO),
+        esc(p.OR_NO || ''),
+        esc(p.DATE_PAID || ''),
+        esc(p.PAYORS_NAME),
+        esc(p.CONTACT_NO || ''),
+        esc(p.NAME_OF_DECEASED),
+        esc(p.YEAR ?? ''),
+        esc(p.TOTAL_DUE ?? 0),
+        esc(p.PAID ?? 0),
+        esc(p.BALANCE ?? 0),
+        esc(p.METHOD || 'Cash'),
+        esc(p.STATUS),
+        esc(p.REMARKS || ''),
+      ].join(',')
+    );
+
+    await recordAuditLog(
+      `Exported Payment Ledger CSV (${payments.length} transactions)`,
+      'BACKUP',
+      'Success',
+      session.name || session.email
+    );
+
+    return {
+      success: true,
+      csv: [header, ...rows].join('\n'),
+      count: payments.length,
+      filename: `jasaan_payment_ledger_${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  } catch (error: any) {
+    console.error('exportPaymentLedgerCsv error:', error);
+    return { success: false, error: error?.message || 'Failed to export payment ledger.' };
+  }
+}
+
+/**
+ * Municipal Reports: Export Overdue / Unpaid Grave Accounts for MEEDO collection follow-up.
+ */
+export async function exportOverdueAccountsCsv() {
+  try {
+    const session = await requireRole(['Super Administrator']);
+    const overdue = await prisma.deceasedRecord.findMany({
+      where: {
+        isArchived: false,
+        OR: [{ STATUS: { in: ['UNPAID', 'PARTIAL', 'Unpaid', 'Partial', 'OVERDUE', 'Overdue'] } }, { BALANCE: { gt: 0 } }],
+      },
+      orderBy: { BALANCE: 'desc' },
+    });
+
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = [
+      'Ref No.',
+      'Payor Name',
+      'Contact No.',
+      'Deceased Name',
+      'Grave Location',
+      'Last Paid Year',
+      'Annual Rate (PHP)',
+      'Total Due (PHP)',
+      'Paid (PHP)',
+      'Outstanding Balance (PHP)',
+      'Status',
+    ].join(',');
+
+    const rows = overdue.map((r) =>
+      [
+        esc(r.REF_NO),
+        esc(r.PAYORS_NAME),
+        esc(r.CONTACT_NO || 'Missing'),
+        esc(r.NAME_OF_DECEASED),
+        esc(r.graveLocation || r.sectionBlock || 'Unassigned'),
+        esc(r.lastPaymentYear ?? r.YEAR ?? ''),
+        esc(r.annualRentalRate ?? 500),
+        esc(r.TOTAL_DUE ?? 0),
+        esc(r.PAID ?? 0),
+        esc(r.BALANCE ?? 0),
+        esc(r.STATUS),
+      ].join(',')
+    );
+
+    await recordAuditLog(
+      `Exported Overdue & Unpaid Collection List CSV (${overdue.length} accounts)`,
+      'BACKUP',
+      'Success',
+      session.name || session.email
+    );
+
+    return {
+      success: true,
+      csv: [header, ...rows].join('\n'),
+      count: overdue.length,
+      filename: `jasaan_overdue_accounts_${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  } catch (error: any) {
+    console.error('exportOverdueAccountsCsv error:', error);
+    return { success: false, error: error?.message || 'Failed to export overdue accounts.' };
   }
 }

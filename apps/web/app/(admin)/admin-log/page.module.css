@@ -3,30 +3,29 @@
   display: flex;
   position: relative;
   overflow: hidden;
-  background: #080808;
-  color: #F0EDE6;
+  background: var(--bg-page);
+  color: var(--text-primary);
   font-family: 'Jost', sans-serif;
-  margin-top: -60px;
-  /* Offset the 60px padding from the root layout if navigation persists */
+  margin-top: 0;
   z-index: 10;
 }
 
 .backLink {
-  color: #C8A84B;
+  color: #E6EFEA;
   text-decoration: none;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  transition: color 0.2s, transform 0.2s;
-  letter-spacing: 0.05em;
+  transition: color 0.2s ease, transform 0.2s ease;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  margin-bottom: 40px;
+  margin-bottom: 44px;
 }
 
 .backLink:hover {
-  color: #E2C97E;
+  color: var(--brass);
   transform: translateX(-4px);
 }
 
@@ -34,10 +33,12 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 60% 50% at 20% 50%, rgba(200, 168, 75, 0.07) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 60% at 80% 30%, rgba(200, 168, 75, 0.04) 0%, transparent 60%);
+    radial-gradient(ellipse 60% 55% at 18% 42%, rgba(52, 123, 88, 0.22) 0%, transparent 70%),
+    radial-gradient(ellipse 40% 50% at 85% 20%, rgba(197, 155, 95, 0.08) 0%, transparent 60%);
+  pointer-events: none;
 }
 
+/* Deep Emerald Brand Panel */
 .loginLeft {
   flex: 1;
   display: flex;
@@ -47,25 +48,29 @@
   padding: 80px 72px;
   position: relative;
   z-index: 1;
+  background: linear-gradient(155deg, var(--sidebar-bg) 0%, var(--primary) 100%);
+  color: #FFFFFF;
 }
 
 .emblem {
   display: flex;
   align-items: center;
   gap: 18px;
-  margin-bottom: 56px;
+  margin-bottom: 52px;
 }
 
 .emblemSeal {
   width: 62px;
   height: 62px;
-  border: 1.5px solid #C8A84B;
+  border: 1.5px solid var(--brass);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--brass);
 }
 
 .emblemSeal::before {
@@ -73,7 +78,7 @@
   position: absolute;
   inset: 5px;
   border-radius: 50%;
-  border: 1px solid rgba(200, 168, 75, 0.22);
+  border: 1px solid rgba(197, 155, 95, 0.35);
 }
 
 .emblemSeal span {
@@ -82,60 +87,64 @@
 
 .emblemText h1 {
   font-family: 'Cormorant Garamond', serif;
-  font-size: 1.45rem;
+  font-size: 1.55rem;
   font-weight: 600;
-  color: #E2C97E;
+  color: #FFFFFF;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   line-height: 1.2;
 }
 
 .emblemText p {
-  font-size: 0.7rem;
-  letter-spacing: 0.15em;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #7A7570;
-  margin-top: 2px;
+  color: #E6EFEA;
+  opacity: 0.84;
+  margin-top: 3px;
 }
 
 .tagline {
-  margin-bottom: 48px;
+  margin-bottom: 36px;
 }
 
 .tagline h2 {
   font-family: 'Cormorant Garamond', serif;
-  font-size: 3rem;
+  font-size: 3.1rem;
   font-weight: 500;
-  line-height: 1.2;
-  color: #F0EDE6;
-  margin-bottom: 14px;
+  line-height: 1.18;
+  color: #FFFFFF;
+  margin-bottom: 16px;
 }
 
 .tagline h2 em {
-  color: #C8A84B;
+  color: var(--brass);
   font-style: normal;
 }
 
 .tagline p {
-  font-size: 0.88rem;
-  color: #7A7570;
-  line-height: 1.7;
-  max-width: 380px;
-  font-weight: 300;
+  font-size: 0.92rem;
+  color: #E6EFEA;
+  opacity: 0.9;
+  line-height: 1.72;
+  max-width: 410px;
+  font-weight: 400;
 }
 
+/* Pure White Sign-In Surface */
 .loginRight {
-  width: 470px;
+  width: 480px;
   flex-shrink: 0;
-  background: #111111;
-  border-left: 1px solid #252525;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 60px 48px;
   position: relative;
   z-index: 1;
-  animation: slideR .7s cubic-bezier(.22, 1, .36, 1) both;
+  box-shadow: -8px 0 32px rgba(17, 42, 30, 0.06);
+  animation: slideR 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .loginRight::before {
@@ -144,16 +153,15 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, #C8A84B, transparent);
+  height: 3px;
+  background: linear-gradient(90deg, var(--primary), #C59B5F, var(--primary-secondary));
 }
 
 @keyframes slideR {
   from {
-    transform: translateX(40px);
+    transform: translateX(32px);
     opacity: 0;
   }
-
   to {
     transform: translateX(0);
     opacity: 1;
@@ -161,35 +169,38 @@
 }
 
 .formHead {
-  margin-bottom: 36px;
+  margin-bottom: 34px;
 }
 
 .labelTag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(200, 168, 75, 0.1);
-  border: 1px solid rgba(200, 168, 75, 0.22);
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
   border-radius: 20px;
-  padding: 4px 12px;
-  font-size: 0.68rem;
+  padding: 5px 13px;
+  font-size: 0.69rem;
+  font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #C8A84B;
+  color: var(--brass-text);
   margin-bottom: 16px;
 }
 
 .formHead h3 {
   font-family: 'Cormorant Garamond', serif;
-  font-size: 2.1rem;
+  font-size: 2.2rem;
   font-weight: 600;
-  margin-bottom: 5px;
+  color: var(--text-primary);
+  line-height: 1.15;
+  margin-bottom: 6px;
 }
 
 .formHead p {
-  font-size: 0.83rem;
-  color: #7A7570;
-  font-weight: 300;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 .fg {
@@ -198,11 +209,11 @@
 
 .fg label {
   display: block;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: #7A7570;
+  color: var(--text-secondary);
   margin-bottom: 7px;
 }
 
@@ -212,24 +223,25 @@
 
 .fi input {
   width: 100%;
-  background: #181818;
-  border: 1px solid #252525;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 12px 42px 12px 13px;
-  color: #F0EDE6;
+  padding: 12px 42px 12px 14px;
+  color: var(--text-primary);
   font-family: 'Jost', sans-serif;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
 .fi input:focus {
-  border-color: #C8A84B;
-  box-shadow: 0 0 0 3px rgba(200, 168, 75, 0.1);
+  background: var(--bg-surface);
+  border-color: var(--primary-secondary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
 .fi input::placeholder {
-  color: #3E3B38;
+  color: var(--text-tertiary);
 }
 
 .fiIco {
@@ -237,14 +249,14 @@
   right: 13px;
   top: 50%;
   transform: translateY(-50%);
-  color: #3E3B38;
+  color: var(--text-tertiary);
   font-size: 14px;
   cursor: pointer;
-  transition: color 0.2s;
+  transition: color 0.2s ease;
 }
 
 .fiIco:hover {
-  color: #C8A84B;
+  color: var(--primary-text);
 }
 
 .frow {
@@ -259,67 +271,76 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  font-size: 0.8rem;
-  color: #7A7570;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
 }
 
 .fchk input {
-  accent-color: #C8A84B;
+  accent-color: var(--primary);
 }
 
 .flink {
-  font-size: 0.8rem;
-  color: #C8A84B;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--primary-secondary);
   text-decoration: none;
-  transition: color 0.2s;
+  transition: color 0.2s ease;
 }
 
 .flink:hover {
-  color: #E2C97E;
+  color: var(--primary-text);
+  text-decoration: underline;
 }
 
 .btnPrimary {
   width: 100%;
-  background: linear-gradient(135deg, #C8A84B 0%, #A8882C 100%);
-  border: none;
+  background: var(--primary);
+  border: 1px solid var(--primary);
   border-radius: 8px;
   padding: 13px;
-  color: #0A0800;
+  color: #FFFFFF;
   font-family: 'Jost', sans-serif;
   font-size: 0.86rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
+  transition: background 0.2s ease, transform 0.18s ease, box-shadow 0.2s ease;
 }
 
-.btnPrimary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 28px rgba(200, 168, 75, 0.25);
+.btnPrimary:hover:not(:disabled) {
+  background: var(--primary-secondary);
+  border-color: var(--primary-secondary);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px var(--primary-ring);
+}
+
+.btnPrimary:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .loginNotice {
   margin-top: 24px;
   padding: 12px 14px;
-  background: #181818;
-  border: 1px solid #252525;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   display: flex;
   gap: 9px;
-  font-size: 0.76rem;
-  color: #7A7570;
-  line-height: 1.5;
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
 }
 
 .loginError {
   margin-top: 12px;
   padding: 10px 14px;
-  background: rgba(158, 90, 90, 0.12);
-  border: 1px solid rgba(158, 90, 90, 0.3);
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
   border-radius: 8px;
-  font-size: 0.78rem;
-  color: #E08A8A;
+  font-size: 0.8rem;
+  color: var(--status-err-text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -331,13 +352,13 @@
   }
 
   .loginLeft {
-    padding: 60px 40px;
+    padding: 52px 32px;
   }
 
   .loginRight {
     width: 100%;
     border-left: none;
-    border-top: 1px solid #252525;
-    padding: 50px 40px;
+    border-top: 1px solid var(--border-color);
+    padding: 44px 32px;
   }
 }

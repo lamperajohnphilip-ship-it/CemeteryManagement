@@ -279,7 +279,7 @@ export default function AnnouncementsPage() {
 
         <div className={styles.announcementList}>
           {pageItems.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px', color: '#7A7570' }}>No announcements found.</div>
+            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>No announcements found.</div>
           ) : (
             pageItems.map(ann => (
               <div key={ann.id} className={styles.announcementItem}>

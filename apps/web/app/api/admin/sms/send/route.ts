@@ -14,7 +14,18 @@ export async function POST(req: NextRequest) {
     // Defense-in-depth: verify admin session and use authenticated identity for sentBy
     const session = await requireAdmin();
     const body = await req.json();
-    const { recipient, recipients, recipientName, message, type = 'CUSTOM' } = body;
+    const {
+      recipient,
+      recipients,
+      recipientName,
+      message,
+      type = 'CUSTOM',
+      deceasedRecordId,
+      payorId,
+      paymentRecordId,
+      inquiryId,
+      allowDuplicate,
+    } = body;
     const sentBy = session.name || session.email;
 
     // Handle Bulk SMS if an array of recipients is provided
@@ -36,10 +47,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(result, { status: result.success ? 200 : 400 });
     }
 
-    // Handle Single SMS
-    if (!recipient || !recipient.trim()) {
+    // Handle Single SMS (can auto-resolve recipient from linked DB record if relational ID provided)
+    if ((!recipient || !recipient.trim()) && !deceasedRecordId && !payorId && !paymentRecordId && !inquiryId) {
       return NextResponse.json(
-        { success: false, error: 'Recipient phone number is required.' },
+        { success: false, error: 'Recipient phone number or a linked record ID is required.' },
         { status: 400 }
       );
     }
@@ -57,6 +68,11 @@ export async function POST(req: NextRequest) {
       message,
       type,
       sentBy,
+      deceasedRecordId,
+      payorId,
+      paymentRecordId,
+      inquiryId: inquiryId !== undefined ? Number(inquiryId) : undefined,
+      allowDuplicate: Boolean(allowDuplicate),
     });
 
     if (!result.success) {
@@ -64,17 +80,33 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error: result.error || 'Failed to send SMS.',
+          status: (result as any).status || 'Failed',
+          messageId: (result as any).messageId || null,
+          smsLogId: (result as any).smsLogId || null,
           unconfigured: (result as any).unconfigured || false,
+          disabled: (result as any).disabled || false,
+          duplicatePrevented: (result as any).duplicatePrevented || false,
         },
-        { status: 400 }
+        { status: (result as any).unconfigured || (result as any).disabled ? 503 : 400 }
       );
     }
 
+    const providerStatus = result.status || 'Queued';
+    const statusMessage =
+      providerStatus === 'Delivered'
+        ? 'SMS delivered to recipient.'
+        : providerStatus === 'Sent'
+          ? 'SMS accepted and sent to recipient carrier.'
+          : `SMS accepted by Semaphore (${providerStatus}) and queued for carrier delivery.`;
+
     return NextResponse.json({
       success: true,
-      message: 'SMS dispatched successfully.',
+      message: statusMessage,
       messageId: result.messageId,
-      status: result.status,
+      smsLogId: (result as any).smsLogId || null,
+      status: providerStatus,
+      senderName: (result as any).senderName || null,
+      network: (result as any).network || null,
       recipient: result.recipient,
       sentAt: new Date().toISOString(),
     });

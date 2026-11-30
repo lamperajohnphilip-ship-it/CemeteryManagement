@@ -23,11 +23,11 @@ export async function GET(request: Request) {
 
     if (result.success) {
       return NextResponse.redirect(
-        new URL(`/inquiries?email=${encodeURIComponent(cleanEmail)}&verified=true`, request.url)
+        new URL('/inquiries?emailVerified=1', request.url)
       );
     } else {
       return NextResponse.redirect(
-        new URL(`/inquiries?email=${encodeURIComponent(cleanEmail)}&error=${encodeURIComponent(result.message)}`, request.url)
+        new URL(`/inquiries?error=${encodeURIComponent(result.message)}`, request.url)
       );
     }
   } catch (error: any) {

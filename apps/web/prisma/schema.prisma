@@ -24,26 +24,76 @@ model Admin {
   updatedAt      DateTime  @default(now()) @updatedAt
 }
 
+model Payor {
+  id              String           @id @default(cuid())
+  name            String           @unique
+  contactNo       String?
+  address         String?
+  email           String?
+  notes           String?
+
+  deceasedRecords DeceasedRecord[]
+  paymentRecords  PaymentRecord[]
+  smsNotifications SmsNotification[]
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([name])
+  @@index([contactNo])
+  @@map("payors")
+}
+
 model DeceasedRecord {
-  id               String   @id @default(cuid())
-  REF_NO           String   @unique
+  id               String    @id @default(cuid())
+  REF_NO           String    @unique
   PAYORS_NAME      String
   CONTACT_NO       String
   NAME_OF_DECEASED String
   ADDRESS          String
-  DATE_OF_BIRTH    DateTime
-  DATE_OF_DEATH    DateTime
-  YEAR             Int
-  TOTAL_DUE        Float
-  PAID             Float
-  BALANCE          Float
-  STATUS           String
+  DATE_OF_BIRTH    DateTime?
+  DATE_OF_DEATH    DateTime?
+  YEAR             Int?
+  TOTAL_DUE        Float     @default(0)
+  PAID             Float     @default(0)
+  BALANCE          Float     @default(0)
+  STATUS           String    @default("UNPAID")
   REMARKS          String?
-  isArchived       Boolean  @default(false)
+
+  // Organized Deceased & Grave Profile Fields
+  gender           String?   // "Male" | "Female" | "Unknown"
+  ageAtDeath       Int?
+  burialDate       DateTime?
+  sectionBlock     String?   // e.g. "Section A", "Section B", "Section C", "Lower Cemetery"
+  lotNumber        String?   // e.g. "Plot 42", "Lot 12"
+  graveLocation    String?   // Canonical combined label e.g. "Section B - Plot 42"
+  graveStatus      String    @default("Occupied") // "Occupied" | "Reserved" | "Available" | "Needs Verification"
+  civilStatus      String?   // "Single" | "Married" | "Widowed" | "Separated" | "Unknown"
+  nationality      String?   @default("Filipino")
+  causeOfDeath     String?   // Standardized or custom cause of death for mortality analytics
+  additionalInfo   String?   @db.Text
+
+  // Validation & Review Flags (Non-destructive data integrity tracking)
+  needsReview      Boolean   @default(false)
+  reviewFlags      String[]  @default([])
+  dataVerified     Boolean   @default(false)
+
+  isArchived       Boolean   @default(false)
   archivedAt       DateTime?
   archiveReason    String?
 
+  // Relationship to Payor
+  payorId          String?
+  payor            Payor?           @relation(fields: [payorId], references: [id], onDelete: SetNull)
+
+  // Rental monitoring attributes
+  relationship     String?          // Relationship to payor (e.g. "Father", "Mother", "Spouse", "Child")
+  annualRentalRate Float?           @default(500)
+  lastPaymentYear  Int?
+  lastPaymentDate  DateTime?
+
   payments         PaymentRecord[]
+  smsNotifications SmsNotification[]
 
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -53,6 +103,11 @@ model DeceasedRecord {
   @@index([CONTACT_NO])
   @@index([STATUS])
   @@index([isArchived])
+  @@index([payorId])
+  @@index([sectionBlock])
+  @@index([graveLocation])
+  @@index([causeOfDeath])
+  @@index([needsReview])
   @@map("deceased_records")
 }
 
@@ -93,7 +148,7 @@ model PaymentRecord {
   ADDRESS          String?
   DATE_OF_BIRTH    DateTime?
   DATE_OF_DEATH    DateTime?
-  YEAR             Int
+  YEAR             Int?
   TOTAL_DUE        Float           @default(0)
   PAID             Float           @default(0)
   BALANCE          Float           @default(0)
@@ -108,9 +163,27 @@ model PaymentRecord {
   deceasedRecordId String?
   deceasedRecord   DeceasedRecord? @relation(fields: [deceasedRecordId], references: [id], onDelete: SetNull)
 
+  // Relationship to Payor
+  payorId          String?
+  payor            Payor?          @relation(fields: [payorId], references: [id], onDelete: SetNull)
+
+  graveLocation    String?
+  sectionBlock     String?
+  lotNumber        String?
+  relationship     String?
+  yearCoveredStart Int?
+  yearCoveredEnd   Int?
+
+  paymentType      String          @default("RENTAL") // "INITIAL_FEE" | "RENTAL" | "ASSESSMENT" | "OTHER"
+  isPlaceholder    Boolean         @default(false)
+  needsReview      Boolean         @default(false)
+  reviewNotes      String?
+
   isArchived       Boolean         @default(false)
   archivedAt       DateTime?
   archiveReason    String?
+
+  smsNotifications SmsNotification[]
 
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
@@ -119,7 +192,10 @@ model PaymentRecord {
   @@index([PAYORS_NAME])
   @@index([CONTACT_NO])
   @@index([STATUS])
+  @@index([OR_NO])
+  @@index([isArchived])
   @@index([deceasedRecordId])
+  @@index([payorId])
   @@map("payment_records")
 }
 
@@ -143,10 +219,21 @@ model Inquiries {
   notes            String?
   remarks          String?
 
+  // Death Certificate Submission & Verification
+  deathCertificateMethod   String?   // 'UPLOAD' | 'PHYSICAL'
+  deathCertificateUrl      String?   // Storage URL or file path
+  deathCertificateFileName String?   // Original uploaded filename
+  deathCertificateMime     String?   // MIME type (image/jpeg, image/png, application/pdf)
+  documentStatus           String?   @default("Pending Verification") // 'Pending Verification' | 'Verified' | 'For Physical Submission' | 'Rejected'
+  documentVerifiedAt       DateTime?
+  documentVerifiedBy       String?   // Admin identifier who verified
+  documentNotes            String?   // Admin notes / rejection reasons
+
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @default(now()) @updatedAt
 
   emailLogs        EmailNotificationLog[]
+  smsNotifications SmsNotification[]
 
   @@index([email])
   @@index([STATUS])
@@ -167,28 +254,46 @@ model Announcement {
   validUntil  String?
   views       Int      @default(0)
 
+  comments    AnnouncementComment[]
+  reactions   AnnouncementReaction[]
+
   @@index([status])
   @@index([date])
   @@map("announcements")
 }
 
 model SmsNotification {
-  id            String   @id @default(cuid())
-  recipient     String
-  recipientName String?
-  message       String
-  semaphoreId   String?
-  status        String   @default("Pending") // 'Queued', 'Pending', 'Sent', 'Failed', 'Refunded'
-  type          String?  @default("CUSTOM")  // 'INQUIRY_APPROVED', 'INQUIRY_REJECTED', 'PAYMENT_RECEIVED', 'PAYMENT_REMINDER', 'BURIAL_RECORDED', 'ANNOUNCEMENT', 'CUSTOM'
-  senderName    String?
-  sentBy        String?  // Admin email, username, or 'SYSTEM'
-  errorMessage  String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id               String          @id @default(cuid())
+  recipient        String
+  recipientName    String?
+  message          String
+  semaphoreId      String?
+  status           String          @default("Pending") // 'Queued', 'Pending', 'Sent', 'Failed', 'Refunded'
+  type             String?         @default("CUSTOM")  // 'INQUIRY_APPROVED', 'INQUIRY_REJECTED', 'PAYMENT_RECEIVED', 'PAYMENT_REMINDER', 'BURIAL_RECORDED', 'ANNOUNCEMENT', 'CUSTOM'
+  senderName       String?
+  sentBy           String?         // Admin email, username, or 'SYSTEM'
+  errorMessage     String?
+
+  // Relational links to master records
+  deceasedRecordId String?
+  deceasedRecord   DeceasedRecord? @relation(fields: [deceasedRecordId], references: [id], onDelete: SetNull)
+  payorId          String?
+  payor            Payor?          @relation(fields: [payorId], references: [id], onDelete: SetNull)
+  paymentRecordId  String?
+  paymentRecord    PaymentRecord?  @relation(fields: [paymentRecordId], references: [id], onDelete: SetNull)
+  inquiryId        Int?
+  inquiry          Inquiries?      @relation(fields: [inquiryId], references: [id], onDelete: SetNull)
+
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   @@index([recipient])
   @@index([status])
   @@index([createdAt])
+  @@index([deceasedRecordId])
+  @@index([payorId])
+  @@index([paymentRecordId])
+  @@index([inquiryId])
   @@map("sms_notifications")
 }
 
@@ -318,5 +423,37 @@ model EmailNotificationLog {
   @@index([recipient])
   @@index([inquiryId])
   @@map("email_notification_logs")
+}
+
+model AnnouncementComment {
+  id             Int          @id @default(autoincrement())
+  author         String
+  avatar         String
+  text           String
+  date           DateTime     @default(now())
+  likes          Int          @default(0)
+  announcementId Int
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@map("announcement_comments")
+}
+
+model AnnouncementReaction {
+  id             Int          @id @default(autoincrement())
+  type           String
+  announcementId Int
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@map("announcement_reactions")
+}
+
+model Feedback {
+  id         Int       @id @default(autoincrement())
+  user_name  String    @db.VarChar(100)
+  rating     Int
+  comment    String?
+  created_at DateTime? @default(now())
+
+  @@map("feedback")
 }
 

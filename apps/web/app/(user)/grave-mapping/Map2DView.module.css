@@ -136,7 +136,7 @@
 }
 
 .plotHitTarget:focus-visible {
-  outline: 2px solid #e2c97e;
+  outline: 2px solid var(--primary-secondary);
   outline-offset: 2px;
   background: rgba(226, 201, 126, 0.18);
   opacity: 1;
@@ -191,7 +191,7 @@
 }
 
 .routeStartMarker:focus-visible {
-  outline: 2px solid #e2c97e;
+  outline: 2px solid var(--primary-secondary);
   outline-offset: 3px;
 }
 
@@ -277,7 +277,7 @@
   place-items: center;
   border: 1px solid #d8e2da;
   border-radius: 10px;
-  background: #fff;
+  background: var(--bg-surface);
   color: #53665b;
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
@@ -358,7 +358,7 @@
   min-height: 38px;
   border: 1px solid #b7cfc0;
   border-radius: 10px;
-  background: #fff;
+  background: var(--bg-surface);
   padding: 0 12px;
   color: #315747;
   cursor: pointer;

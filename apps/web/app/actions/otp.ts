@@ -3,6 +3,11 @@
 import crypto from 'crypto';
 import { prisma } from '../../lib/prisma';
 import { sendVerificationOtpEmail } from '../../lib/email';
+import {
+  clearVerifiedEmailCookie,
+  getVerifiedEmailCookie,
+  setVerifiedEmailCookie,
+} from '../../lib/email-verification-token';
 
 /**
  * Sends a secure 6-digit verification code (OTP) to the specified email address.
@@ -161,10 +166,15 @@ export async function verifyEmailOtp(email: string, inputCode: string) {
       };
     }
 
-    // Compute SHA-256 hash of user input
+    // Compute SHA-256 hash of user input using timing-safe comparison
     const inputHash = crypto.createHash('sha256').update(cleanCode).digest('hex');
+    const expectedBuf = Buffer.from(record.codeHash, 'utf8');
+    const providedBuf = Buffer.from(inputHash, 'utf8');
+    const hashesMatch =
+      expectedBuf.length === providedBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, providedBuf);
 
-    if (record.codeHash !== inputHash) {
+    if (!hashesMatch) {
       const newAttempts = record.attempts + 1;
       await prisma.emailVerification.update({
         where: { id: record.id },
@@ -181,15 +191,23 @@ export async function verifyEmailOtp(email: string, inputCode: string) {
       };
     }
 
-    // Code is valid: mark as verified in Supabase
+    // Code is valid: mark as verified in Supabase AND bind to caller's HttpOnly signed cookie
     await prisma.emailVerification.update({
       where: { id: record.id },
       data: { verifiedAt: new Date() },
     });
 
+    await setVerifiedEmailCookie({
+      email: cleanEmail,
+      method: 'gmail_otp',
+      ttlMinutes: 180,
+    });
+
     return {
       success: true,
-      message: '✅ Email verified successfully!',
+      email: cleanEmail,
+      method: 'gmail_otp' as const,
+      message: '✅ Email verified securely via 6-digit Gmail OTP!',
     };
   } catch (error: any) {
     console.error('Error verifying email OTP:', error);
@@ -198,13 +216,25 @@ export async function verifyEmailOtp(email: string, inputCode: string) {
 }
 
 /**
- * Checks if an email was verified within the past given minutes (defaults to 120 minutes / 2 hours).
- * Used server-side before processing submissions (e.g., in submitInquiry).
+ * Checks if an email was verified within the past given minutes AND (when called in a
+ * browser session) validates the HttpOnly signed verification cookie so no third party
+ * can hijack another citizen's recently verified email address.
  */
-export async function isEmailVerifiedRecently(email: string, maxAgeMinutes = 120): Promise<boolean> {
+export async function isEmailVerifiedRecently(
+  email: string,
+  maxAgeMinutes = 120,
+  options?: { requireSessionCookie?: boolean }
+): Promise<boolean> {
   if (!email || !email.trim()) return false;
   const cleanEmail = email.trim().toLowerCase();
   const threshold = new Date(Date.now() - maxAgeMinutes * 60 * 1000);
+
+  if (options?.requireSessionCookie) {
+    const cookieSession = await getVerifiedEmailCookie();
+    if (!cookieSession || cookieSession.email !== cleanEmail) {
+      return false;
+    }
+  }
 
   const record = await prisma.emailVerification.findFirst({
     where: {
@@ -220,51 +250,30 @@ export async function isEmailVerifiedRecently(email: string, maxAgeMinutes = 120
 }
 
 /**
- * Verifies and certifies an email address via Google Sign-In identity authentication.
- * Stores a verified record in the database for 24 hours so the citizen can complete their inquiry.
+ * Returns the authenticated verified-email state for the current browser session.
  */
-export async function verifyWithGoogleAccount(params: { email: string; name?: string }) {
-  try {
-    const { email, name } = params;
-    if (!email || !email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      return { success: false, message: 'Invalid Google email address.' };
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-
-    // Invalidate previous unverified records
-    await prisma.emailVerification.updateMany({
-      where: {
-        email: cleanEmail,
-        verifiedAt: null,
-      },
-      data: {
-        expiresAt: new Date(),
-      },
-    });
-
-    // Create a verified entry in the database
-    await prisma.emailVerification.create({
-      data: {
-        email: cleanEmail,
-        codeHash: 'google-oauth-verified',
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours validity
-        verifiedAt: new Date(),
-        attempts: 0,
-      },
-    });
-
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[GOOGLE AUTH VERIFIED] Account verified: ${cleanEmail} (${name || 'Citizen User'})`);
-    }
-
-    return {
-      success: true,
-      email: cleanEmail,
-      message: '✅ Google Account verified successfully!',
-    };
-  } catch (error: any) {
-    console.error('Error verifying with Google:', error);
-    return { success: false, message: error.message || 'Google verification failed.' };
+export async function getVerifiedEmailSession() {
+  const cookieSession = await getVerifiedEmailCookie();
+  if (!cookieSession) {
+    return { verified: false, email: null, name: null, method: null };
   }
+  const dbOk = await isEmailVerifiedRecently(cookieSession.email, 180);
+  if (!dbOk) {
+    await clearVerifiedEmailCookie();
+    return { verified: false, email: null, name: null, method: null };
+  }
+  return {
+    verified: true,
+    email: cookieSession.email,
+    name: cookieSession.name || null,
+    method: cookieSession.method,
+  };
+}
+
+/**
+ * Clears the verified email session cookie on the server.
+ */
+export async function clearVerifiedEmailSession() {
+  await clearVerifiedEmailCookie();
+  return { success: true };
 }

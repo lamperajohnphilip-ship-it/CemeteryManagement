@@ -1,1092 +1,2076 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import styles from './page.module.css';
-import { getPaymentRecords, addPaymentRecord, updatePaymentRecord, archivePaymentRecord } from '../../../actions/payments';
-import { getDeceasedRecords } from '../../../actions/deceased';
-import { sendSmsNotification } from '../../../actions/sms';
+import {
+  getPaymentRecords,
+  addPaymentRecord,
+  updatePaymentRecord,
+  archivePaymentRecord,
+} from '../../../actions/payments';
+import { getDeceasedRecords, getExistingPayorsForSelect } from '../../../actions/deceased';
 
-interface PaymentRecord {
+interface ActualPaymentTransaction {
   id: string;
+  refNo: string;
+  orNo: string;
+  payorId: string | null;
   payorName: string;
-  deceasedName: string;
   contactNo: string;
   address: string;
-  birthDate: string;
-  deathDate: string;
-  orNo: string;
-  amountDue: number;
+  deceasedRecordId: string | null;
+  deceasedRef: string;
+  deceasedName: string;
+  graveLocation: string;
+  deceasedArchived: boolean;
   amountPaid: number;
-  balance: number;
   datePaid: string;
   method: string;
-  yearCovered: string;
-  dueDate: string;
+  yearCoveredStart: number | null;
+  yearCoveredEnd: number | null;
+  coveredPeriodLabel: string;
+  recordedBy: string;
   remarks: string;
-  status: string;
-  ref: string;
-  deceasedRecordId?: string;
+  createdAt: string;
 }
 
-export default function PaymentsPage() {
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [filteredPayments, setFilteredPayments] = useState<PaymentRecord[]>([]);
-  const [deceasedList, setDeceasedList] = useState<any[]>([]);
+interface ConnectedDeceasedRecord {
+  id: string;
+  refNo: string;
+  name: string;
+  birthDate: string;
+  deathDate: string;
+  burialDate: string;
+  sectionBlock: string;
+  lotNumber: string;
+  graveLocation: string;
+  graveStatus: string;
+  payorId: string | null;
+  payorName: string;
+  contactNo: string;
+  address: string;
+  annualRentalRate: number;
+}
+
+interface SelectablePayor {
+  id: string;
+  name: string;
+  contactNo: string;
+  address: string;
+  deceasedCount: number;
+}
+
+type SortOption = 'dateDesc' | 'dateAsc' | 'amountDesc' | 'payorAsc' | 'deceasedAsc';
+
+function fmtCurrency(val: number): string {
+  return (Number(val) || 0).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatDateDisplay(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function extractRecordedBy(reviewNotes?: string | null, remarks?: string | null): string {
+  const fromNotes = reviewNotes?.match(/Recorded by:\s*([^|;\n]+)/i)?.[1]?.trim();
+  if (fromNotes) return fromNotes;
+  const fromRemarks = remarks?.match(/Recorded by:\s*([^|;\n]+)/i)?.[1]?.trim();
+  if (fromRemarks) return fromRemarks;
+  return 'System Administrator';
+}
+
+function csvEscape(v: string | number | null | undefined): string {
+  const s = v === null || v === undefined ? '' : String(v);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export default function AdminPaymentRecordsPage() {
+  const currentYear = new Date().getFullYear();
+  const todayIso = new Date().toISOString().split('T')[0] || '';
+
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [transactions, setTransactions] = useState<ActualPaymentTransaction[]>([]);
+  const [deceasedRecords, setDeceasedRecords] = useState<ConnectedDeceasedRecord[]>([]);
+  const [payorOptions, setPayorOptions] = useState<SelectablePayor[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters
+  // Payment History Search, Filters, Sorting, Pagination
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [methodFilter, setMethodFilter] = useState('all');
-  const [yearFilter, setYearFilter] = useState('all');
+  const [methodFilter, setMethodFilter] = useState<string>('ALL');
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<SortOption>('dateDesc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
 
-  // Pagination
-  const [page, setPage] = useState(1);
-  const itemsPerPage = 12;
+  // Manual Payment Connected Deceased Browser & Form State
+  const [deceasedSearch, setDeceasedSearch] = useState('');
+  const [deceasedSectionFilter, setDeceasedSectionFilter] = useState('ALL');
+  const [selectedDeceasedId, setSelectedDeceasedId] = useState<string>('');
+  const [manualPayorMode, setManualPayorMode] = useState<'linked' | 'select' | 'custom'>('linked');
+  const [manualPayorId, setManualPayorId] = useState<string>('');
+  const [manualPayorName, setManualPayorName] = useState<string>('');
+  const [manualPayorContact, setManualPayorContact] = useState<string>('');
+  const [manualCoverageMode, setManualCoverageMode] = useState<'single' | 'multi'>('single');
+  const [manualYearStart, setManualYearStart] = useState<number>(currentYear);
+  const [manualYearEnd, setManualYearEnd] = useState<number>(currentYear);
+  const [manualAmount, setManualAmount] = useState<string>('500');
+  const [manualDate, setManualDate] = useState<string>(todayIso);
+  const [manualMethod, setManualMethod] = useState<string>('Cash');
+  const [manualOrNo, setManualOrNo] = useState<string>('');
+  const [manualRemarks, setManualRemarks] = useState<string>('');
+  const [manualErrors, setManualErrors] = useState<Record<string, string>>({});
+  const [manualBannerErr, setManualBannerErr] = useState<string>('');
+  const [lastRecordedTxId, setLastRecordedTxId] = useState<string | null>(null);
+  const [isSavingManual, setIsSavingManual] = useState(false);
 
-  // Modal states
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [showReceiptModal, setShowReceiptModal] = useState(false);
-  const [showAuditModal, setShowAuditModal] = useState(false);
-  const [showGenerateModal, setShowGenerateModal] = useState(false);
-  const [generateYear, setGenerateYear] = useState('all');
-  const [currentReceipt, setCurrentReceipt] = useState<PaymentRecord | null>(null);
+  // Transaction Modals
+  const [detailTx, setDetailTx] = useState<ActualPaymentTransaction | null>(null);
+  const [receiptTx, setReceiptTx] = useState<ActualPaymentTransaction | null>(null);
+  const [archiveTx, setArchiveTx] = useState<ActualPaymentTransaction | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
 
-  // Delete State
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [recordToDelete, setRecordToDelete] = useState<PaymentRecord | null>(null);
+  // Edit Payment Modal State
+  const [editTx, setEditTx] = useState<ActualPaymentTransaction | null>(null);
+  const [editAmount, setEditAmount] = useState<string>('');
+  const [editDate, setEditDate] = useState<string>('');
+  const [editMethod, setEditMethod] = useState<string>('Cash');
+  const [editOrNo, setEditOrNo] = useState<string>('');
+  const [editYearStart, setEditYearStart] = useState<string>('');
+  const [editYearEnd, setEditYearEnd] = useState<string>('');
+  const [editRemarks, setEditRemarks] = useState<string>('');
+  const [editError, setEditError] = useState<string>('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  // Update Balance States
-  const [showUpdateModal, setShowUpdateModal] = useState(false);
-  const [currentUpdateRecord, setCurrentUpdateRecord] = useState<PaymentRecord | null>(null);
-  const [addAmountPaid, setAddAmountPaid] = useState('');
-  const [editAmountDue, setEditAmountDue] = useState('');
-  const [editAmountPaid, setEditAmountPaid] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // SMS Reminder States
-  const [showSmsReminderModal, setShowSmsReminderModal] = useState(false);
-  const [smsTargetPayment, setSmsTargetPayment] = useState<PaymentRecord | null>(null);
-  const [smsReminderText, setSmsReminderText] = useState('');
-  const [isSendingSmsReminder, setIsSendingSmsReminder] = useState(false);
-
-  const openSmsReminderModal = (p: PaymentRecord) => {
-    setSmsTargetPayment(p);
-    const bal = typeof p.balance === 'number' ? p.balance : Math.max(0, p.amountDue - p.amountPaid);
-    const dueDateStr = p.dueDate ? `, due on ${p.dueDate}` : '';
-    const msg = `Good day, ${p.payorName}. This is a friendly reminder regarding the cemetery payment for ${p.deceasedName}. Outstanding balance: ₱${bal.toLocaleString()}${dueDateStr}. Please settle at the Municipality of Jasaan Cemetery Office. Thank you.`;
-    setSmsReminderText(msg);
-    setShowSmsReminderModal(true);
+  // Toast
+  const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null);
+  const showToast = (msg: string, isErr = false) => {
+    setToast({ msg, isErr });
+    setTimeout(() => setToast(null), 3500);
   };
-
-  const handleSendSmsReminder = async () => {
-    if (!smsTargetPayment) return;
-    const phone = smsTargetPayment.contactNo;
-    if (!phone || phone === '—') {
-      alert('This payor record does not have a contact number registered.');
-      return;
-    }
-
-    setIsSendingSmsReminder(true);
-    try {
-      const res = await sendSmsNotification({
-        recipient: phone,
-        recipientName: smsTargetPayment.payorName,
-        message: smsReminderText,
-        type: 'PAYMENT_REMINDER',
-        sentBy: 'Admin Superuser',
-      });
-
-      if (res.success) {
-        alert(`✅ SMS payment reminder sent to ${smsTargetPayment.payorName} (${phone}) via Semaphore!`);
-        setShowSmsReminderModal(false);
-      } else {
-        alert(`⚠️ SMS Delivery Warning: ${res.error || 'Failed to send SMS.'}`);
-      }
-    } catch (err: any) {
-      alert(`Error sending SMS: ${err?.message || 'Server error'}`);
-    } finally {
-      setIsSendingSmsReminder(false);
-    }
-  };
-
-
-  // Form states
-  const [formDeceasedId, setFormDeceasedId] = useState('');
-  const [formDeceased, setFormDeceased] = useState('');
-  const [formOR, setFormOR] = useState('');
-  const [formAmountDue, setFormAmountDue] = useState('');
-  const [formAmountPaid, setFormAmountPaid] = useState('');
-  const [formDate, setFormDate] = useState(new Date().toISOString().split('T')[0]);
-  const [formMethod, setFormMethod] = useState('Cash');
-  const [formYear, setFormYear] = useState('');
-  const [formRemarks, setFormRemarks] = useState('');
-  const [formPayor, setFormPayor] = useState('');
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [formDueDate, setFormDueDate] = useState('');
-
-  // Audit Logs
-  const [auditLogs, setAuditLogs] = useState<{ ts: string, user: string, action: string }[]>([]);
-
-  useEffect(() => {
-    loadData();
-  }, []);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch from the dedicated Payment Records table in Supabase
-      const [payRes, decRes] = await Promise.all([
+      const [payRes, decRes, payorRes] = await Promise.all([
         getPaymentRecords(),
         getDeceasedRecords(),
+        getExistingPayorsForSelect(),
       ]);
 
-      if (decRes.success && decRes.records) {
-        setDeceasedList(decRes.records);
-      }
+      if (payRes.success && Array.isArray(payRes.records)) {
+        // Strictly display ONLY actual completed payments made & recorded (PAID > 0, no placeholders, no balance resets)
+        const actualOnly = payRes.records.filter(
+          (r: any) =>
+            !r.isPlaceholder &&
+            r.paymentType !== 'BALANCE_RESET' &&
+            (parseFloat(r.PAID as any) || 0) > 0
+        );
 
-      let allRecords: PaymentRecord[] = [];
-
-      if (payRes.success && payRes.records && payRes.records.length > 0) {
-        allRecords = payRes.records.map((r: any) => {
-          const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
+        const mapped: ActualPaymentTransaction[] = actualOnly.map((r: any) => {
           const paid = parseFloat(r.PAID as any) || 0;
-          const balance = typeof r.BALANCE === 'number' ? r.BALANCE : Math.max(0, totalDue - paid);
-          const statusLower = (r.STATUS || '').toLowerCase();
-          
-          let computedStatus = 'pending';
-          if (paid >= totalDue && totalDue > 0) {
-            computedStatus = 'paid';
-          } else if (paid > 0 && paid < totalDue) {
-            computedStatus = 'overdue';
-          } else if (statusLower === 'paid') {
-            computedStatus = 'paid';
-          } else if (statusLower === 'partial' || statusLower === 'overdue') {
-            computedStatus = 'overdue';
-          } else {
-            computedStatus = 'pending';
-          }
+          const yStart =
+            typeof r.yearCoveredStart === 'number' && r.yearCoveredStart >= 1900
+              ? r.yearCoveredStart
+              : typeof r.YEAR === 'number' && r.YEAR >= 1900
+                ? r.YEAR
+                : null;
+          const yEnd =
+            typeof r.yearCoveredEnd === 'number' && r.yearCoveredEnd >= 1900
+              ? r.yearCoveredEnd
+              : yStart;
+          const coveredPeriodLabel =
+            yStart === null
+              ? 'Not Specified'
+              : yEnd !== null && yEnd > yStart
+                ? `${yStart}–${yEnd}`
+                : `${yStart}`;
 
-          const birthDateStr = r.DATE_OF_BIRTH ? new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] : (r.deceasedRecord?.DATE_OF_BIRTH ? new Date(r.deceasedRecord.DATE_OF_BIRTH).toISOString().split('T')[0] : '');
-          const deathDateStr = r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] : (r.deceasedRecord?.DATE_OF_DEATH ? new Date(r.deceasedRecord.DATE_OF_DEATH).toISOString().split('T')[0] : '');
+          const datePaid =
+            r.DATE_PAID ||
+            (r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '') ||
+            '';
 
           return {
             id: r.id,
-            ref: r.REF_NO || `PAY-${r.id.slice(0, 6)}`,
-            payorName: r.PAYORS_NAME || 'Unknown Payor',
-            contactNo: r.CONTACT_NO || r.deceasedRecord?.CONTACT_NO || '—',
-            deceasedName: r.NAME_OF_DECEASED || 'Unknown Deceased',
-            address: r.ADDRESS || r.deceasedRecord?.ADDRESS || '—',
-            birthDate: birthDateStr || '—',
-            deathDate: deathDateStr || '—',
-            yearCovered: r.YEAR ? r.YEAR.toString() : new Date().getFullYear().toString(),
-            amountDue: totalDue,
+            refNo: r.REF_NO || `PAY-${String(r.id).slice(0, 6)}`,
+            orNo: r.OR_NO?.trim() || '',
+            payorId: r.payorId || r.payor?.id || null,
+            payorName: r.PAYORS_NAME || r.payor?.name || 'Unassigned',
+            contactNo:
+              r.CONTACT_NO && r.CONTACT_NO !== 'N/A'
+                ? r.CONTACT_NO
+                : r.payor?.contactNo || '',
+            address:
+              r.ADDRESS && r.ADDRESS !== 'N/A'
+                ? r.ADDRESS
+                : r.payor?.address || '',
+            deceasedRecordId: r.deceasedRecordId || null,
+            deceasedRef: r.deceasedRef || r.deceasedRecord?.REF_NO || '',
+            deceasedName: r.NAME_OF_DECEASED || 'Unknown',
+            graveLocation: r.graveLocation || 'Unassigned Plot',
+            deceasedArchived: Boolean(r.deceasedArchived),
             amountPaid: paid,
-            balance: balance,
-            orNo: r.OR_NO || '',
-            datePaid: r.DATE_PAID || (r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : ''),
-            method: r.METHOD || 'Cash',
-            dueDate: r.DUE_DATE || '',
-            remarks: r.REMARKS || '—',
-            status: computedStatus,
-            deceasedRecordId: r.deceasedRecordId || undefined,
+            datePaid,
+            method: r.METHOD?.trim() || 'Cash',
+            yearCoveredStart: yStart,
+            yearCoveredEnd: yEnd,
+            coveredPeriodLabel,
+            recordedBy: extractRecordedBy(r.reviewNotes, r.REMARKS),
+            remarks: r.REMARKS?.trim() || '',
+            createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : '',
           };
         });
-      } else if (decRes.success && decRes.records && decRes.records.length > 0) {
-        // If payment_records table is fresh, display deceased records as base entries
-        allRecords = decRes.records.map((r: any) => {
-          const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
-          const paid = parseFloat(r.PAID as any) || 0;
-          const balance = typeof r.BALANCE === 'number' ? r.BALANCE : Math.max(0, totalDue - paid);
-          const statusLower = (r.STATUS || '').toLowerCase();
-          
-          let computedStatus = 'pending';
-          if (paid >= totalDue && totalDue > 0) {
-            computedStatus = 'paid';
-          } else if (paid > 0 && paid < totalDue) {
-            computedStatus = 'overdue';
-          } else if (statusLower === 'paid') {
-            computedStatus = 'paid';
-          } else if (statusLower === 'partial' || statusLower === 'overdue') {
-            computedStatus = 'overdue';
-          } else {
-            computedStatus = 'pending';
-          }
 
-          const birthDateStr = r.DATE_OF_BIRTH ? new Date(r.DATE_OF_BIRTH).toISOString().split('T')[0] : '';
-          const deathDateStr = r.DATE_OF_DEATH ? new Date(r.DATE_OF_DEATH).toISOString().split('T')[0] : '';
-
-          return {
-            id: r.id,
-            ref: r.REF_NO || `REF-${r.id.slice(0, 6)}`,
-            payorName: r.PAYORS_NAME || 'Unknown Payor',
-            contactNo: r.CONTACT_NO || '—',
-            deceasedName: r.NAME_OF_DECEASED || 'Unknown Deceased',
-            address: r.ADDRESS || '—',
-            birthDate: birthDateStr || '—',
-            deathDate: deathDateStr || '—',
-            yearCovered: r.YEAR ? r.YEAR.toString() : new Date().getFullYear().toString(),
-            amountDue: totalDue,
-            amountPaid: paid,
-            balance: balance,
-            orNo: '',
-            datePaid: (r.updatedAt ? new Date(r.updatedAt).toISOString().split('T')[0] : '') || '',
-            method: 'Cash',
-            dueDate: '',
-            remarks: r.REMARKS || '—',
-            status: computedStatus,
-            deceasedRecordId: r.id,
-          };
-        });
+        setTransactions(mapped);
       }
 
-      setPayments(allRecords);
-      setFilteredPayments(allRecords);
-    } catch (e) {
-      console.error("Failed to load payment records from DB", e);
+      if (decRes.success && Array.isArray(decRes.records)) {
+        const mappedDeceased: ConnectedDeceasedRecord[] = decRes.records.map((d: any) => ({
+          id: d.id,
+          refNo: d.REF_NO,
+          name: d.NAME_OF_DECEASED,
+          birthDate: d.DATE_OF_BIRTH ? new Date(d.DATE_OF_BIRTH).toISOString().split('T')[0] || '' : '',
+          deathDate: d.DATE_OF_DEATH ? new Date(d.DATE_OF_DEATH).toISOString().split('T')[0] || '' : '',
+          burialDate: d.burialDate ? new Date(d.burialDate).toISOString().split('T')[0] || '' : '',
+          sectionBlock: d.sectionBlock || 'Unassigned',
+          lotNumber: d.lotNumber || '',
+          graveLocation: d.graveLocation || 'Unassigned Plot',
+          graveStatus: d.graveStatus || 'Occupied',
+          payorId: d.payorId || d.payor?.id || null,
+          payorName:
+            d.payor?.name ||
+            (d.PAYORS_NAME && d.PAYORS_NAME.toLowerCase() !== 'unknown'
+              ? d.PAYORS_NAME
+              : 'Unassigned'),
+          contactNo:
+            d.payor?.contactNo || (d.CONTACT_NO && d.CONTACT_NO !== 'N/A' ? d.CONTACT_NO : ''),
+          address:
+            d.payor?.address || (d.ADDRESS && d.ADDRESS !== 'N/A' ? d.ADDRESS : ''),
+          annualRentalRate: Number(d.annualRentalRate) > 0 ? Number(d.annualRentalRate) : 500,
+        }));
+        setDeceasedRecords(mappedDeceased);
+      }
+
+      if (payorRes.success && Array.isArray(payorRes.payors)) {
+        setPayorOptions(payorRes.payors);
+      }
+    } catch (e: any) {
+      showToast(e?.message || 'Failed to load payment records.', true);
     } finally {
       setLoading(false);
     }
-
-    setAuditLogs([
-      { ts: new Date().toISOString(), user: 'Admin Jasaan', action: 'Connected to Supabase payment_records table' }
-    ]);
   };
 
   useEffect(() => {
-    let result = [...payments];
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    // Remove redundant identical records if any
-    const uniqueResult: PaymentRecord[] = [];
-    const seen = new Set();
-    for (const p of result) {
-      const key = `${p.id}-${p.deceasedName}-${p.ref}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        uniqueResult.push(p);
+  // Available covered years from actual transactions
+  const availableYears = useMemo(() => {
+    const set = new Set<number>();
+    for (const tx of transactions) {
+      if (tx.yearCoveredStart !== null) {
+        const end = tx.yearCoveredEnd ?? tx.yearCoveredStart;
+        for (let y = tx.yearCoveredStart; y <= Math.min(end, tx.yearCoveredStart + 20); y++) {
+          set.add(y);
+        }
+      }
+      if (tx.datePaid) {
+        const py = Number(tx.datePaid.slice(0, 4));
+        if (py >= 1900 && py <= currentYear + 5) set.add(py);
       }
     }
-    result = uniqueResult;
+    return Array.from(set).sort((a, b) => b - a);
+  }, [transactions, currentYear]);
 
-    if (searchQuery) {
-      const sq = searchQuery.toLowerCase();
-      result = result.filter(p => 
-        (p.payorName || '').toLowerCase().includes(sq) || 
-        (p.deceasedName || '').toLowerCase().includes(sq) || 
-        (p.contactNo || '').toLowerCase().includes(sq) || 
-        (p.address || '').toLowerCase().includes(sq) || 
-        (p.orNo || '').toLowerCase().includes(sq) || 
-        (p.ref || '').toLowerCase().includes(sq)
-      );
-    }
-    if (statusFilter !== 'all') result = result.filter(p => p.status === statusFilter);
-    if (methodFilter !== 'all') result = result.filter(p => p.method === methodFilter);
-    if (yearFilter !== 'all') result = result.filter(p => p.yearCovered === yearFilter);
-    
-    setFilteredPayments(result);
-    setPage(1);
-  }, [payments, searchQuery, statusFilter, methodFilter, yearFilter]);
+  // Available sections from connected Deceased Information
+  const availableSections = useMemo(() => {
+    return Array.from(new Set(deceasedRecords.map((d) => d.sectionBlock).filter(Boolean))).sort(
+      (a, b) => a.localeCompare(b)
+    );
+  }, [deceasedRecords]);
 
-  const totalCollected = payments.reduce((sum, p) => sum + p.amountPaid, 0);
-  const countPaid = payments.filter(p => p.status === 'paid').length;
-  const countOverdue = payments.filter(p => p.status === 'overdue').length;
-  const countPending = payments.filter(p => p.status === 'pending').length;
+  // KPI Summary strictly from actual payment transactions
+  const summaryStats = useMemo(() => {
+    const totalCount = transactions.length;
+    const totalCollected = transactions.reduce((sum, tx) => sum + tx.amountPaid, 0);
+    const thisYearTxs = transactions.filter((tx) => {
+      const payYr = tx.datePaid ? Number(tx.datePaid.slice(0, 4)) : null;
+      return payYr === currentYear;
+    });
+    const collectedThisYear = thisYearTxs.reduce((sum, tx) => sum + tx.amountPaid, 0);
+    const sortedByDate = [...transactions].sort((a, b) => {
+      const cmp = (b.datePaid || '').localeCompare(a.datePaid || '');
+      if (cmp !== 0) return cmp;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+    const latestTx = sortedByDate[0] || null;
+    return {
+      totalCount,
+      totalCollected,
+      collectedThisYear,
+      thisYearCount: thisYearTxs.length,
+      latestTx,
+    };
+  }, [transactions, currentYear]);
 
-  const uniqueYears = Array.from(new Set(payments.map(p => p.yearCovered).filter(Boolean))).sort((a, b) => Number(b) - Number(a));
-
-  const pageItems = filteredPayments.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-  const totalPages = Math.ceil(filteredPayments.length / itemsPerPage);
-
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'paid': return <span className={`${styles.badge} ${styles.badgePaid}`}>PAID</span>;
-      case 'partial': return <span className={`${styles.badge} ${styles.badgePartial}`}>PARTIAL</span>;
-      case 'pending': return <span className={`${styles.badge} ${styles.badgePending}`}>PENDING</span>;
-      case 'overdue': return <span className={`${styles.badge} ${styles.badgeOverdue}`}>OVERDUE</span>;
-      default: return <span className={`${styles.badge} ${styles.badgeNeutral}`}>{status.toUpperCase()}</span>;
-    }
-  };
-
-  const fmtCurrency = (n: number) => {
-    return (parseFloat(n as any) || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-
-  const calculateBalance = (deceasedName: string) => {
-    const records = payments.filter(p => p.deceasedName.toLowerCase() === deceasedName.toLowerCase());
-    if (records.length === 0) return 0;
-    const totalDue = Math.max(...records.map(r => r.amountDue));
-    const totalPaid = records.reduce((sum, r) => sum + r.amountPaid, 0);
-    return Math.max(0, totalDue - totalPaid);
-  };
-
-  const deceasedSuggestions = [
-    ...payments.map(p => ({
-      id: p.deceasedRecordId || p.id,
-      deceasedName: p.deceasedName,
-      payorName: p.payorName,
-      yearCovered: p.yearCovered,
-      amountDue: p.amountDue,
-      contactNo: p.contactNo,
-      address: p.address,
-    })),
-    ...deceasedList.map(d => ({
-      id: d.id,
-      deceasedName: d.NAME_OF_DECEASED,
-      payorName: d.PAYORS_NAME,
-      yearCovered: d.YEAR?.toString() || new Date().getFullYear().toString(),
-      amountDue: d.TOTAL_DUE || 0,
-      contactNo: d.CONTACT_NO || '',
-      address: d.ADDRESS || '',
-    }))
-  ]
-    .filter(p => !formDeceased || (p.deceasedName || '').toLowerCase().includes(formDeceased.toLowerCase()) || (p.payorName || '').toLowerCase().includes(formDeceased.toLowerCase()))
-    .reduce((unique: any[], item) => {
-      if (!unique.find(i => (i.deceasedName || '').toLowerCase() === (item.deceasedName || '').toLowerCase())) {
-        unique.push(item);
+  // Filtered & sorted Payment History transactions
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = transactions.filter((tx) => {
+      if (methodFilter !== 'ALL' && tx.method.toLowerCase() !== methodFilter.toLowerCase()) {
+        return false;
       }
-      return unique;
-    }, []);
+      if (yearFilter !== 'ALL') {
+        const targetY = Number(yearFilter);
+        const matchesCovered =
+          tx.yearCoveredStart !== null &&
+          targetY >= tx.yearCoveredStart &&
+          targetY <= (tx.yearCoveredEnd ?? tx.yearCoveredStart);
+        const matchesPayDate = tx.datePaid.startsWith(String(targetY));
+        if (!matchesCovered && !matchesPayDate) return false;
+      }
+      if (q) {
+        return (
+          tx.payorName.toLowerCase().includes(q) ||
+          tx.deceasedName.toLowerCase().includes(q) ||
+          tx.deceasedRef.toLowerCase().includes(q) ||
+          tx.orNo.toLowerCase().includes(q) ||
+          tx.refNo.toLowerCase().includes(q) ||
+          tx.graveLocation.toLowerCase().includes(q) ||
+          tx.remarks.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
 
-  const handleAmountOrDateChange = (field: string, value: string) => {
-    let nextDue = formAmountDue;
-    let nextPaid = formAmountPaid;
-    let nextDate = formDate;
+    return [...list].sort((a, b) => {
+      if (sortBy === 'dateDesc') {
+        const c = (b.datePaid || '').localeCompare(a.datePaid || '');
+        return c !== 0 ? c : (b.createdAt || '').localeCompare(a.createdAt || '');
+      }
+      if (sortBy === 'dateAsc') {
+        const c = (a.datePaid || '').localeCompare(b.datePaid || '');
+        return c !== 0 ? c : (a.createdAt || '').localeCompare(b.createdAt || '');
+      }
+      if (sortBy === 'amountDesc') return b.amountPaid - a.amountPaid;
+      if (sortBy === 'payorAsc') return a.payorName.localeCompare(b.payorName);
+      return a.deceasedName.localeCompare(b.deceasedName);
+    });
+  }, [transactions, searchQuery, methodFilter, yearFilter, sortBy]);
 
-    if (field === 'amountDue') {
-      nextDue = value;
-      setFormAmountDue(value);
-    } else if (field === 'amountPaid') {
-      nextPaid = value;
-      setFormAmountPaid(value);
-    } else if (field === 'date') {
-      nextDate = value;
-      setFormDate(value);
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    methodFilter !== 'ALL' ||
+    yearFilter !== 'ALL';
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setMethodFilter('ALL');
+    setYearFilter('ALL');
+    setCurrentPage(1);
+  };
+
+  // Pagination
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / rowsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedRows = filteredTransactions.slice(
+    (safePage - 1) * rowsPerPage,
+    safePage * rowsPerPage
+  );
+  const showingStart = filteredTransactions.length === 0 ? 0 : (safePage - 1) * rowsPerPage + 1;
+  const showingEnd = Math.min(safePage * rowsPerPage, filteredTransactions.length);
+
+  // Manual Payment: Filtered connected Deceased Information records
+  const filteredDeceasedForManual = useMemo(() => {
+    const q = deceasedSearch.trim().toLowerCase();
+    return deceasedRecords.filter((d) => {
+      if (deceasedSectionFilter !== 'ALL' && d.sectionBlock !== deceasedSectionFilter) {
+        return false;
+      }
+      if (q) {
+        return (
+          d.name.toLowerCase().includes(q) ||
+          d.refNo.toLowerCase().includes(q) ||
+          d.payorName.toLowerCase().includes(q) ||
+          d.contactNo.toLowerCase().includes(q) ||
+          d.graveLocation.toLowerCase().includes(q) ||
+          d.sectionBlock.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [deceasedRecords, deceasedSearch, deceasedSectionFilter]);
+
+  const selectedDeceased = useMemo(
+    () => deceasedRecords.find((d) => d.id === selectedDeceasedId) || null,
+    [deceasedRecords, selectedDeceasedId]
+  );
+
+  // Actual recorded payment transactions for the currently selected Deceased record
+  const selectedDeceasedTransactions = useMemo(() => {
+    if (!selectedDeceased) return [];
+    return transactions
+      .filter(
+        (tx) =>
+          tx.deceasedRecordId === selectedDeceased.id ||
+          (tx.deceasedRef && tx.deceasedRef === selectedDeceased.refNo)
+      )
+      .sort((a, b) => (b.datePaid || '').localeCompare(a.datePaid || ''));
+  }, [transactions, selectedDeceased]);
+
+  const selectDeceasedForManualPayment = (d: ConnectedDeceasedRecord) => {
+    setSelectedDeceasedId(d.id);
+    setManualErrors({});
+    setManualBannerErr('');
+    setLastRecordedTxId(null);
+    setManualPayorMode(d.payorId ? 'linked' : 'select');
+    setManualPayorId(d.payorId || '');
+    setManualPayorName(d.payorName !== 'Unassigned' ? d.payorName : '');
+    setManualPayorContact(d.contactNo || '');
+    const span = manualCoverageMode === 'multi' ? Math.max(1, manualYearEnd - manualYearStart + 1) : 1;
+    setManualAmount(String(d.annualRentalRate * span));
+  };
+
+  const openManualPaymentModal = () => {
+    setManualBannerErr('');
+    setManualErrors({});
+    setLastRecordedTxId(null);
+    setShowManualModal(true);
+  };
+
+  const handleSaveManualPayment = async () => {
+    const errs: Record<string, string> = {};
+    if (!selectedDeceased) {
+      errs.deceased = 'Select a deceased record from the connected Deceased Information list first.';
+    }
+    const amt = parseFloat(manualAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      errs.amount = 'Enter a valid payment amount greater than 0.';
+    }
+    if (!manualDate) errs.date = 'Payment date is required.';
+    const yStart = Number(manualYearStart);
+    const yEnd = manualCoverageMode === 'multi' ? Number(manualYearEnd) : yStart;
+    if (!Number.isInteger(yStart) || yStart < 1900 || yStart > currentYear + 20) {
+      errs.period = 'Enter a valid covered rental year.';
+    } else if (yEnd < yStart) {
+      errs.period = 'Ending year cannot be earlier than starting year.';
+    }
+    if (manualPayorMode === 'custom' && !manualPayorName.trim()) {
+      errs.payor = 'Enter the payor name or switch to linked/existing payor.';
     }
 
-    const amt = parseFloat(nextPaid) || parseFloat(nextDue) || 0;
-    if (amt >= 1000) {
-      const years = Math.floor(amt / 1000);
-      const base = nextDate ? new Date(nextDate) : new Date();
-      base.setFullYear(base.getFullYear() + years);
-      setFormDueDate(base.toISOString().split('T')[0] || '');
+    setManualErrors(errs);
+    setManualBannerErr('');
+    if (Object.keys(errs).length > 0 || !selectedDeceased) return;
+
+    setIsSavingManual(true);
+    try {
+      const resolvedPayorId =
+        manualPayorMode === 'linked'
+          ? selectedDeceased.payorId || undefined
+          : manualPayorMode === 'select'
+            ? manualPayorId || undefined
+            : undefined;
+
+      const res = await addPaymentRecord({
+        deceasedRecordId: selectedDeceased.id,
+        payorId: resolvedPayorId,
+        PAYORS_NAME:
+          manualPayorMode === 'custom'
+            ? manualPayorName.trim()
+            : undefined,
+        CONTACT_NO:
+          manualPayorMode === 'custom' && manualPayorContact.trim()
+            ? manualPayorContact.trim()
+            : undefined,
+        YEAR: yStart,
+        yearCoveredStart: yStart,
+        yearCoveredEnd: yEnd,
+        TOTAL_DUE: amt,
+        PAID: amt,
+        OR_NO: manualOrNo.trim() || undefined,
+        DATE_PAID: manualDate,
+        METHOD: manualMethod,
+        REMARKS: manualRemarks.trim() || undefined,
+      });
+
+      if (res.success) {
+        showToast(
+          `Payment of ₱${fmtCurrency(amt)} recorded for ${selectedDeceased.name}.`
+        );
+        setLastRecordedTxId(res.record?.id || null);
+        setManualOrNo('');
+        setManualRemarks('');
+        await loadData();
+      } else {
+        setManualBannerErr(res.error || 'Could not record payment.');
+      }
+    } catch (e: any) {
+      setManualBannerErr(e?.message || 'Error recording payment.');
+    } finally {
+      setIsSavingManual(false);
     }
   };
 
-  const handleSavePayment = async () => {
-    if (!formOR || !formAmountDue || !formAmountPaid || !formDate || !formDeceased) {
-      alert("Please fill all required fields.");
+  // Edit Payment Modal helpers
+  const openEditModal = (tx: ActualPaymentTransaction) => {
+    setEditTx(tx);
+    setEditAmount(String(tx.amountPaid));
+    setEditDate(tx.datePaid || todayIso);
+    setEditMethod(tx.method || 'Cash');
+    setEditOrNo(tx.orNo || '');
+    setEditYearStart(tx.yearCoveredStart ? String(tx.yearCoveredStart) : '');
+    setEditYearEnd(tx.yearCoveredEnd ? String(tx.yearCoveredEnd) : '');
+    setEditRemarks(tx.remarks || '');
+    setEditError('');
+  };
+
+  const handleSaveEditPayment = async () => {
+    if (!editTx) return;
+    const amt = parseFloat(editAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setEditError('Amount paid must be greater than zero.');
       return;
     }
-    const due = parseFloat(formAmountDue);
-    const paid = parseFloat(formAmountPaid);
-    
-    setIsSubmitting(true);
-    try {
-      // Find matching deceased record from DB if any
-      const matchingDeceased = deceasedList.find(
-        d => d.id === formDeceasedId || (d.NAME_OF_DECEASED || '').toLowerCase() === formDeceased.toLowerCase()
-      );
+    const yStart = editYearStart.trim() ? Number(editYearStart) : null;
+    const yEnd = editYearEnd.trim() ? Number(editYearEnd) : yStart;
+    if (yStart !== null && (!Number.isInteger(yStart) || yStart < 1900 || yStart > currentYear + 20)) {
+      setEditError('Start covered year must be a valid 4-digit year.');
+      return;
+    }
+    if (yStart !== null && yEnd !== null && yEnd < yStart) {
+      setEditError('Ending year cannot be earlier than starting year.');
+      return;
+    }
 
-      // Create a dedicated record in payment_records table in Supabase
-      const res = await addPaymentRecord({
-        PAYORS_NAME: formPayor || (matchingDeceased?.PAYORS_NAME) || 'Guest Payor',
-        CONTACT_NO: matchingDeceased?.CONTACT_NO || 'N/A',
-        NAME_OF_DECEASED: formDeceased,
-        ADDRESS: matchingDeceased?.ADDRESS || 'Jasaan, Misamis Oriental',
-        DATE_OF_BIRTH: matchingDeceased?.DATE_OF_BIRTH ? new Date(matchingDeceased.DATE_OF_BIRTH).toISOString().split('T')[0] : undefined,
-        DATE_OF_DEATH: matchingDeceased?.DATE_OF_DEATH ? new Date(matchingDeceased.DATE_OF_DEATH).toISOString().split('T')[0] : formDate,
-        YEAR: parseInt(formYear) || new Date().getFullYear(),
-        TOTAL_DUE: due,
-        PAID: paid,
-        OR_NO: formOR,
-        DATE_PAID: formDate,
-        METHOD: formMethod || 'Cash',
-        DUE_DATE: formDueDate || undefined,
-        REMARKS: formRemarks ? `OR #${formOR}: ₱${paid} (${formRemarks})` : `OR #${formOR}: ₱${paid}`,
-        deceasedRecordId: matchingDeceased?.id || formDeceasedId || undefined,
+    setIsSavingEdit(true);
+    setEditError('');
+    try {
+      const res = await updatePaymentRecord(editTx.id, {
+        PAID: amt,
+        TOTAL_DUE: amt,
+        DATE_PAID: editDate || editTx.datePaid,
+        METHOD: editMethod,
+        OR_NO: editOrNo.trim(),
+        YEAR: yStart ?? undefined,
+        yearCoveredStart: yStart,
+        yearCoveredEnd: yEnd,
+        REMARKS: editRemarks.trim(),
       });
-
-      if (!res.success) {
-        alert("Error saving payment to database: " + res.error);
-        setIsSubmitting(false);
-        return;
+      if (res.success) {
+        showToast('Payment transaction updated.');
+        setEditTx(null);
+        setDetailTx(null);
+        await loadData();
+      } else {
+        setEditError(res.error || 'Failed to update transaction.');
       }
-
-      setAuditLogs(prev => [{ ts: new Date().toISOString(), user: 'Admin Jasaan', action: `Recorded payment OR #${formOR} (₱${paid}) for ${formDeceased}` }, ...prev]);
-      setShowPaymentModal(false);
-      setFormOR(''); setFormAmountDue(''); setFormAmountPaid(''); setFormDeceased(''); setFormDeceasedId(''); setFormYear(''); setFormRemarks(''); setFormPayor(''); setFormDueDate('');
-      
-      // Reload fresh data directly from Supabase payment_records table
-      await loadData();
-    } catch (err: any) {
-      alert("Failed to save payment: " + err.message);
+    } catch (e: any) {
+      setEditError(e?.message || 'Error updating transaction.');
     } finally {
-      setIsSubmitting(false);
+      setIsSavingEdit(false);
     }
   };
 
-  const viewReceipt = (p: PaymentRecord) => {
-    setCurrentReceipt(p);
-    setShowReceiptModal(true);
-  };
-
-  const openUpdatePayment = (p: PaymentRecord) => {
-    setCurrentUpdateRecord(p);
-    setEditAmountDue(p.amountDue.toString());
-    setEditAmountPaid(p.amountPaid.toString());
-    setAddAmountPaid('');
-    setShowUpdateModal(true);
-  };
-
-  const handleUpdatePayment = async () => {
-    if (!currentUpdateRecord) return;
-    let newDue = parseFloat(editAmountDue);
-    let newPaid = parseFloat(editAmountPaid);
-    if (isNaN(newDue) || newDue < 0) newDue = currentUpdateRecord.amountDue;
-    if (isNaN(newPaid) || newPaid < 0) newPaid = currentUpdateRecord.amountPaid;
-    if (addAmountPaid) {
-      const addedAmount = parseFloat(addAmountPaid);
-      if (!isNaN(addedAmount) && addedAmount > 0) newPaid += addedAmount;
-    }
-
-    setIsSubmitting(true);
+  // Archive Payment handler
+  const handleConfirmArchive = async () => {
+    if (!archiveTx) return;
+    setIsArchiving(true);
     try {
-      const res = await updatePaymentRecord(currentUpdateRecord.id, {
-        TOTAL_DUE: newDue,
-        PAID: newPaid,
-      });
-
-      if (!res.success) {
-        alert("Error updating record in database: " + res.error);
-        setIsSubmitting(false);
-        return;
+      const res = await archivePaymentRecord(archiveTx.id, 'Archived from Payment Records');
+      if (res.success) {
+        showToast('Payment transaction archived.');
+        setArchiveTx(null);
+        setDetailTx(null);
+        await loadData();
+      } else {
+        showToast(res.error || 'Failed to archive transaction.', true);
       }
-
-      setAuditLogs(prev => [{ ts: new Date().toISOString(), user: 'Admin Jasaan', action: `Updated balance for ${currentUpdateRecord.deceasedName} (Due: ₱${newDue}, Paid: ₱${newPaid}) in database` }, ...prev]);
-      setShowUpdateModal(false);
-      setCurrentUpdateRecord(null);
-
-      // Reload fresh data from Supabase
-      await loadData();
-    } catch (err: any) {
-      alert("Failed to update payment: " + err.message);
+    } catch (e: any) {
+      showToast(e?.message || 'Error archiving transaction.', true);
     } finally {
-      setIsSubmitting(false);
+      setIsArchiving(false);
     }
   };
 
-  const openDeleteModal = (record: PaymentRecord) => {
-    setRecordToDelete(record);
-    setShowDeleteModal(true);
-  };
-
-  const confirmDeletePayment = async () => {
-    if (!recordToDelete) return;
-    const target = recordToDelete;
-
-    setIsSubmitting(true);
-    try {
-      const res = await archivePaymentRecord(target.id, "Archived from payment records");
-      if (!res.success) {
-        alert("Error archiving record in database: " + res.error);
-        setIsSubmitting(false);
-        return;
-      }
-
-      setAuditLogs(prev => [
-        {
-          ts: new Date().toISOString(),
-          user: 'Admin Jasaan',
-          action: `Archived payment record ${target.ref} (${target.payorName} / ${target.deceasedName}) in database`
-        },
-        ...prev
-      ]);
-
-      setShowDeleteModal(false);
-      setShowUpdateModal(false);
-      setRecordToDelete(null);
-
-      // Refresh live database data
-      await loadData();
-    } catch (err: any) {
-      alert("Failed to archive record: " + err.message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleGenerateReport = () => {
-    const uniqueResult: PaymentRecord[] = [];
-    const seen = new Set();
-    for (const p of payments) {
-      const key = `${p.deceasedName}-${p.orNo}-${p.amountPaid}-${p.datePaid}-${p.payorName}`;
-      if (!seen.has(key)) { seen.add(key); uniqueResult.push(p); }
-    }
-    let recordsToExport = uniqueResult;
-    if (generateYear !== 'all') recordsToExport = uniqueResult.filter(p => p.yearCovered === generateYear);
-    if (recordsToExport.length === 0) { alert("No records found for the selected year."); return; }
-    const headers = [
-      'REF. NO.',
-      "PAYOR'S NAME",
-      'CONTACT NO.',
-      'NAME OF DECEASED',
-      'ADDRESS',
-      'DATE OF BIRTH',
-      'DATE OF DEATH',
-      'YEAR',
-      'TOTAL DUE',
-      'PAID',
-      'BALANCE',
-      'STATUS',
-      'REMARKS'
+  const exportCsv = () => {
+    const header = [
+      'RECEIPT / OR NO',
+      'PAYMENT REF',
+      'PAYOR NAME',
+      'CONTACT NO',
+      'DECEASED PERSON',
+      'DECEASED ID',
+      'GRAVE / LOT',
+      'COVERED PERIOD',
+      'AMOUNT PAID',
+      'PAYMENT DATE',
+      'PAYMENT METHOD',
+      'RECORDED BY',
+      'REMARKS',
     ];
-    const rows = recordsToExport.map(p => [
-      p.ref,
-      `"${p.payorName}"`,
-      `"${p.contactNo || '—'}"`,
-      `"${p.deceasedName}"`,
-      `"${p.address || '—'}"`,
-      p.birthDate || '—',
-      p.deathDate || '—',
-      p.yearCovered,
-      p.amountDue,
-      p.amountPaid,
-      Math.max(0, p.amountDue - p.amountPaid),
-      p.status.toUpperCase(),
-      `"${p.remarks || '—'}"`
-    ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Payment_Records_${generateYear !== 'all' ? generateYear : 'All_Years'}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setAuditLogs([{ ts: new Date().toISOString(), user: 'Admin Jasaan', action: `Generated payment records report for year: ${generateYear}` }, ...auditLogs]);
-    setShowGenerateModal(false);
+    const rows = filteredTransactions.map((tx) =>
+      [
+        csvEscape(tx.orNo || '—'),
+        csvEscape(tx.refNo),
+        csvEscape(tx.payorName),
+        csvEscape(tx.contactNo || '—'),
+        csvEscape(tx.deceasedName),
+        csvEscape(tx.deceasedRef || '—'),
+        csvEscape(tx.graveLocation),
+        csvEscape(tx.coveredPeriodLabel),
+        tx.amountPaid.toFixed(2),
+        csvEscape(tx.datePaid || '—'),
+        csvEscape(tx.method),
+        csvEscape(tx.recordedBy),
+        csvEscape(tx.remarks),
+      ].join(',')
+    );
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `payment-transactions-${todayIso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filteredTransactions.length} payment transactions to CSV.`);
+  };
+
+  const renderMethodBadge = (method: string) => {
+    const m = method.toLowerCase();
+    const cls = m.includes('cash')
+      ? styles.methodCash
+      : m.includes('gcash')
+        ? styles.methodGcash
+        : m.includes('bank')
+          ? styles.methodBank
+          : m.includes('check')
+            ? styles.methodCheck
+            : '';
+    return <span className={`${styles.methodPill} ${cls}`}>{method}</span>;
   };
 
   return (
-    <div style={{ padding: '0 10px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '40px', marginBottom: '30px' }}>
-        <div className={styles.pageHeader} style={{ margin: 0, paddingBottom: 0, borderBottom: 'none' }}>
-          <div><h3 style={{ margin: 0, paddingBottom: '4px' }}>Payment Records</h3></div>
+    <div className={styles.page}>
+      {toast && (
+        <div className={`${styles.toast} ${toast.isErr ? styles.toastErr : ''}`}>{toast.msg}</div>
+      )}
+
+      {/* Header */}
+      <div className={styles.headerBar}>
+        <div className={styles.headerTitle}>
+          <h2>Payment Records</h2>
+          <p>
+            Official transaction history of recorded payments and connected manual payment entry
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: '15px' }}>
-          <button className={styles.btnOutline} style={{ display: 'flex', alignItems: 'center' }} onClick={() => setShowGenerateModal(true)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Generate Records
+        <div className={styles.headerActions}>
+          <button type="button" className={styles.btnGold} onClick={openManualPaymentModal}>
+            + Record Manual Payment
           </button>
-          <button className={styles.btnGold} onClick={() => setShowPaymentModal(true)}>+ RECORD PAYMENT</button>
+          <button
+            type="button"
+            className={styles.btnOutline}
+            disabled={filteredTransactions.length === 0}
+            onClick={exportCsv}
+          >
+            ⤓ Export CSV
+          </button>
+          <button type="button" className={styles.btnGhost} disabled={loading} onClick={loadData}>
+            ↻ Refresh
+          </button>
         </div>
       </div>
 
-      <div className={styles.statsRow}>
-        <div className={styles.statCard}><div className={styles.statLabel}>Total Records</div><div className={styles.statValue}>{payments.length}</div><div className={styles.statSub}>All entries</div></div>
-        <div className={`${styles.statCard} ${styles.statGreen}`}><div className={styles.statLabel}>Fully Paid</div><div className={styles.statValue}>{countPaid}</div><div className={styles.statSub}>Completed</div></div>
-        <div className={`${styles.statCard} ${styles.statOrange}`}><div className={styles.statLabel}>Overdue</div><div className={styles.statValue}>{countOverdue}</div><div className={styles.statSub}>Balance remaining</div></div>
-        <div className={`${styles.statCard} ${styles.statRed}`}><div className={styles.statLabel}>Pending</div><div className={styles.statValue}>{countPending}</div><div className={styles.statSub}>Awaiting payment</div></div>
-        <div className={`${styles.statCard} ${styles.statBlue}`}><div className={styles.statLabel}>Total Collected</div><div className={styles.statValue}>₱{fmtCurrency(totalCollected)}</div><div className={styles.statSub}>All transactions</div></div>
-      </div>
+      {/* 4-Card Transaction Summary Strip */}
+      <div className={styles.kpiGrid}>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>Total Transactions</span>
+            <span className={styles.kpiIcon}>🧾</span>
+          </div>
+          <div className={styles.kpiVal}>
+            {loading ? '…' : summaryStats.totalCount.toLocaleString()}
+          </div>
+          <div className={styles.kpiSub}>Actual recorded payments</div>
+        </div>
 
-      <div className={styles.filterBar}>
-        <div className={styles.filterGroup} style={{ flex: 2 }}>
-          <label>Search</label>
-          <input type="text" className={styles.filterInput} placeholder="Payor, deceased, contact, address, ref..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+        <div className={`${styles.kpiCard} ${styles.kpiCardGold}`}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>Total Amount Collected</span>
+            <span className={styles.kpiIcon}>💰</span>
+          </div>
+          <div className={`${styles.kpiVal} ${styles.kpiValGreen}`}>
+            {loading ? '…' : `₱${fmtCurrency(summaryStats.totalCollected)}`}
+          </div>
+          <div className={styles.kpiSub}>Cumulative recorded receipts</div>
         </div>
-        <div className={styles.filterGroup}>
-          <label>Status</label>
-          <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-            <option value="all">All Status</option>
-            <option value="paid">Paid</option>
-            <option value="pending">Pending</option>
-            <option value="overdue">Overdue</option>
-          </select>
-        </div>
-        <div className={styles.filterGroup}>
-          <label>Year</label>
-          <select className={styles.filterSelect} value={yearFilter} onChange={e => setYearFilter(e.target.value)}>
-            <option value="all">All Years</option>
-            {uniqueYears.map(y => (<option key={y} value={y}>{y}</option>))}
-          </select>
-        </div>
-        <div className={styles.filterGroup}>
-          <label>Payment Method</label>
-          <select className={styles.filterSelect} value={methodFilter} onChange={e => setMethodFilter(e.target.value)}>
-            <option value="all">All Methods</option>
-            <option value="Cash">Cash</option>
-            <option value="GCash">GCash</option>
-            <option value="Bank Transfer">Bank Transfer</option>
-            <option value="Check">Check</option>
-          </select>
-        </div>
-      </div>
 
-      <div className={styles.panel}>
-        <div className={styles.panelHead}>
-          <div><h4>Payment Records Log</h4><p>Showing {filteredPayments.length} records in database</p></div>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>Collected in {currentYear}</span>
+            <span className={styles.kpiIcon}>📅</span>
+          </div>
+          <div className={styles.kpiVal}>
+            {loading ? '…' : `₱${fmtCurrency(summaryStats.collectedThisYear)}`}
+          </div>
+          <div className={styles.kpiSub}>
+            {summaryStats.thisYearCount}{' '}
+            {summaryStats.thisYearCount === 1 ? 'transaction' : 'transactions'} this year
+          </div>
         </div>
-        <div className={styles.tblWrapper}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>REF. NO.</th>
-                <th>PAYOR&apos;S NAME</th>
-                <th>CONTACT NO.</th>
-                <th>NAME OF DECEASED</th>
-                <th>ADDRESS</th>
-                <th>DATE OF BIRTH</th>
-                <th>DATE OF DEATH</th>
-                <th>YEAR</th>
-                <th>TOTAL DUE</th>
-                <th>PAID</th>
-                <th>BALANCE</th>
-                <th>STATUS</th>
-                <th>REMARKS</th>
-                <th>ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={14} style={{ textAlign: 'center', padding: '30px' }}>Loading payment records from database...</td></tr>
-              ) : pageItems.length === 0 ? (
-                <tr><td colSpan={14} style={{ textAlign: 'center', padding: '30px' }}>No payment records found.</td></tr>
-              ) : pageItems.map(p => {
-                const bal = Math.max(0, p.amountDue - p.amountPaid);
-                const isCleared = p.amountDue > 0 && p.amountPaid >= p.amountDue;
-                return (
-                  <tr key={p.id}>
-                    <td><span className={styles.refBadge}>{p.ref}</span></td>
-                    <td><strong>{p.payorName}</strong></td>
-                    <td>{p.contactNo || '—'}</td>
-                    <td>{p.deceasedName}</td>
-                    <td title={p.address}>{p.address || '—'}</td>
-                    <td>{p.birthDate || '—'}</td>
-                    <td>{p.deathDate || '—'}</td>
-                    <td>{p.yearCovered}</td>
-                    <td style={{ color: '#7A7570', fontWeight: '500' }}>₱{fmtCurrency(p.amountDue)}</td>
-                    <td style={{ color: isCleared ? '#a5d6a7' : '#ffb74d', fontWeight: '600' }}>
-                      ₱{fmtCurrency(p.amountPaid)}
-                    </td>
-                    <td style={{ fontWeight: '600' }}>
-                      {isCleared ? (
-                        <span style={{ color: '#a5d6a7', fontSize: '0.75rem', fontWeight: 'bold' }}>CLEARED</span>
-                      ) : (
-                        `₱${fmtCurrency(bal)}`
-                      )}
-                    </td>
-                    <td>{getStatusBadge(p.status)}</td>
-                    <td title={p.remarks}>{p.remarks || '—'}</td>
-                    <td>
-                      <div className={styles.actionGroup}>
-                        {p.status !== 'pending' && (
-                          <button className={styles.actionBtn} style={{ display: 'flex', alignItems: 'center' }} onClick={() => viewReceipt(p)}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'4px'}}><path d="M4 2v20l2-2 2 2 2-2 2 2 2-2 2 2 2-2 2 2V2l-2 2-2-2-2 2-2-2-2 2-2-2-2 2Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17V7"/></svg> Receipt
-                          </button>
-                        )}
-                        <button className={styles.actionBtn} style={{ color: '#ffb74d', display: 'flex', alignItems: 'center' }} onClick={() => openUpdatePayment(p)}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'4px'}}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg> Manage Balance
-                        </button>
-                        <button
-                          className={styles.actionBtn}
-                          style={{ color: '#E2C97E', display: 'flex', alignItems: 'center' }}
-                          onClick={() => openSmsReminderModal(p)}
-                          title="Send SMS Payment Reminder via Semaphore"
-                        >
-                          <span style={{ marginRight: '4px' }}>💬</span> SMS Reminder
-                        </button>
-                        <button
-                          className={`${styles.actionBtn} ${styles.btnDeleteAction}`}
-                          style={{ display: 'flex', alignItems: 'center' }}
-                          onClick={() => openDeleteModal(p)}
-                          title="Delete Payment Record"
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'3px'}}>
-                            <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
-                          </svg>
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className={styles.tableFooter}>
-          <span>Showing {pageItems.length > 0 ? (page - 1) * itemsPerPage + 1 : 0} to {Math.min(page * itemsPerPage, filteredPayments.length)} of {filteredPayments.length}</span>
-          <div className={styles.pagination}>
-            {Array.from({ length: totalPages }).map((_, i) => (
-              <button key={i} className={`${styles.pageBtn} ${page === i + 1 ? styles.pageBtnActive : ''}`} onClick={() => setPage(i + 1)}>{i + 1}</button>
-            ))}
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>Latest Payment</span>
+            <span className={styles.kpiIcon}>✓</span>
+          </div>
+          <div className={styles.kpiVal}>
+            {loading
+              ? '…'
+              : summaryStats.latestTx
+                ? `₱${fmtCurrency(summaryStats.latestTx.amountPaid)}`
+                : '—'}
+          </div>
+          <div className={styles.kpiSub}>
+            {summaryStats.latestTx
+              ? `${formatDateDisplay(summaryStats.latestTx.datePaid)} · ${summaryStats.latestTx.payorName}`
+              : 'No payments recorded yet'}
           </div>
         </div>
       </div>
 
-      {showPaymentModal && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowPaymentModal(false); }}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h3>Record New Payment</h3>
-              <span className={styles.modalClose} onClick={() => setShowPaymentModal(false)}>&times;</span>
-            </div>
-            <div className={styles.modalBody}>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup} style={{ position: 'relative' }}>
-                  <label>SELECT DECEASED RECORD *</label>
-                  <div style={{ position: 'relative' }}>
-                    <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#555', display: 'flex', pointerEvents: 'none' }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    </span>
-                    <input
-                      type="text"
-                      className={styles.formControl}
-                      style={{ paddingLeft: '34px' }}
-                      value={formDeceased}
-                      onChange={e => { setFormDeceased(e.target.value); setShowSuggestions(true); }}
-                      onFocus={() => setShowSuggestions(true)}
-                      onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
-                      placeholder="Search by name..."
-                      autoComplete="off"
-                    />
-                  </div>
-                  {showSuggestions && (
-                    <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, backgroundColor: 'var(--admin-modal-bg)', border: '1px solid var(--admin-modal-border)', borderRadius: '8px', zIndex: 100, maxHeight: '200px', overflowY: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', marginTop: '4px' }}>
-                      {deceasedSuggestions.length > 0 ? deceasedSuggestions.map(s => {
-                        const bal = calculateBalance(s.deceasedName);
-                        return (
-                          <div
-                            key={s.id}
-                            style={{ padding: '10px 14px', cursor: 'pointer', borderBottom: '1px solid var(--admin-border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                            onMouseEnter={e => (e.currentTarget.style.backgroundColor = 'var(--admin-border-subtle)')}
-                            onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
-                            onClick={() => {
-                              const balStr = bal > 0 ? bal.toString() : '';
-                              setFormDeceasedId(s.id);
-                              setFormDeceased(s.deceasedName);
-                              setFormAmountDue(balStr || (s.amountDue ? s.amountDue.toString() : ''));
-                              setFormYear(s.yearCovered);
-                              setFormPayor(s.payorName);
-                              setShowSuggestions(false);
-                              const amt = parseFloat(formAmountPaid) || bal || 0;
-                              if (amt >= 1000) {
-                                const years = Math.floor(amt / 1000);
-                                const base = formDate ? new Date(formDate) : new Date();
-                                base.setFullYear(base.getFullYear() + years);
-                                setFormDueDate(base.toISOString().split('T')[0] ?? '');
-                              }
-                            }}
-                          >
-                            <span>
-                              <strong style={{ color: 'var(--admin-text-main)', fontSize: '13px' }}>{s.deceasedName}</strong>
-                              <small style={{ color: 'var(--admin-text-muted)', marginLeft: '6px' }}>({s.payorName})</small>
-                            </span>
-                            {bal > 0 && <span style={{ color: 'var(--admin-gold)', fontSize: '12px' }}>Bal: ₱{bal}</span>}
-                          </div>
-                        );
-                      }) : <div style={{ padding: '12px 14px', color: 'var(--admin-text-muted)', fontSize: '13px' }}>No records found</div>}
-                    </div>
-                  )}
-                </div>
-                <div className={styles.formGroup}>
-                  <label>OR NUMBER *</label>
-                  <input type="text" className={styles.formControl} value={formOR} onChange={e => setFormOR(e.target.value)} placeholder="e.g. OR-2026-0001" />
-                </div>
+      {/* ================================================================
+          ACTUAL PAYMENT TRANSACTION HISTORY
+         ================================================================ */}
+      <div className={styles.panel}>
+          <div className={styles.toolbar}>
+            <div className={styles.toolbarRow}>
+              <div className={styles.searchWrap}>
+                <span className={styles.searchIcon}>⌕</span>
+                <input
+                  type="text"
+                  className={styles.searchInput}
+                  placeholder="Search payor, deceased, OR/Ref no., plot, or remarks…"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className={styles.searchClear}
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCurrentPage(1);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
               </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>AMOUNT DUE (₱) *</label>
-                  <input type="number" className={styles.formControl} value={formAmountDue} onChange={e => handleAmountOrDateChange('amountDue', e.target.value)} placeholder="0.00" />
-                </div>
-                <div className={styles.formGroup}>
-                  <label>AMOUNT PAID (₱) *</label>
-                  <input type="number" className={styles.formControl} value={formAmountPaid} onChange={e => handleAmountOrDateChange('amountPaid', e.target.value)} placeholder="0.00" />
-                </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>PAYMENT DATE *</label>
-                  <input type="date" className={styles.formControl} value={formDate} onChange={e => handleAmountOrDateChange('date', e.target.value)} />
-                </div>
-                <div className={styles.formGroup}>
-                  <label>PAYMENT METHOD</label>
-                  <select className={styles.formControl} value={formMethod} onChange={e => setFormMethod(e.target.value)}>
+
+              <div className={styles.filterControls}>
+                <div className={styles.filterField}>
+                  <span className={styles.filterLabel}>Method</span>
+                  <select
+                    className={styles.selectInput}
+                    value={methodFilter}
+                    onChange={(e) => {
+                      setMethodFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                  >
+                    <option value="ALL">All Methods</option>
                     <option value="Cash">Cash</option>
                     <option value="GCash">GCash</option>
                     <option value="Bank Transfer">Bank Transfer</option>
                     <option value="Check">Check</option>
                   </select>
                 </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>YEAR COVERED</label>
-                  <input type="text" className={styles.formControl} value={formYear} onChange={e => setFormYear(e.target.value)} placeholder="e.g. 2026" />
+
+                <div className={styles.filterField}>
+                  <span className={styles.filterLabel}>Year</span>
+                  <select
+                    className={styles.selectInput}
+                    value={yearFilter}
+                    onChange={(e) => {
+                      setYearFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                  >
+                    <option value="ALL">All Years</option>
+                    {availableYears.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div className={styles.formGroup}>
-                  <label>DUE DATE (FOR OVERDUE TRACKING)</label>
-                  <input type="date" className={styles.formControl} value={formDueDate} onChange={e => setFormDueDate(e.target.value)} />
+
+                <div className={styles.filterField}>
+                  <span className={styles.filterLabel}>Sort</span>
+                  <select
+                    className={styles.selectInput}
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  >
+                    <option value="dateDesc">Newest First</option>
+                    <option value="dateAsc">Oldest First</option>
+                    <option value="amountDesc">Highest Amount</option>
+                    <option value="payorAsc">Payor (A–Z)</option>
+                    <option value="deceasedAsc">Deceased (A–Z)</option>
+                  </select>
                 </div>
-              </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup} style={{ width: '100%' }}>
-                  <label>REMARKS</label>
-                  <input type="text" className={styles.formControl} value={formRemarks} onChange={e => setFormRemarks(e.target.value)} placeholder="Additional notes..." />
-                </div>
+
+                <button
+                  type="button"
+                  className={styles.btnGold}
+                  onClick={openManualPaymentModal}
+                >
+                  + Manual Payment
+                </button>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className={`${styles.btnGhost} ${styles.btnCompact}`}
+                    onClick={resetFilters}
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
             </div>
-            <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} disabled={isSubmitting} onClick={() => setShowPaymentModal(false)}>Cancel</button>
-              <button className={styles.btnGold} disabled={isSubmitting} onClick={handleSavePayment}>
-                {isSubmitting ? 'SAVING...' : 'SAVE PAYMENT'}
-              </button>
+
+            <div className={styles.resultsMeta}>
+              Showing <strong>{filteredTransactions.length}</strong> recorded{' '}
+              {filteredTransactions.length === 1 ? 'payment' : 'payments'}
+              {hasActiveFilters ? ` (filtered from ${transactions.length} total)` : ''}
             </div>
           </div>
-        </div>
-      )}
 
-      {showReceiptModal && currentReceipt && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowReceiptModal(false); }}>
-          <div className={styles.modalContent} style={{ maxWidth: '440px' }}>
-            <div className={styles.modalHeader}>
-              <h3>Receipt Preview</h3>
-              <span className={styles.modalClose} onClick={() => setShowReceiptModal(false)}>&times;</span>
+          <div className={styles.tableWrap}>
+            {loading ? (
+              <div className={styles.emptyState}>
+                <p>Loading payment transaction history…</p>
+              </div>
+            ) : paginatedRows.length === 0 ? (
+              <div className={styles.emptyState}>
+                <div className={styles.emptyIcon}>🧾</div>
+                <h4>
+                  {hasActiveFilters
+                    ? 'No Matching Payment Transactions'
+                    : 'No Payment Transactions Recorded Yet'}
+                </h4>
+                <p>
+                  {hasActiveFilters
+                    ? 'Try adjusting your search query, payment method, or year filters.'
+                    : 'Only actual completed payments appear here. Use Manual Payment Entry to select a connected deceased record and log a payment.'}
+                </p>
+                {hasActiveFilters ? (
+                  <button type="button" className={styles.btnOutline} onClick={resetFilters}>
+                    Reset Filters
+                  </button>
+                ) : (
+                  <button type="button" className={styles.btnGold} onClick={openManualPaymentModal}>
+                    + Record Manual Payment
+                  </button>
+                )}
+              </div>
+            ) : (
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Receipt / Ref No.</th>
+                    <th>Payor Name</th>
+                    <th>Deceased Person</th>
+                    <th>Covered Year / Period</th>
+                    <th style={{ textAlign: 'right' }}>Amount Paid</th>
+                    <th>Payment Date</th>
+                    <th>Method</th>
+                    <th style={{ textAlign: 'center' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedRows.map((tx) => (
+                    <tr key={tx.id}>
+                      <td>
+                        <span className={styles.refBadge}>
+                          {tx.orNo ? `OR #${tx.orNo}` : tx.refNo}
+                        </span>
+                        {tx.orNo && <div className={styles.cellSub}>{tx.refNo}</div>}
+                      </td>
+                      <td>
+                        <div className={styles.cellPrimaryGold}>{tx.payorName}</div>
+                        {tx.contactNo && <div className={styles.cellSub}>{tx.contactNo}</div>}
+                      </td>
+                      <td>
+                        <div className={styles.cellPrimary}>{tx.deceasedName}</div>
+                        <div className={styles.cellSub}>
+                          {tx.deceasedRef ? `${tx.deceasedRef} · ` : ''}
+                          {tx.graveLocation}
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`${styles.yearTag} ${
+                            tx.yearCoveredStart === null ? styles.yearTagMuted : ''
+                          }`}
+                        >
+                          {tx.coveredPeriodLabel}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <span className={styles.amtPaid}>₱{fmtCurrency(tx.amountPaid)}</span>
+                      </td>
+                      <td className={styles.tdNumeric}>{formatDateDisplay(tx.datePaid)}</td>
+                      <td>{renderMethodBadge(tx.method)}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className={styles.rowActions}>
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => setDetailTx(tx)}
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => setReceiptTx(tx)}
+                          >
+                            Receipt
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.rowBtn}
+                            onClick={() => openEditModal(tx)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.rowBtn} ${styles.rowBtnDanger}`}
+                            onClick={() => setArchiveTx(tx)}
+                          >
+                            Archive
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {filteredTransactions.length > 0 && (
+            <div className={styles.panelFooter}>
+              <div className={styles.paginationInfo}>
+                Showing <strong>{showingStart}</strong>–<strong>{showingEnd}</strong> of{' '}
+                <strong>{filteredTransactions.length}</strong> transactions
+              </div>
+              <div className={styles.paginationControls}>
+                <select
+                  className={styles.selectInput}
+                  value={rowsPerPage}
+                  onChange={(e) => {
+                    setRowsPerPage(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                >
+                  <option value={10}>10 / page</option>
+                  <option value={25}>25 / page</option>
+                  <option value={50}>50 / page</option>
+                </select>
+                <div className={styles.pageButtons}>
+                  <button
+                    type="button"
+                    className={styles.pageBtn}
+                    disabled={safePage === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  >
+                    ‹
+                  </button>
+                  {Array.from({ length: Math.min(totalPages, 7) }).map((_, i) => (
+                    <button
+                      key={i + 1}
+                      type="button"
+                      className={`${styles.pageBtn} ${safePage === i + 1 ? styles.pageBtnActive : ''}`}
+                      onClick={() => setCurrentPage(i + 1)}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={styles.pageBtn}
+                    disabled={safePage === totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className={styles.modalBody} style={{ display: 'flex', justifyContent: 'center', backgroundColor: 'var(--admin-bg)', padding: '24px' }}>
-              <div className={styles.receiptWrapper} style={{ backgroundColor: '#ffffff', color: '#000000', padding: '24px 20px', width: '100%', maxWidth: '360px', fontFamily: '"Courier New", Courier, monospace', boxShadow: '0 8px 32px rgba(0,0,0,0.5)', borderRadius: '4px', lineHeight: '1.4', fontSize: '13px' }}>
-                <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', height: '3px', margin: '4px 0 12px' }}></div>
-                <div style={{ textAlign: 'center', margin: '14px 0' }}>
-                  <h2 style={{ fontSize: '24px', fontWeight: 'bold', margin: '0', letterSpacing: '2px', fontFamily: 'Arial, sans-serif' }}>RECEIPT</h2>
+          )}
+        </div>
+
+      {/* ================================================================
+          MANUAL PAYMENT MODAL (CONNECTED TO DECEASED INFORMATION)
+         ================================================================ */}
+      {showManualModal && (() => {
+        const hasSearchInput =
+          deceasedSearch.trim().length > 0 || deceasedSectionFilter !== 'ALL';
+        const visibleMatches = hasSearchInput ? filteredDeceasedForManual.slice(0, 8) : [];
+
+        return (
+          <div
+            className={styles.modalOverlay}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !isSavingManual) setShowManualModal(false);
+            }}
+          >
+            <div
+              className={`${styles.modalContent} ${styles.modalManualClean}`}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="record-manual-payment-title"
+            >
+              {/* Fixed Modal Header */}
+              <div className={styles.modalHeader}>
+                <div className={styles.modalHeaderTitle}>
+                  <h3 id="record-manual-payment-title">Record Manual Payment</h3>
+                  <div className={styles.modalHeaderSub}>
+                    <span>
+                      Search for a deceased record to load its linked payor and plot details
+                      automatically
+                    </span>
+                  </div>
                 </div>
-                <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', height: '3px', margin: '12px 0 20px' }}></div>
-                <div style={{ margin: '16px 0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{ flex: 1, paddingRight: '12px' }}>1x Lot Rent (Yr {currentReceipt.yearCovered})</span>
-                    <span style={{ whiteSpace: 'nowrap' }}>₱ {currentReceipt.amountDue.toFixed(2)}</span>
-                  </div>
-                  <div style={{ fontSize: '11px', color: '#555555', paddingLeft: '18px', marginTop: '-4px' }}>Deceased: {currentReceipt.deceasedName}</div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{ flex: 1, paddingRight: '12px' }}>1x Payor: {currentReceipt.payorName}</span>
-                    <span style={{ whiteSpace: 'nowrap' }}>₱ 0.00</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{ flex: 1, paddingRight: '12px' }}>1x OR No: {currentReceipt.orNo || '—'}</span>
-                    <span style={{ whiteSpace: 'nowrap' }}>₱ 0.00</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{ flex: 1, paddingRight: '12px' }}>1x Date: {currentReceipt.datePaid || '—'}</span>
-                    <span style={{ whiteSpace: 'nowrap' }}>₱ 0.00</span>
-                  </div>
-                  {currentReceipt.remarks && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <span style={{ flex: 1, paddingRight: '12px', fontSize: '11px', color: '#555555' }}>* Remarks: {currentReceipt.remarks}</span>
-                      <span style={{ whiteSpace: 'nowrap' }}>—</span>
+                <button
+                  type="button"
+                  className={styles.modalClose}
+                  aria-label="Close manual payment modal"
+                  disabled={isSavingManual}
+                  onClick={() => setShowManualModal(false)}
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* Single Clean Scrollable Body */}
+              <div className={`${styles.modalBody} ${styles.manualCleanBody}`}>
+                {manualBannerErr && (
+                  <div className={styles.modalErrorBanner}>{manualBannerErr}</div>
+                )}
+
+                {lastRecordedTxId && (
+                  <div className={styles.successBanner}>
+                    <span>✓ Payment recorded and added to Payment Transaction History.</span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className={`${styles.btnOutline} ${styles.btnCompact}`}
+                        onClick={() => {
+                          const found = transactions.find((t) => t.id === lastRecordedTxId);
+                          if (found) {
+                            setShowManualModal(false);
+                            setReceiptTx(found);
+                          }
+                        }}
+                      >
+                        View Receipt
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btnGold} ${styles.btnCompact}`}
+                        onClick={() => setShowManualModal(false)}
+                      >
+                        Done
+                      </button>
                     </div>
-                  )}
-                </div>
-                <div style={{ borderTop: '1px dashed #000', margin: '20px 0 10px' }}></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: '14px', margin: '8px 0' }}>
-                  <span>TOTAL AMOUNT</span>
-                  <span>₱ {currentReceipt.amountDue.toFixed(2)}</span>
-                </div>
-                <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', height: '3px', margin: '10px 0 16px' }}></div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', margin: '12px 0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                    <span>{currentReceipt.method ? currentReceipt.method.toUpperCase() : 'CASH'}</span>
-                    <span>₱ {currentReceipt.amountPaid.toFixed(2)}</span>
                   </div>
-                  {currentReceipt.amountPaid >= currentReceipt.amountDue ? (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                      <span>CHANGE</span>
-                      <span>₱ {(currentReceipt.amountPaid - currentReceipt.amountDue).toFixed(2)}</span>
+                )}
+
+                {/* Section 1: Search-Only Deceased & Payor Selector */}
+                <div className={styles.sectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>1</span>
+                      <div>
+                        <h4 className={styles.sectionTitle}>Deceased Person &amp; Linked Payor</h4>
+                        <p className={styles.sectionDesc}>
+                          Search by name, Deceased ID, payor, contact, or grave/lot — results load
+                          on demand
+                        </p>
+                      </div>
+                    </div>
+                    <Link
+                      href="/admin/deceased-information"
+                      className={`${styles.btnOutline} ${styles.btnCompact}`}
+                    >
+                      Deceased Info →
+                    </Link>
+                  </div>
+
+                  {!selectedDeceased ? (
+                    <div className={styles.searchPickerWrap}>
+                      <div className={styles.deceasedFilterRow}>
+                        <div className={styles.searchWrap} style={{ maxWidth: 'none' }}>
+                          <span className={styles.searchIcon}>⌕</span>
+                          <input
+                            type="text"
+                            autoFocus
+                            className={`${styles.searchInput} ${manualErrors.deceased ? styles.inputInvalid : ''}`}
+                            placeholder="Type deceased name, ID, payor, contact, or plot…"
+                            value={deceasedSearch}
+                            onChange={(e) => {
+                              setDeceasedSearch(e.target.value);
+                              if (manualErrors.deceased) {
+                                setManualErrors((prev) => ({ ...prev, deceased: '' }));
+                              }
+                            }}
+                          />
+                          {deceasedSearch && (
+                            <button
+                              type="button"
+                              className={styles.searchClear}
+                              aria-label="Clear deceased search"
+                              onClick={() => setDeceasedSearch('')}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          className={styles.selectInput}
+                          value={deceasedSectionFilter}
+                          onChange={(e) => setDeceasedSectionFilter(e.target.value)}
+                        >
+                          <option value="ALL">All Sections</option>
+                          {availableSections.map((sec) => (
+                            <option key={sec} value={sec}>
+                              {sec}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {manualErrors.deceased && (
+                        <span className={styles.fieldError}>{manualErrors.deceased}</span>
+                      )}
+
+                      {!hasSearchInput ? (
+                        <div className={styles.searchPromptBox}>
+                          Start typing above to search{' '}
+                          <strong>{deceasedRecords.length}</strong> connected deceased{' '}
+                          {deceasedRecords.length === 1 ? 'record' : 'records'} (or choose a
+                          section).
+                        </div>
+                      ) : loading ? (
+                        <div className={styles.searchPromptBox}>
+                          Loading connected Deceased Information…
+                        </div>
+                      ) : visibleMatches.length === 0 ? (
+                        <div className={styles.searchPromptBox}>
+                          No deceased records matched &quot;{deceasedSearch.trim()}&quot;. Try a
+                          different name, ID, or plot number.
+                        </div>
+                      ) : (
+                        <div className={styles.searchResultList}>
+                          {visibleMatches.map((d) => (
+                            <button
+                              key={d.id}
+                              type="button"
+                              className={styles.searchResultItem}
+                              onClick={() => selectDeceasedForManualPayment(d)}
+                            >
+                              <div className={styles.searchResultMain}>
+                                <div className={styles.searchResultTop}>
+                                  <span className={styles.searchResultName}>{d.name}</span>
+                                  <span className={styles.refBadge}>{d.refNo}</span>
+                                </div>
+                                <div className={styles.searchResultSub}>
+                                  <span>{d.graveLocation}</span>
+                                  <span>·</span>
+                                  <span className={styles.searchResultPayor}>
+                                    Payor: {d.payorName}
+                                  </span>
+                                  {d.contactNo && (
+                                    <>
+                                      <span>·</span>
+                                      <span>{d.contactNo}</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={styles.selectPillBtn}>Select</span>
+                            </button>
+                          ))}
+                          {filteredDeceasedForManual.length > visibleMatches.length && (
+                            <div className={styles.searchMoreHint}>
+                              Showing top {visibleMatches.length} of{' '}
+                              {filteredDeceasedForManual.length} matches — type more to narrow
+                              results
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
-                      <span>BALANCE DUE</span>
-                      <span>₱ {(currentReceipt.amountDue - currentReceipt.amountPaid).toFixed(2)}</span>
-                    </div>
+                    <>
+                      <div className={styles.selectedRecordCard}>
+                        <div className={styles.selectedRecordTop}>
+                          <div>
+                            <h4 className={styles.selectedRecordName}>{selectedDeceased.name}</h4>
+                            <div className={styles.selectedRecordMeta}>
+                              <span className={styles.refBadge}>{selectedDeceased.refNo}</span>
+                              <span>{selectedDeceased.graveLocation}</span>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className={`${styles.btnGhost} ${styles.btnCompact}`}
+                              onClick={() => {
+                                setSelectedDeceasedId('');
+                                setLastRecordedTxId(null);
+                              }}
+                            >
+                              Change Record
+                            </button>
+                            <Link
+                              href={`/admin/deceased-information?search=${encodeURIComponent(selectedDeceased.name)}`}
+                              className={`${styles.btnOutline} ${styles.btnCompact}`}
+                            >
+                              View →
+                            </Link>
+                          </div>
+                        </div>
+
+                        <div className={styles.selectedKvGrid}>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Linked Payor</span>
+                            <span className={`${styles.kvVal} ${styles.kvValGold}`}>
+                              {selectedDeceased.payorName}
+                            </span>
+                          </div>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Contact No.</span>
+                            <span className={styles.kvVal}>
+                              {selectedDeceased.contactNo || '—'}
+                            </span>
+                          </div>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Annual Rate</span>
+                            <span className={styles.kvVal}>
+                              ₱{selectedDeceased.annualRentalRate.toLocaleString()} / yr
+                            </span>
+                          </div>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Date of Death</span>
+                            <span className={styles.kvVal}>
+                              {formatDateDisplay(selectedDeceased.deathDate)}
+                            </span>
+                          </div>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Burial Date</span>
+                            <span className={styles.kvVal}>
+                              {formatDateDisplay(selectedDeceased.burialDate)}
+                            </span>
+                          </div>
+                          <div className={styles.kvCell}>
+                            <span className={styles.kvLabel}>Recorded Payments</span>
+                            <span className={styles.kvVal}>
+                              {selectedDeceasedTransactions.length}{' '}
+                              {selectedDeceasedTransactions.length === 1 ? 'tx' : 'txs'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {selectedDeceasedTransactions.length > 0 && (
+                          <div className={styles.recentTxMiniBox}>
+                            <div className={styles.recentTxMiniTitle}>
+                              Recent Recorded Payments ({selectedDeceasedTransactions.length})
+                            </div>
+                            <div className={styles.recentTxMiniList}>
+                              {selectedDeceasedTransactions.slice(0, 4).map((tx) => (
+                                <div key={tx.id} className={styles.recentTxMiniItem}>
+                                  <span>
+                                    <strong>{tx.coveredPeriodLabel}</strong> ·{' '}
+                                    {tx.orNo ? `OR #${tx.orNo}` : tx.refNo} ·{' '}
+                                    {formatDateDisplay(tx.datePaid)}
+                                  </span>
+                                  <span className={styles.amtPaid}>
+                                    ₱{fmtCurrency(tx.amountPaid)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Payor Linkage Controls */}
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel}>Payor for This Transaction</label>
+                        <select
+                          className={styles.formControl}
+                          value={manualPayorMode}
+                          onChange={(e) => {
+                            const mode = e.target.value as 'linked' | 'select' | 'custom';
+                            setManualPayorMode(mode);
+                            setManualErrors((prev) => ({ ...prev, payor: '' }));
+                          }}
+                        >
+                          {selectedDeceased.payorId && (
+                            <option value="linked">
+                              Use Linked Payor: {selectedDeceased.payorName}
+                            </option>
+                          )}
+                          <option value="select">Choose Existing Registered Payor</option>
+                          <option value="custom">Enter New / Walk-In Payor Name</option>
+                        </select>
+                      </div>
+
+                      {manualPayorMode === 'select' && (
+                        <div className={styles.formGroup}>
+                          <label className={styles.fieldLabel}>Registered Payor</label>
+                          <select
+                            className={styles.formControl}
+                            value={manualPayorId}
+                            onChange={(e) => setManualPayorId(e.target.value)}
+                          >
+                            <option value="">-- Select Registered Payor --</option>
+                            {payorOptions.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} {p.contactNo ? `(${p.contactNo})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {manualPayorMode === 'custom' && (
+                        <div className={styles.formGrid2}>
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>
+                              Payor Full Name<span className={styles.reqStar}>*</span>
+                            </label>
+                            <input
+                              type="text"
+                              className={`${styles.formControl} ${manualErrors.payor ? styles.inputInvalid : ''}`}
+                              value={manualPayorName}
+                              onChange={(e) => setManualPayorName(e.target.value)}
+                              placeholder="e.g. Dela Cruz, Juan"
+                            />
+                            {manualErrors.payor && (
+                              <span className={styles.fieldError}>{manualErrors.payor}</span>
+                            )}
+                          </div>
+                          <div className={styles.formGroup}>
+                            <label className={styles.fieldLabel}>Contact Number (Optional)</label>
+                            <input
+                              type="tel"
+                              className={styles.formControl}
+                              value={manualPayorContact}
+                              onChange={(e) => setManualPayorContact(e.target.value)}
+                              placeholder="09XX XXX XXXX"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
-                <div style={{ borderTop: '1px dashed #000', borderBottom: '1px dashed #000', height: '3px', margin: '16px 0 20px' }}></div>
-                <div style={{ textAlign: 'center', margin: '18px 0', fontSize: '16px', fontWeight: 'bold', fontFamily: 'Arial, sans-serif', letterSpacing: '1px' }}>THANK YOU</div>
-                <div style={{ borderTop: '1px dashed #000', margin: '20px 0 12px' }}></div>
-                <div style={{ display: 'flex', justifyContent: 'center', height: '50px', margin: '16px auto 4px', gap: '2px', width: '200px' }}>
-                  {[2,1,3,1,4,2,1,3,2,1,4,1,2,3,1,2,4,1,3,2,1,4,1,2,3,1,2,1,4,2].map((w, idx) => (
-                    <div key={idx} style={{ backgroundColor: '#000', width: `${w}px`, height: '100%' }}></div>
-                  ))}
+
+                {/* Section 2: Payment Transaction Details */}
+                <div className={styles.sectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>2</span>
+                      <div>
+                        <h4 className={styles.sectionTitle}>Payment Details</h4>
+                        <p className={styles.sectionDesc}>
+                          Enter covered year/period, amount paid, date, method, and receipt number
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={styles.modeSegment}>
+                    <button
+                      type="button"
+                      className={`${styles.modeBtn} ${manualCoverageMode === 'single' ? styles.modeBtnActive : ''}`}
+                      onClick={() => {
+                        setManualCoverageMode('single');
+                        setManualYearEnd(manualYearStart);
+                        if (selectedDeceased) {
+                          setManualAmount(String(selectedDeceased.annualRentalRate));
+                        }
+                      }}
+                    >
+                      Single Year
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.modeBtn} ${manualCoverageMode === 'multi' ? styles.modeBtnActive : ''}`}
+                      onClick={() => {
+                        setManualCoverageMode('multi');
+                        const nextEnd = Math.max(manualYearStart + 1, manualYearEnd);
+                        setManualYearEnd(nextEnd);
+                        if (selectedDeceased) {
+                          setManualAmount(
+                            String(
+                              selectedDeceased.annualRentalRate * (nextEnd - manualYearStart + 1)
+                            )
+                          );
+                        }
+                      }}
+                    >
+                      Multiple Years
+                    </button>
+                  </div>
+
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="manual-year-start">
+                        {manualCoverageMode === 'single' ? 'Covered Year' : 'Starting Year'}
+                        <span className={styles.reqStar}>*</span>
+                      </label>
+                      <input
+                        id="manual-year-start"
+                        type="number"
+                        min={1900}
+                        max={currentYear + 20}
+                        className={`${styles.formControl} ${manualErrors.period ? styles.inputInvalid : ''}`}
+                        value={manualYearStart}
+                        onChange={(e) => {
+                          const y = Number(e.target.value) || currentYear;
+                          setManualYearStart(y);
+                          if (manualCoverageMode === 'single' || manualYearEnd < y) {
+                            setManualYearEnd(y);
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {manualCoverageMode === 'multi' && (
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="manual-year-end">
+                          Ending Year<span className={styles.reqStar}>*</span>
+                        </label>
+                        <input
+                          id="manual-year-end"
+                          type="number"
+                          min={manualYearStart}
+                          max={currentYear + 20}
+                          className={`${styles.formControl} ${manualErrors.period ? styles.inputInvalid : ''}`}
+                          value={Math.max(manualYearStart, manualYearEnd)}
+                          onChange={(e) => {
+                            const endY = Number(e.target.value) || manualYearStart;
+                            setManualYearEnd(endY);
+                            if (selectedDeceased && endY >= manualYearStart) {
+                              setManualAmount(
+                                String(
+                                  selectedDeceased.annualRentalRate * (endY - manualYearStart + 1)
+                                )
+                              );
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {manualErrors.period && (
+                    <span className={styles.fieldError}>{manualErrors.period}</span>
+                  )}
+
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="manual-amount">
+                        Amount Paid (₱)<span className={styles.reqStar}>*</span>
+                      </label>
+                      <input
+                        id="manual-amount"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        className={`${styles.formControl} ${manualErrors.amount ? styles.inputInvalid : ''}`}
+                        value={manualAmount}
+                        onChange={(e) => {
+                          setManualAmount(e.target.value);
+                          setManualErrors((prev) => ({ ...prev, amount: '' }));
+                        }}
+                        placeholder="500.00"
+                      />
+                      {manualErrors.amount && (
+                        <span className={styles.fieldError}>{manualErrors.amount}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="manual-date">
+                        Payment Date<span className={styles.reqStar}>*</span>
+                      </label>
+                      <input
+                        id="manual-date"
+                        type="date"
+                        className={`${styles.formControl} ${manualErrors.date ? styles.inputInvalid : ''}`}
+                        value={manualDate}
+                        onChange={(e) => {
+                          setManualDate(e.target.value);
+                          setManualErrors((prev) => ({ ...prev, date: '' }));
+                        }}
+                      />
+                      {manualErrors.date && (
+                        <span className={styles.fieldError}>{manualErrors.date}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="manual-method">
+                        Payment Method
+                      </label>
+                      <select
+                        id="manual-method"
+                        className={styles.formControl}
+                        value={manualMethod}
+                        onChange={(e) => setManualMethod(e.target.value)}
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="GCash">GCash</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Check">Check</option>
+                      </select>
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="manual-or">
+                        Receipt / OR Number (Optional)
+                      </label>
+                      <input
+                        id="manual-or"
+                        type="text"
+                        className={styles.formControl}
+                        value={manualOrNo}
+                        onChange={(e) => setManualOrNo(e.target.value)}
+                        placeholder="e.g. OR-2026-0145"
+                      />
+                    </div>
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="manual-remarks">
+                      Remarks (Optional)
+                    </label>
+                    <input
+                      id="manual-remarks"
+                      type="text"
+                      className={styles.formControl}
+                      value={manualRemarks}
+                      onChange={(e) => setManualRemarks(e.target.value)}
+                      placeholder="Optional notes for this payment transaction…"
+                    />
+                  </div>
                 </div>
-                <div style={{ textAlign: 'center', fontSize: '10px', color: '#555555', letterSpacing: '2px' }}>{currentReceipt.ref}</div>
               </div>
-            </div>
-            <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} onClick={() => setShowReceiptModal(false)}>Close</button>
-              <button className={styles.btnGold} style={{ display: 'flex', alignItems: 'center' }} onClick={() => window.print()}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight:'8px'}}><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg> Print
-              </button>
+
+              {/* Fixed Sticky Footer */}
+              <div className={styles.modalFooter}>
+                <span className={styles.manualFooterHint}>
+                  {selectedDeceased
+                    ? `Selected: ${selectedDeceased.name} (${selectedDeceased.refNo})`
+                    : 'Search and select a deceased record above to enable recording'}
+                </span>
+                <div className={styles.modalFooterRight}>
+                  <button
+                    type="button"
+                    className={styles.btnOutline}
+                    disabled={isSavingManual}
+                    onClick={() => setShowManualModal(false)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btnGold}
+                    disabled={isSavingManual || !selectedDeceased}
+                    onClick={handleSaveManualPayment}
+                  >
+                    {isSavingManual ? 'Recording Payment…' : 'Record Payment'}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {showGenerateModal && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowGenerateModal(false); }}>
-          <div className={styles.modalContent} style={{ maxWidth: '400px' }}>
+      {/* ================================================================
+          TRANSACTION DETAILS MODAL
+         ================================================================ */}
+      {detailTx && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailTx(null);
+          }}
+        >
+          <div className={`${styles.modalContent} ${styles.modalWide}`}>
             <div className={styles.modalHeader}>
-              <h3>Generate Payment Records</h3>
-              <span className={styles.modalClose} onClick={() => setShowGenerateModal(false)}>&times;</span>
-            </div>
-            <div className={styles.modalBody}>
-              <p style={{ color: '#ccc', marginBottom: '20px', fontSize: '14px' }}>Select the year you want to generate records for:</p>
-              <div className={styles.formGroup}>
-                <label>YEAR</label>
-                <select className={styles.formControl} value={generateYear} onChange={e => setGenerateYear(e.target.value)}>
-                  <option value="all">All Years</option>
-                  {uniqueYears.map(y => (<option key={y} value={y}>{y}</option>))}
-                </select>
-              </div>
-            </div>
-            <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} onClick={() => setShowGenerateModal(false)}>Cancel</button>
-              <button className={styles.btnGold} onClick={handleGenerateReport}>Download Report</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showUpdateModal && currentUpdateRecord && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowUpdateModal(false); }}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h3>Manage Balance</h3>
-              <span className={styles.modalClose} onClick={() => setShowUpdateModal(false)}>&times;</span>
-            </div>
-            <div className={styles.modalBody}>
-              <div style={{ marginBottom: '20px', padding: '15px', backgroundColor: 'var(--admin-input-bg)', borderRadius: '8px', border: '1px solid var(--admin-input-border)' }}>
-                <p style={{ margin: '0 0 8px 0', color: 'var(--admin-text-main)', fontSize: '14px' }}><strong>Record For:</strong> {currentUpdateRecord.deceasedName}</p>
-                <p style={{ margin: '0 0 8px 0', color: 'var(--admin-text-muted)', fontSize: '14px' }}><strong>Payor:</strong> {currentUpdateRecord.payorName}</p>
-                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed var(--admin-input-border)' }}>
-                  <p style={{ margin: '0', color: '#ffb74d', fontSize: '16px', fontWeight: 'bold' }}>
-                    Current Balance: ₱{Math.max(0, currentUpdateRecord.amountDue - currentUpdateRecord.amountPaid)}
-                  </p>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Payment Transaction Details</h3>
+                <div className={styles.modalHeaderSub}>
+                  <span className={styles.refBadge}>
+                    {detailTx.orNo ? `OR #${detailTx.orNo}` : detailTx.refNo}
+                  </span>
+                  <span>{formatDateDisplay(detailTx.datePaid)}</span>
+                  {renderMethodBadge(detailTx.method)}
                 </div>
               </div>
-              <div className={styles.formRow}>
-                <div className={styles.formGroup}>
-                  <label>TOTAL AMOUNT DUE (₱)</label>
-                  <input type="number" className={styles.formControl} value={editAmountDue} onChange={e => setEditAmountDue(e.target.value)} />
-                </div>
-                <div className={styles.formGroup}>
-                  <label>TOTAL AMOUNT PAID (₱)</label>
-                  <input type="number" className={styles.formControl} value={editAmountPaid} onChange={e => setEditAmountPaid(e.target.value)} />
-                </div>
-              </div>
-              <div style={{ padding: '10px 0', color: '#888', fontSize: '14px', textAlign: 'center', fontWeight: 'bold' }}>- OR -</div>
-              <div className={styles.formGroup}>
-                <label>ADD NEW PAYMENT (₱)</label>
-                <input type="number" className={styles.formControl} value={addAmountPaid} onChange={e => setAddAmountPaid(e.target.value)} placeholder="e.g. 500" />
-                <small style={{ color: '#888', display: 'block', marginTop: '6px' }}>This will be added to the total amount paid.</small>
-              </div>
-            </div>
-            <div className={styles.modalFooter}>
               <button
                 type="button"
-                className={styles.btnDanger}
-                style={{ marginRight: 'auto' }}
-                disabled={isSubmitting}
-                onClick={() => {
-                  setShowUpdateModal(false);
-                  if (currentUpdateRecord) openDeleteModal(currentUpdateRecord);
-                }}
+                className={styles.modalClose}
+                onClick={() => setDetailTx(null)}
               >
-                🗑 Delete Record
+                ×
               </button>
-              <button className={styles.btnOutline} disabled={isSubmitting} onClick={() => setShowUpdateModal(false)}>Cancel</button>
-              <button className={styles.btnGold} disabled={isSubmitting} onClick={handleUpdatePayment}>
-                {isSubmitting ? 'SAVING...' : 'SAVE CHANGES'}
+            </div>
+
+            <div className={styles.modalBody}>
+              <div className={styles.formGrid2}>
+                <div className={styles.sectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>1</span>
+                      <h4 className={styles.sectionTitle}>Transaction Summary</h4>
+                    </div>
+                  </div>
+                  <div className={styles.kvGrid}>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Amount Paid</span>
+                      <span className={`${styles.kvVal} ${styles.kvValGreen}`}>
+                        ₱{fmtCurrency(detailTx.amountPaid)}
+                      </span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Payment Date</span>
+                      <span className={styles.kvVal}>{formatDateDisplay(detailTx.datePaid)}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Covered Year / Period</span>
+                      <span className={styles.kvVal}>{detailTx.coveredPeriodLabel}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Payment Method</span>
+                      <span className={styles.kvVal}>{detailTx.method}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Receipt / OR No.</span>
+                      <span className={styles.kvVal}>{detailTx.orNo || '—'}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Reference No.</span>
+                      <span className={styles.kvVal}>{detailTx.refNo}</span>
+                    </div>
+                    <div className={`${styles.kvCell} ${styles.kvFull}`}>
+                      <span className={styles.kvLabel}>Recorded By</span>
+                      <span className={styles.kvVal}>{detailTx.recordedBy}</span>
+                    </div>
+                    <div className={`${styles.kvCell} ${styles.kvFull}`}>
+                      <span className={styles.kvLabel}>Remarks</span>
+                      <span className={styles.kvVal}>{detailTx.remarks || '—'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.sectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>2</span>
+                      <h4 className={styles.sectionTitle}>Linked Payor &amp; Deceased</h4>
+                    </div>
+                    <Link
+                      href={`/admin/deceased-information?search=${encodeURIComponent(detailTx.deceasedName)}`}
+                      className={`${styles.btnOutline} ${styles.btnCompact}`}
+                    >
+                      Deceased Info →
+                    </Link>
+                  </div>
+                  <div className={styles.kvGrid}>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Payor Name</span>
+                      <span className={`${styles.kvVal} ${styles.kvValGold}`}>
+                        {detailTx.payorName}
+                      </span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Contact Number</span>
+                      <span className={styles.kvVal}>{detailTx.contactNo || '—'}</span>
+                    </div>
+                    <div className={`${styles.kvCell} ${styles.kvFull}`}>
+                      <span className={styles.kvLabel}>Address</span>
+                      <span className={styles.kvVal}>{detailTx.address || '—'}</span>
+                    </div>
+                    <div className={`${styles.kvCell} ${styles.kvFull}`}>
+                      <span className={styles.kvLabel}>Deceased Person</span>
+                      <span className={styles.kvVal}>{detailTx.deceasedName}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Deceased ID</span>
+                      <span className={styles.kvVal}>{detailTx.deceasedRef || '—'}</span>
+                    </div>
+                    <div className={styles.kvCell}>
+                      <span className={styles.kvLabel}>Grave / Lot</span>
+                      <span className={styles.kvVal}>{detailTx.graveLocation}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.modalFooter}>
+              <div className={styles.modalFooterGroup}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  onClick={() => {
+                    const target = detailTx;
+                    setDetailTx(null);
+                    setReceiptTx(target);
+                  }}
+                >
+                  Print Receipt
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnGhost}
+                  onClick={() => {
+                    const target = detailTx;
+                    setDetailTx(null);
+                    openEditModal(target);
+                  }}
+                >
+                  Edit Payment
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  onClick={() => {
+                    const target = detailTx;
+                    setDetailTx(null);
+                    setArchiveTx(target);
+                  }}
+                >
+                  Archive
+                </button>
+              </div>
+              <button type="button" className={styles.btnGold} onClick={() => setDetailTx(null)}>
+                Close
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Delete Payment Confirmation Modal */}
-      {showDeleteModal && recordToDelete && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget && !isSubmitting) setShowDeleteModal(false); }}>
-          <div className={styles.modalContent} style={{ maxWidth: '440px' }}>
+      {/* ================================================================
+          OFFICIAL RECEIPT PREVIEW MODAL
+         ================================================================ */}
+      {receiptTx && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setReceiptTx(null);
+          }}
+        >
+          <div className={`${styles.modalContent} ${styles.modalCompact}`}>
             <div className={styles.modalHeader}>
-              <h3 style={{ color: '#ef5350', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ef5350" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                  <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-                </svg>
-                Delete Payment Record
-              </h3>
-              <span className={styles.modalClose} onClick={() => !isSubmitting && setShowDeleteModal(false)}>&times;</span>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Official Receipt Preview</h3>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                onClick={() => setReceiptTx(null)}
+              >
+                ×
+              </button>
             </div>
             <div className={styles.modalBody}>
-              <p style={{ color: 'var(--admin-text-main)', fontSize: '0.95rem', marginBottom: '14px', lineHeight: 1.5 }}>
-                Are you sure you want to permanently delete this payment transaction?
-              </p>
-              <div style={{ padding: '14px', backgroundColor: 'var(--admin-input-bg)', border: '1px solid var(--admin-input-border)', borderRadius: '8px', fontSize: '0.85rem', lineHeight: '1.6' }}>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Reference:</strong> <span style={{ color: '#E2C97E', fontFamily: 'monospace' }}>{recordToDelete.ref}</span></div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Payor:</strong> {recordToDelete.payorName}</div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Deceased:</strong> {recordToDelete.deceasedName}</div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Amount Paid:</strong> ₱{recordToDelete.amountPaid.toLocaleString()}</div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Year:</strong> {recordToDelete.yearCovered}</div>
+              <div className={styles.receiptPaper}>
+                <div className={styles.receiptTitle}>OFFICIAL RECEIPT</div>
+                <div className={styles.receiptSub}>Municipality of Jasaan Public Cemetery</div>
+                <div className={styles.receiptDivider} />
+                <div className={styles.receiptRow}>
+                  <span>Receipt / Ref:</span>
+                  <strong>{receiptTx.orNo ? `OR #${receiptTx.orNo}` : receiptTx.refNo}</strong>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Payment Date:</span>
+                  <span>{formatDateDisplay(receiptTx.datePaid)}</span>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Covered Period:</span>
+                  <span>{receiptTx.coveredPeriodLabel}</span>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Payor:</span>
+                  <span>{receiptTx.payorName}</span>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Deceased:</span>
+                  <span>{receiptTx.deceasedName}</span>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Grave / Lot:</span>
+                  <span>{receiptTx.graveLocation}</span>
+                </div>
+                <div className={styles.receiptRow}>
+                  <span>Method:</span>
+                  <span>{receiptTx.method}</span>
+                </div>
+                <div className={styles.receiptDivider} />
+                <div className={styles.receiptRow}>
+                  <strong>AMOUNT PAID</strong>
+                  <strong>₱ {fmtCurrency(receiptTx.amountPaid)}</strong>
+                </div>
+                <div className={styles.receiptDivider} />
+                <div style={{ textAlign: 'center', fontWeight: 700 }}>THANK YOU</div>
               </div>
-              <p style={{ color: '#ef9a9a', fontSize: '0.78rem', marginTop: '12px', marginBottom: '0' }}>
-                ⚠️ This action will remove the record from your active transactions log.
-              </p>
             </div>
             <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} disabled={isSubmitting} onClick={() => setShowDeleteModal(false)}>Cancel</button>
-              <button className={styles.btnDanger} disabled={isSubmitting} onClick={confirmDeletePayment}>
-                {isSubmitting ? 'DELETING...' : '🗑 Delete Record'}
-              </button>
+              <div />
+              <div className={styles.modalFooterGroup}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  onClick={() => setReceiptTx(null)}
+                >
+                  Close
+                </button>
+                <button type="button" className={styles.btnGold} onClick={() => window.print()}>
+                  Print Receipt
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* SMS Payment Reminder Modal */}
-      {showSmsReminderModal && smsTargetPayment && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget && !isSendingSmsReminder) setShowSmsReminderModal(false); }}>
-          <div className={styles.modalContent} style={{ maxWidth: '520px' }}>
+      {/* ================================================================
+          EDIT PAYMENT TRANSACTION MODAL
+         ================================================================ */}
+      {editTx && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSavingEdit) setEditTx(null);
+          }}
+        >
+          <div className={styles.modalContent}>
             <div className={styles.modalHeader}>
-              <h3 style={{ color: '#E2C97E', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>💬</span> Send SMS Payment Reminder
-              </h3>
-              <span className={styles.modalClose} onClick={() => !isSendingSmsReminder && setShowSmsReminderModal(false)}>&times;</span>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Edit Payment Transaction</h3>
+                <div className={styles.modalHeaderSub}>
+                  <span>{editTx.deceasedName}</span>
+                  <span className={styles.refBadge}>
+                    {editTx.orNo ? `OR #${editTx.orNo}` : editTx.refNo}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={isSavingEdit}
+                onClick={() => setEditTx(null)}
+              >
+                ×
+              </button>
             </div>
             <div className={styles.modalBody}>
-              <p style={{ color: 'var(--admin-text-main)', fontSize: '0.88rem', marginBottom: '14px' }}>
-                Review and customize the payment reminder SMS before dispatching via Semaphore:
-              </p>
-              <div style={{ padding: '12px 14px', backgroundColor: 'var(--admin-input-bg)', border: '1px solid var(--admin-input-border)', borderRadius: '8px', fontSize: '0.83rem', lineHeight: '1.6', marginBottom: '14px' }}>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Recipient Payor:</strong> <span style={{ color: '#E2C97E' }}>{smsTargetPayment.payorName}</span></div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Contact Number:</strong> <code>{smsTargetPayment.contactNo}</code></div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Deceased:</strong> {smsTargetPayment.deceasedName}</div>
-                <div><strong style={{ color: 'var(--admin-text-muted)' }}>Outstanding Balance:</strong> <strong style={{ color: '#ffb74d' }}>₱{smsTargetPayment.balance.toLocaleString()}</strong></div>
+              {editError && <div className={styles.modalErrorBanner}>{editError}</div>}
+
+              <div className={styles.formGrid2}>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Amount Paid (₱)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className={styles.formControl}
+                    value={editAmount}
+                    onChange={(e) => setEditAmount(e.target.value)}
+                  />
+                </div>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Payment Date</label>
+                  <input
+                    type="date"
+                    className={styles.formControl}
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                  />
+                </div>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Payment Method</label>
+                  <select
+                    className={styles.formControl}
+                    value={editMethod}
+                    onChange={(e) => setEditMethod(e.target.value)}
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="GCash">GCash</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Check">Check</option>
+                  </select>
+                </div>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Receipt / OR No.</label>
+                  <input
+                    type="text"
+                    className={styles.formControl}
+                    value={editOrNo}
+                    onChange={(e) => setEditOrNo(e.target.value)}
+                    placeholder="e.g. OR-2026-0145"
+                  />
+                </div>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Covered Start Year</label>
+                  <input
+                    type="number"
+                    min={1900}
+                    max={currentYear + 20}
+                    className={styles.formControl}
+                    value={editYearStart}
+                    onChange={(e) => setEditYearStart(e.target.value)}
+                    placeholder="e.g. 2026"
+                  />
+                </div>
+                <div className={styles.formGroup}>
+                  <label className={styles.fieldLabel}>Covered End Year</label>
+                  <input
+                    type="number"
+                    min={1900}
+                    max={currentYear + 20}
+                    className={styles.formControl}
+                    value={editYearEnd}
+                    onChange={(e) => setEditYearEnd(e.target.value)}
+                    placeholder="e.g. 2026"
+                  />
+                </div>
               </div>
 
-              <div style={{ marginBottom: '6px', fontSize: '0.75rem', fontWeight: 600, color: '#C8A84B', textTransform: 'uppercase' }}>
-                Message Body
-              </div>
-              <textarea
-                style={{ width: '100%', minHeight: '100px', backgroundColor: 'var(--admin-input-bg)', border: '1px solid var(--admin-input-border)', borderRadius: '8px', padding: '10px 12px', color: 'var(--admin-text-main)', fontSize: '0.85rem', outline: 'none', lineHeight: 1.5, resize: 'vertical' }}
-                value={smsReminderText}
-                onChange={e => setSmsReminderText(e.target.value)}
-              />
-              <div style={{ fontSize: '0.7rem', color: '#7A7570', textAlign: 'right', marginTop: '4px' }}>
-                {smsReminderText.length} characters
+              <div className={styles.formGroup}>
+                <label className={styles.fieldLabel}>Remarks</label>
+                <input
+                  type="text"
+                  className={styles.formControl}
+                  value={editRemarks}
+                  onChange={(e) => setEditRemarks(e.target.value)}
+                />
               </div>
             </div>
             <div className={styles.modalFooter}>
-              <button className={styles.btnOutline} disabled={isSendingSmsReminder} onClick={() => setShowSmsReminderModal(false)}>Cancel</button>
-              <button className={styles.btnGold} disabled={isSendingSmsReminder || !smsReminderText.trim()} onClick={handleSendSmsReminder}>
-                {isSendingSmsReminder ? 'Sending SMS...' : 'Confirm & Send SMS'}
+              <div />
+              <div className={styles.modalFooterGroup}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  disabled={isSavingEdit}
+                  onClick={() => setEditTx(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnGold}
+                  disabled={isSavingEdit}
+                  onClick={handleSaveEditPayment}
+                >
+                  {isSavingEdit ? 'Saving…' : 'Save Changes'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================
+          ARCHIVE TRANSACTION MODAL
+         ================================================================ */}
+      {archiveTx && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isArchiving) setArchiveTx(null);
+          }}
+        >
+          <div className={`${styles.modalContent} ${styles.modalCompact}`}>
+            <div className={styles.modalHeader}>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Archive Payment Transaction</h3>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={isArchiving}
+                onClick={() => setArchiveTx(null)}
+              >
+                ×
               </button>
+            </div>
+            <div className={styles.modalBody}>
+              <p style={{ margin: 0, fontSize: '0.85rem', lineHeight: 1.55 }}>
+                Archive payment record{' '}
+                <strong>{archiveTx.orNo ? `OR #${archiveTx.orNo}` : archiveTx.refNo}</strong> (₱
+                {fmtCurrency(archiveTx.amountPaid)}) paid by <strong>{archiveTx.payorName}</strong>{' '}
+                for <strong>{archiveTx.deceasedName}</strong>? You can still review archived records
+                in the Archive module.
+              </p>
+            </div>
+            <div className={styles.modalFooter}>
+              <div />
+              <div className={styles.modalFooterGroup}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  disabled={isArchiving}
+                  onClick={() => setArchiveTx(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  disabled={isArchiving}
+                  onClick={handleConfirmArchive}
+                >
+                  {isArchiving ? 'Archiving…' : 'Confirm Archive'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
