@@ -7,6 +7,8 @@ import { LOWER_CEMETERY_MARKER_POSITIONS } from './lowerCemeteryMarkerPositions'
 import { getDefaultPlotPosition, isDefaultBluePlot, MAP_HEIGHT, MAP_WIDTH } from './mapGeometry';
 import {
   CEMETERY_LANDMARK_TYPE_LABELS,
+  CEMETERY_SECTION_GRID_CELL_HEIGHT,
+  CEMETERY_SECTION_GRID_CELL_WIDTH,
   getDefaultCemeteryRoads,
   isCemeteryMaps,
   normalizeLegacyCemeteryLandmarks,
@@ -33,6 +35,8 @@ interface MapLayoutSnapshot {
   roads?: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
   sections?: CemeterySection[];
+  sectionGridCellWidth?: number;
+  sectionGridCellHeight?: number;
   ground?: CemeteryMap['ground'];
 }
 
@@ -43,6 +47,8 @@ function createMapLayoutSnapshot(map: CemeteryMap): MapLayoutSnapshot {
     roads: map.roads,
     landmarks: map.landmarks,
     sections: map.sections,
+    sectionGridCellWidth: map.sectionGridCellWidth,
+    sectionGridCellHeight: map.sectionGridCellHeight,
     ground: map.ground,
   };
 }
@@ -72,6 +78,8 @@ function areMapLayoutsEqual(left: CemeteryMap, right: CemeteryMap): boolean {
     JSON.stringify(left.roads) === JSON.stringify(right.roads) &&
     JSON.stringify(left.landmarks) === JSON.stringify(right.landmarks) &&
     JSON.stringify(left.sections) === JSON.stringify(right.sections) &&
+    left.sectionGridCellWidth === right.sectionGridCellWidth &&
+    left.sectionGridCellHeight === right.sectionGridCellHeight &&
     JSON.stringify(left.ground) === JSON.stringify(right.ground)
   );
 }
@@ -101,6 +109,8 @@ function applyMapLayoutSnapshot(map: CemeteryMap, snapshot: MapLayoutSnapshot): 
     roads: snapshot.roads,
     landmarks: snapshot.landmarks,
     sections: snapshot.sections,
+    sectionGridCellWidth: snapshot.sectionGridCellWidth,
+    sectionGridCellHeight: snapshot.sectionGridCellHeight,
     ground: snapshot.ground,
   };
 }
@@ -110,6 +120,8 @@ const LOWER_CEMETERY: CemeteryMap = {
   name: 'Lower Cemetery',
   publicationStatus: 'published',
   roads: getDefaultCemeteryRoads(),
+  sectionGridCellWidth: CEMETERY_SECTION_GRID_CELL_WIDTH,
+  sectionGridCellHeight: CEMETERY_SECTION_GRID_CELL_HEIGHT,
   plots: Array.from({ length: LOWER_CEMETERY_MARKER_POSITIONS.length }, (_, index) => {
     const label = String(index + 1).padStart(3, '0');
     return {
@@ -894,6 +906,16 @@ export default function GraveMappingPage() {
     );
   };
 
+  const updateSectionGridCellSize = (width: number, height: number) => {
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? { ...map, sectionGridCellWidth: width, sectionGridCellHeight: height }
+          : map,
+      ),
+    );
+  };
+
   const addSection = (point: { x: number; y: number }) => {
     const sections = activeMap.sections ?? [];
     if (sections.length >= 100) return undefined;
@@ -1176,6 +1198,8 @@ export default function GraveMappingPage() {
       publicationStatus: 'creating',
       plots: [],
       roads: getDefaultCemeteryRoads(),
+      sectionGridCellWidth: CEMETERY_SECTION_GRID_CELL_WIDTH,
+      sectionGridCellHeight: CEMETERY_SECTION_GRID_CELL_HEIGHT,
     };
     setMaps(current => [...current, newMap]);
     setActiveMapId(id);
@@ -1456,6 +1480,9 @@ export default function GraveMappingPage() {
             roads={activeMap.roads ?? getDefaultCemeteryRoads()}
             landmarks={activeMap.landmarks ?? []}
             sections={activeMap.sections ?? []}
+            sectionGridCellWidth={activeMap.sectionGridCellWidth ?? CEMETERY_SECTION_GRID_CELL_WIDTH}
+            sectionGridCellHeight={activeMap.sectionGridCellHeight ?? CEMETERY_SECTION_GRID_CELL_HEIGHT}
+            onSectionGridCellSizeChange={updateSectionGridCellSize}
             groundWidth={activeMap.ground?.width ?? MAP_WIDTH}
             groundHeight={activeMap.ground?.height ?? MAP_HEIGHT}
             onResizeGround={resizeMapGround}

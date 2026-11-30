@@ -67,39 +67,49 @@
 .gridVisibilityToggle {
   position: absolute;
   z-index: 12001;
+  top: 94px;
   right: 14px;
-  bottom: 14px;
-  display: inline-flex;
-  min-height: 38px;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border: 1px solid rgba(42, 63, 48, 0.28);
-  border-radius: 9px;
-  background: rgba(250, 252, 248, 0.96);
-  box-shadow: 0 3px 12px rgba(31, 41, 25, 0.22);
-  padding: 0 11px;
-  color: #26372a;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #c8a84b;
+  border-radius: 50%;
+  background: #17130a;
+  color: #e2c97e;
   cursor: pointer;
-  font: 700 0.75rem 'Jost', Arial, sans-serif;
+  padding: 0;
+  pointer-events: auto;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.gridVisibilityToggle[aria-pressed='true'] {
+  border-color: #174e3e;
+  background: #1d5e4d;
+  color: #fff;
+}
+
+.gridVisibilityToggle:hover {
+  transform: translateY(-1px);
 }
 
 .gridVisibilityToggle svg {
-  width: 17px;
-  height: 17px;
-  flex: none;
+  width: 18px;
+  height: 18px;
   stroke: currentColor;
   stroke-width: 1.5;
 }
 
-.gridVisibilityToggle:hover {
-  border-color: rgba(42, 63, 48, 0.48);
-  background: #fff;
+.gridVisibilityToggle:focus-visible {
+  outline: 2px solid #e2c97e;
+  outline-offset: 2px;
 }
 
-.gridVisibilityToggle:focus-visible {
-  outline: 2px solid #3478d4;
-  outline-offset: 2px;
+@media (max-width: 480px) {
+  .gridVisibilityToggle {
+    top: 90px;
+    right: 10px;
+  }
 }
 
 .plotHitTarget {

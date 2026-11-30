@@ -28,6 +28,7 @@ interface Map2DViewProps {
   visiblePlotIds: Set<string>;
   focusPlotId: string | null;
   isRouteGuideVisible: boolean;
+  showSectionGridToggle: boolean;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   onSelectPlot: (plot: PublicGravePlot) => void;
@@ -226,6 +227,7 @@ export default function Map2DView({
   visiblePlotIds,
   focusPlotId,
   isRouteGuideVisible,
+  showSectionGridToggle,
   zoom,
   onZoomChange,
   onSelectPlot,
@@ -256,6 +258,8 @@ export default function Map2DView({
   const [isSectionGridVisible, setIsSectionGridVisible] = useState(false);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+  const sectionGridCellWidth = map.sectionGridCellWidth ?? CEMETERY_SECTION_GRID_CELL_WIDTH;
+  const sectionGridCellHeight = map.sectionGridCellHeight ?? CEMETERY_SECTION_GRID_CELL_HEIGHT;
   const minZoom = viewportSize.width && viewportSize.height
     ? Math.min(1, viewportSize.width / mapWidth, viewportSize.height / mapHeight)
     : MIN_ZOOM;
@@ -918,8 +922,8 @@ export default function Map2DView({
               aria-label="Cemetery sections"
             >
               {(map.sections ?? []).map((section, sectionIndex) => {
-                const columns = Math.floor(section.width / CEMETERY_SECTION_GRID_CELL_WIDTH);
-                const rows = Math.floor(section.height / CEMETERY_SECTION_GRID_CELL_HEIGHT);
+                const columns = Math.floor(section.width / sectionGridCellWidth);
+                const rows = Math.floor(section.height / sectionGridCellHeight);
                 return (
                   <div
                     key={section.id}
@@ -942,8 +946,8 @@ export default function Map2DView({
                         role="group"
                         aria-label={`${section.name} grid`}
                         style={{
-                          width: `${(columns * CEMETERY_SECTION_GRID_CELL_WIDTH / section.width) * 100}%`,
-                          height: `${(rows * CEMETERY_SECTION_GRID_CELL_HEIGHT / section.height) * 100}%`,
+                          width: `${(columns * sectionGridCellWidth / section.width) * 100}%`,
+                          height: `${(rows * sectionGridCellHeight / section.height) * 100}%`,
                           gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                           gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
                         }}
@@ -1042,22 +1046,23 @@ export default function Map2DView({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          className={styles.gridVisibilityToggle}
-          data-map-control="true"
-          aria-pressed={isSectionGridVisible}
-          aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
-          title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={() => setIsSectionGridVisible(current => !current)}
-        >
-          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-            <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
-            <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
-          </svg>
-          <span>{isSectionGridVisible ? 'Hide grid' : 'Show grid'}</span>
-        </button>
+        {showSectionGridToggle && (
+          <button
+            type="button"
+            className={styles.gridVisibilityToggle}
+            data-map-control="true"
+            aria-pressed={isSectionGridVisible}
+            aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+            title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={() => setIsSectionGridVisible(current => !current)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+              <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
+              <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
+            </svg>
+          </button>
+        )}
         {isRouteGuideVisible && (
           <section
             className={styles.routeGuide}

@@ -456,6 +456,7 @@ export default function MappingPage() {
                 visiblePlotIds={visiblePlotIds}
                 focusPlotId={sharedLocationPlotId}
                 isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen}
+                showSectionGridToggle={!isDetailsOpen}
                 zoom={zoom}
                 onZoomChange={setZoom}
                 onSelectPlot={selectPlot}

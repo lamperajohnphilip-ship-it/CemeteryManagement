@@ -17,8 +17,8 @@ import type {
   GravePlotStatus,
 } from '../../../../lib/cemetery-map';
 import {
-  CEMETERY_SECTION_GRID_CELL_HEIGHT,
-  CEMETERY_SECTION_GRID_CELL_WIDTH,
+  CEMETERY_SECTION_GRID_CELL_MAX_SIZE,
+  CEMETERY_SECTION_GRID_CELL_MIN_SIZE,
   CEMETERY_SECTION_GRID_COLUMNS,
   CEMETERY_LANDMARK_TYPES,
   CEMETERY_LANDMARK_TYPE_LABELS,
@@ -141,6 +141,9 @@ interface CemeteryVectorMapProps {
   onRoadsChange: (roads: CemeteryRoad[]) => void;
   onLandmarksChange: (landmarks: CemeteryLandmark[]) => void;
   onSectionsChange: (sections: CemeterySection[]) => void;
+  sectionGridCellWidth: number;
+  sectionGridCellHeight: number;
+  onSectionGridCellSizeChange: (width: number, height: number) => void;
   onReorderRoad: (roadId: string, direction: 'front' | 'back') => void;
   onAddRoad: (
     start: { x: number; y: number },
@@ -278,6 +281,9 @@ export default function CemeteryVectorMap({
   onRoadsChange,
   onLandmarksChange,
   onSectionsChange,
+  sectionGridCellWidth,
+  sectionGridCellHeight,
+  onSectionGridCellSizeChange,
   onReorderRoad,
   onAddRoad,
   onAddLandmark,
@@ -372,6 +378,9 @@ export default function CemeteryVectorMap({
     height: mapHeight,
   });
   const [isSectionGridVisible, setIsSectionGridVisible] = useState(false);
+  const [gridCellWidthDraft, setGridCellWidthDraft] = useState(String(sectionGridCellWidth));
+  const [gridCellHeightDraft, setGridCellHeightDraft] = useState(String(sectionGridCellHeight));
+  const [gridCellSizeError, setGridCellSizeError] = useState('');
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -758,10 +767,10 @@ export default function CemeteryVectorMap({
   const selectedGridRow = selectedGridCoordinates?.[0];
   const selectedGridColumn = selectedGridCoordinates?.[1];
   const selectedGridColumns = selectedSection
-    ? Math.floor(selectedSection.width / CEMETERY_SECTION_GRID_CELL_WIDTH)
+    ? Math.floor(selectedSection.width / sectionGridCellWidth)
     : 0;
   const selectedGridRows = selectedSection
-    ? Math.floor(selectedSection.height / CEMETERY_SECTION_GRID_CELL_HEIGHT)
+    ? Math.floor(selectedSection.height / sectionGridCellHeight)
     : 0;
   const selectedGridLabel =
     selectedSection &&
@@ -784,6 +793,38 @@ export default function CemeteryVectorMap({
   useEffect(() => {
     setSectionNameDraft(selectedSection?.name ?? '');
   }, [selectedSection?.id, selectedSection?.name]);
+  useEffect(() => {
+    setGridCellWidthDraft(String(sectionGridCellWidth));
+    setGridCellHeightDraft(String(sectionGridCellHeight));
+    setGridCellSizeError('');
+  }, [sectionGridCellHeight, sectionGridCellWidth]);
+  useEffect(() => {
+    if (!isEditing) setIsSectionGridVisible(false);
+  }, [isEditing]);
+
+  const commitGridCellSize = () => {
+    const width = Number(gridCellWidthDraft);
+    const height = Number(gridCellHeightDraft);
+    if (
+      !Number.isInteger(width) ||
+      width < CEMETERY_SECTION_GRID_CELL_MIN_SIZE ||
+      width > CEMETERY_SECTION_GRID_CELL_MAX_SIZE ||
+      !Number.isInteger(height) ||
+      height < CEMETERY_SECTION_GRID_CELL_MIN_SIZE ||
+      height > CEMETERY_SECTION_GRID_CELL_MAX_SIZE
+    ) {
+      setGridCellWidthDraft(String(sectionGridCellWidth));
+      setGridCellHeightDraft(String(sectionGridCellHeight));
+      setGridCellSizeError(
+        `Enter whole numbers from ${CEMETERY_SECTION_GRID_CELL_MIN_SIZE} to ${CEMETERY_SECTION_GRID_CELL_MAX_SIZE}.`,
+      );
+      return;
+    }
+    setGridCellSizeError('');
+    if (width !== sectionGridCellWidth || height !== sectionGridCellHeight) {
+      onSectionGridCellSizeChange(width, height);
+    }
+  };
   useEffect(() => {
     setGridLabelDraft(selectedGridLabel);
   }, [selectedGridLabel, selectedGridCellKey, selectedSection?.id]);
@@ -1742,10 +1783,10 @@ export default function CemeteryVectorMap({
               {displayedSections.map(section => {
                 const sectionIndex = sections.findIndex(current => current.id === section.id);
                 const gridColumns = Math.floor(
-                  section.width / CEMETERY_SECTION_GRID_CELL_WIDTH,
+                  section.width / sectionGridCellWidth,
                 );
                 const gridRows = Math.floor(
-                  section.height / CEMETERY_SECTION_GRID_CELL_HEIGHT,
+                  section.height / sectionGridCellHeight,
                 );
                 return (
                   <div
@@ -1781,10 +1822,10 @@ export default function CemeteryVectorMap({
                         role="group"
                         aria-label={`${section.name} grid`}
                         style={{
-                          width: `${gridColumns * CEMETERY_SECTION_GRID_CELL_WIDTH * scaleX}px`,
-                          height: `${gridRows * CEMETERY_SECTION_GRID_CELL_HEIGHT * scaleY}px`,
-                          gridTemplateColumns: `repeat(${gridColumns}, ${CEMETERY_SECTION_GRID_CELL_WIDTH * scaleX}px)`,
-                          gridTemplateRows: `repeat(${gridRows}, ${CEMETERY_SECTION_GRID_CELL_HEIGHT * scaleY}px)`,
+                          width: `${gridColumns * sectionGridCellWidth * scaleX}px`,
+                          height: `${gridRows * sectionGridCellHeight * scaleY}px`,
+                          gridTemplateColumns: `repeat(${gridColumns}, ${sectionGridCellWidth * scaleX}px)`,
+                          gridTemplateRows: `repeat(${gridRows}, ${sectionGridCellHeight * scaleY}px)`,
                         }}
                       >
                         {Array.from({ length: gridColumns * gridRows }, (_, index) => {
@@ -2384,6 +2425,19 @@ export default function CemeteryVectorMap({
                   </button>
                   <button
                     type="button"
+                    className={`${styles.iconTool} ${isSectionGridVisible ? styles.iconToolActive : ''}`}
+                    onClick={() => setIsSectionGridVisible(current => !current)}
+                    aria-pressed={isSectionGridVisible}
+                    aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+                    title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <rect x="3" y="3" width="18" height="18" />
+                      <path d="M9 3v18m6-18v18M3 9h18M3 15h18" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
                     className={`${styles.iconTool} ${isAddingPlot ? styles.iconToolActive : ''}`}
                     onClick={() => {
                       setIsResizingPlot(false);
@@ -2451,6 +2505,49 @@ export default function CemeteryVectorMap({
                       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>
                     </button>
                   </div>
+                </div>
+                <div className={`${styles.toolInspector} ${styles.gridCellSizeInspector}`} role="group" aria-label="Section grid cell size">
+                  <span className={styles.toolInspectorLabel}>GRID CELL SIZE</span>
+                  <label>
+                    <span>Width</span>
+                    <input
+                      type="number"
+                      min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
+                      max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
+                      step="1"
+                      value={gridCellWidthDraft}
+                      aria-label="Grid cell width in map units"
+                      onChange={event => {
+                        setGridCellWidthDraft(event.currentTarget.value);
+                        setGridCellSizeError('');
+                      }}
+                      onBlur={commitGridCellSize}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>Height</span>
+                    <input
+                      type="number"
+                      min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
+                      max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
+                      step="1"
+                      value={gridCellHeightDraft}
+                      aria-label="Grid cell height in map units"
+                      onChange={event => {
+                        setGridCellHeightDraft(event.currentTarget.value);
+                        setGridCellSizeError('');
+                      }}
+                      onBlur={commitGridCellSize}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                      }}
+                    />
+                  </label>
+                  <span className={styles.inspectorHint}>Map units · {CEMETERY_SECTION_GRID_CELL_MIN_SIZE}–{CEMETERY_SECTION_GRID_CELL_MAX_SIZE}</span>
+                  {gridCellSizeError && <span role="alert" className={styles.gridCellSizeError}>{gridCellSizeError}</span>}
                 </div>
                 {isAddingLandmark && (
                   <div className={`${styles.toolInspector} ${styles.landmarkInspector}`}>
@@ -2752,20 +2849,6 @@ export default function CemeteryVectorMap({
         )}
 
         <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
-          <button
-            type="button"
-            className={`${styles.controlButton} ${styles.gridVisibilityButton}`}
-            onClick={() => setIsSectionGridVisible(current => !current)}
-            aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
-            aria-pressed={isSectionGridVisible}
-            title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-              <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
-              <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
-            </svg>
-            <span>{isSectionGridVisible ? 'Hide grid' : 'Show grid'}</span>
-          </button>
           <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in">
             +
           </button>

@@ -85,6 +85,8 @@ export const CEMETERY_SECTION_GRID_ROWS = 4;
 export const CEMETERY_SECTION_GRID_COLUMNS = 4;
 export const CEMETERY_SECTION_GRID_CELL_WIDTH = 35;
 export const CEMETERY_SECTION_GRID_CELL_HEIGHT = 55;
+export const CEMETERY_SECTION_GRID_CELL_MIN_SIZE = 35;
+export const CEMETERY_SECTION_GRID_CELL_MAX_SIZE = 120;
 
 export function getDefaultSectionGridLabels(
   sectionIndex: number,
@@ -195,6 +197,8 @@ export interface CemeteryMap {
   roads?: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
   sections?: CemeterySection[];
+  sectionGridCellWidth?: number;
+  sectionGridCellHeight?: number;
   ground?: {
     width: number;
     height: number;
@@ -229,7 +233,18 @@ export interface PublicCemeteryMap {
   roads: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
   sections?: CemeterySection[];
+  sectionGridCellWidth?: number;
+  sectionGridCellHeight?: number;
   ground?: CemeteryMap['ground'];
+}
+
+function isValidGridCellSize(value: unknown): boolean {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= CEMETERY_SECTION_GRID_CELL_MIN_SIZE &&
+    value <= CEMETERY_SECTION_GRID_CELL_MAX_SIZE
+  );
 }
 
 function isGravePerson(value: unknown): value is GravePerson {
@@ -349,12 +364,12 @@ function isCemeterySection(value: unknown): value is CemeterySection {
     }
     if (!labels || typeof labels !== 'object') return false;
     const entries = Object.entries(labels);
-    return entries.length <= 10000 && entries.every(([key, label]) => {
+    return entries.length <= 14400 && entries.every(([key, label]) => {
       const coordinates = /^(\d{1,3}):(\d{1,3})$/.exec(key);
       return Boolean(
         coordinates &&
         Number(coordinates[1]) < 120 &&
-        Number(coordinates[2]) < 75 &&
+        Number(coordinates[2]) < 120 &&
         isLabel(label),
       );
     });
@@ -421,6 +436,10 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
           (Array.isArray(map.sections) &&
             map.sections.length <= 100 &&
             map.sections.every(isCemeterySection))) &&
+        (map.sectionGridCellWidth === undefined ||
+          isValidGridCellSize(map.sectionGridCellWidth)) &&
+        (map.sectionGridCellHeight === undefined ||
+          isValidGridCellSize(map.sectionGridCellHeight)) &&
         Array.isArray(map.plots) &&
         map.plots.every(
           (plot: Omit<GravePlot, 'people'> & { people?: unknown }) =>
@@ -489,6 +508,10 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
           (Array.isArray(map.sections) &&
             map.sections.length <= 100 &&
             map.sections.every(isCemeterySection))) &&
+        (map.sectionGridCellWidth === undefined ||
+          isValidGridCellSize(map.sectionGridCellWidth)) &&
+        (map.sectionGridCellHeight === undefined ||
+          isValidGridCellSize(map.sectionGridCellHeight)) &&
         Array.isArray(map.plots) &&
         map.plots.length <= 10000 &&
         map.plots.every(
