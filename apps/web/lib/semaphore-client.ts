@@ -1,0 +1,601 @@
+/**
+ * Server-side Semaphore SMS API v4 Client
+ *
+ * Centralizes configuration, authentication, timeouts, error sanitization,
+ * rate-limit handling, and official Semaphore API v4 endpoint calls.
+ *
+ * Official Endpoints:
+ * - GET  {API_BASE_URL}/account?apikey={API_KEY}
+ * - POST {API_BASE_URL}/messages
+ * - GET  {API_BASE_URL}/messages/{message_id}?apikey={API_KEY}
+ */
+
+const DEFAULT_SEMAPHORE_BASE_URL = 'https://api.semaphore.co/api/v4';
+const DEFAULT_TIMEOUT_MS = 15000;
+
+export interface SemaphoreConfig {
+  baseUrl: string;
+  apiKey: string;
+  apiSecret: string;
+  senderName: string;
+  isConfigured: boolean;
+}
+
+export interface SemaphoreAccountResponse {
+  account_id: number;
+  account_name: string;
+  status: string;
+  credit_balance: number;
+}
+
+export interface SemaphoreMessageItem {
+  message_id?: number | string;
+  user_id?: number;
+  user?: string;
+  account_id?: number;
+  account?: string;
+  recipient?: string;
+  message?: string;
+  sender_name?: string;
+  network?: string;
+  status?: string;
+  type?: string;
+  source?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SemaphoreSenderNameItem {
+  name: string;
+  status: string;
+  created?: string;
+}
+
+const SENDER_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedSenderNames: { fetchedAt: number; items: SemaphoreSenderNameItem[] } | null = null;
+
+function cleanEnvValue(val?: string | null): string {
+  if (!val) return '';
+  return val.trim().replace(/^["']|["']$/g, '');
+}
+
+/**
+ * Loads Semaphore API configuration strictly from server environment variables.
+ * Never embeds hardcoded API keys in source files.
+ */
+export function getSemaphoreConfig(): SemaphoreConfig {
+  const rawBase = cleanEnvValue(process.env.API_BASE_URL) || DEFAULT_SEMAPHORE_BASE_URL;
+  const baseUrl = rawBase.replace(/\/+$/, '');
+  const apiKey =
+    cleanEnvValue(process.env.API_KEY) ||
+    cleanEnvValue(process.env.SEMAPHORE_API_KEY) ||
+    cleanEnvValue(process.env.SEMAPHORE);
+  const apiSecret = cleanEnvValue(process.env.API_SECRET);
+  const senderName = cleanEnvValue(process.env.SEMAPHORE_SENDER_NAME) || 'EternalRest';
+
+  const lower = apiKey.toLowerCase();
+  const isPlaceholder =
+    !apiKey ||
+    lower === 'your_semaphore_api_key_here' ||
+    lower === 'your_new_semaphore_api_key' ||
+    lower === 'your_api_key_here';
+
+  return {
+    baseUrl,
+    apiKey,
+    apiSecret,
+    senderName,
+    isConfigured: !isPlaceholder,
+  };
+}
+
+/**
+ * Ensures private API credentials are never leaked in error messages or logs.
+ */
+function sanitizeErrorText(text: string, apiKey: string): string {
+  if (!text) return 'Unknown gateway error.';
+  let safe = text;
+  if (apiKey) {
+    safe = safe.split(apiKey).join('[REDACTED]');
+  }
+  return safe.replace(/apikey=[^&\s]+/gi, 'apikey=[REDACTED]');
+}
+
+function normalizeStatus(raw?: string | null): string {
+  if (!raw) return 'Queued';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Queued';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
+function extractRawErrorMessage(data: any): string {
+  if (typeof data === 'string') {
+    const trimmed = data.trim();
+    // Avoid dumping full HTML error pages
+    if (trimmed && !trimmed.startsWith('<!') && !trimmed.startsWith('<html')) {
+      return trimmed.slice(0, 300);
+    }
+    return '';
+  }
+  if (Array.isArray(data?.message)) {
+    return data.message.join(', ');
+  }
+  if (typeof data?.message === 'string') {
+    return data.message;
+  }
+  if (typeof data?.error === 'string') {
+    return data.error;
+  }
+  if (data && typeof data === 'object') {
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(data)) {
+      if (Array.isArray(v) && v.length > 0) {
+        parts.push(`${k}: ${v.join(', ')}`);
+      } else if (typeof v === 'string' && v.trim()) {
+        parts.push(`${k}: ${v.trim()}`);
+      }
+    }
+    if (parts.length > 0) return parts.join('; ');
+  }
+  return '';
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseGatewayError(status: number, data: any, apiKey: string): string {
+  if (status === 401 || status === 403) {
+    return 'Semaphore API authentication failed. Please verify API_KEY / SEMAPHORE_API_KEY in environment variables.';
+  }
+  if (status === 429) {
+    return 'Semaphore API rate limit reached. Please wait a moment and try again.';
+  }
+
+  const detail = extractRawErrorMessage(data);
+
+  if (status >= 500) {
+    const suffix = detail ? ` (${detail})` : '';
+    return `Semaphore SMS gateway returned HTTP ${status}${suffix}. Please verify your approved Sender Name (SEMAPHORE_SENDER_NAME) is Active on semaphore.co or try again shortly.`;
+  }
+
+  const rawMsg = detail || `Semaphore rejected the SMS request (HTTP ${status}).`;
+  return sanitizeErrorText(rawMsg, apiKey);
+}
+
+/**
+ * GET /account/sendernames — Retrieves registered sender names and their approval status.
+ * Cached briefly in memory to avoid unnecessary extra calls on every dispatch.
+ */
+export async function fetchSemaphoreSenderNames(forceRefresh: boolean = false): Promise<{
+  success: boolean;
+  configured: boolean;
+  senderNames: SemaphoreSenderNameItem[];
+  activeSenderNames: string[];
+  error?: string;
+}> {
+  const cfg = getSemaphoreConfig();
+  if (!cfg.isConfigured) {
+    return {
+      success: false,
+      configured: false,
+      senderNames: [],
+      activeSenderNames: [],
+      error: 'API_KEY / SEMAPHORE_API_KEY is not configured.',
+    };
+  }
+
+  if (
+    !forceRefresh &&
+    cachedSenderNames &&
+    Date.now() - cachedSenderNames.fetchedAt < SENDER_CACHE_TTL_MS
+  ) {
+    const active = cachedSenderNames.items
+      .filter((s) => (s.status || '').toLowerCase() === 'active')
+      .map((s) => s.name);
+    return {
+      success: true,
+      configured: true,
+      senderNames: cachedSenderNames.items,
+      activeSenderNames: active,
+    };
+  }
+
+  try {
+    const url = `${cfg.baseUrl}/account/sendernames?apikey=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    const rawText = await res.text();
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = rawText;
+    }
+
+    if (!res.ok || !Array.isArray(parsed)) {
+      return {
+        success: false,
+        configured: true,
+        senderNames: [],
+        activeSenderNames: [],
+        error: parseGatewayError(res.status, parsed, cfg.apiKey),
+      };
+    }
+
+    const items: SemaphoreSenderNameItem[] = parsed
+      .filter((item) => item && typeof item.name === 'string')
+      .map((item) => ({
+        name: String(item.name).trim(),
+        status: String(item.status || '').trim(),
+        created: item.created ? String(item.created) : undefined,
+      }));
+
+    cachedSenderNames = { fetchedAt: Date.now(), items };
+    const activeSenderNames = items
+      .filter((s) => s.status.toLowerCase() === 'active')
+      .map((s) => s.name);
+
+    return {
+      success: true,
+      configured: true,
+      senderNames: items,
+      activeSenderNames,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      configured: true,
+      senderNames: [],
+      activeSenderNames: [],
+      error: sanitizeErrorText(err?.message || 'Could not fetch Semaphore sender names.', cfg.apiKey),
+    };
+  }
+}
+
+/**
+ * GET /account — Verifies connectivity and retrieves account status, credit balance, and active sender names.
+ */
+export async function fetchSemaphoreAccount(): Promise<{
+  success: boolean;
+  configured: boolean;
+  httpStatus?: number;
+  senderName?: string;
+  activeSenderNames?: string[];
+  senderNameWarning?: string;
+  account?: SemaphoreAccountResponse;
+  error?: string;
+}> {
+  const cfg = getSemaphoreConfig();
+  if (!cfg.isConfigured) {
+    return {
+      success: false,
+      configured: false,
+      error: 'API_KEY / SEMAPHORE_API_KEY is not configured in server environment variables.',
+    };
+  }
+
+  try {
+    const url = `${cfg.baseUrl}/account?apikey=${encodeURIComponent(cfg.apiKey)}`;
+    const [res, sendersRes] = await Promise.all([
+      fetchWithTimeout(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      }),
+      fetchSemaphoreSenderNames().catch(() => ({
+        success: false,
+        configured: true,
+        senderNames: [] as SemaphoreSenderNameItem[],
+        activeSenderNames: [] as string[],
+      })),
+    ]);
+
+    const rawText = await res.text();
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = rawText;
+    }
+
+    if (!res.ok) {
+      return {
+        success: false,
+        configured: true,
+        httpStatus: res.status,
+        error: parseGatewayError(res.status, parsed, cfg.apiKey),
+      };
+    }
+
+    const activeSenderNames = sendersRes.activeSenderNames || [];
+    let senderNameWarning: string | undefined;
+    if (
+      activeSenderNames.length > 0 &&
+      !activeSenderNames.some((s) => s.toLowerCase() === cfg.senderName.toLowerCase())
+    ) {
+      senderNameWarning = `Configured sender name "${cfg.senderName}" is not listed as Active on Semaphore. Active sender name(s): ${activeSenderNames.join(', ')}.`;
+    }
+
+    return {
+      success: true,
+      configured: true,
+      httpStatus: res.status,
+      senderName: cfg.senderName,
+      activeSenderNames,
+      senderNameWarning,
+      account: parsed as SemaphoreAccountResponse,
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      success: false,
+      configured: true,
+      error: isTimeout
+        ? 'Connection to Semaphore API timed out after 15 seconds.'
+        : sanitizeErrorText(err?.message || 'Network error reaching Semaphore API.', cfg.apiKey),
+    };
+  }
+}
+
+async function dispatchSingleSemaphorePost(
+  cfg: SemaphoreConfig,
+  number: string,
+  message: string,
+  senderName: string
+): Promise<{
+  ok: boolean;
+  httpStatus: number;
+  parsed: any;
+}> {
+  const formBody = new URLSearchParams();
+  formBody.set('apikey', cfg.apiKey);
+  formBody.set('number', number);
+  formBody.set('message', message);
+  if (senderName) {
+    formBody.set('sendername', senderName);
+  }
+
+  const res = await fetchWithTimeout(`${cfg.baseUrl}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: formBody.toString(),
+  });
+
+  const rawText = await res.text();
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    parsed = rawText;
+  }
+
+  return { ok: res.ok, httpStatus: res.status, parsed };
+}
+
+/**
+ * POST /messages — Sends a single SMS message via Semaphore API v4.
+ *
+ * Includes resilient sender-name recovery: if a stale or unapproved sender name
+ * (such as default "SEMAPHORE") is rejected, checks the account's Active sender
+ * names via /account/sendernames and retries once with an Active sender name.
+ * Never reports Failed or Refunded provider responses as success.
+ */
+export async function sendSemaphoreMessage(params: {
+  number: string;
+  message: string;
+  senderName?: string;
+}): Promise<{
+  success: boolean;
+  configured: boolean;
+  httpStatus?: number;
+  messageId?: string | null;
+  status?: string;
+  senderName?: string;
+  network?: string | null;
+  providerRecipient?: string | null;
+  raw?: SemaphoreMessageItem[];
+  error?: string;
+}> {
+  const cfg = getSemaphoreConfig();
+  if (!cfg.isConfigured) {
+    return {
+      success: false,
+      configured: false,
+      senderName: cfg.senderName,
+      error: 'API_KEY / SEMAPHORE_API_KEY is not configured in server environment variables.',
+    };
+  }
+
+  let chosenSender = cleanEnvValue(params.senderName) || cfg.senderName;
+
+  try {
+    let attempt = await dispatchSingleSemaphorePost(cfg, params.number, params.message, chosenSender);
+
+    // Semaphore returns HTTP 200 with a JSON object (non-array) for validation errors like invalid sendername,
+    // or HTTP 400/422/500 for gateway rejections. If the request did not return an accepted message array,
+    // verify whether sender name is unapproved and retry once with an Active sender name.
+    const isRejectedOrNonArray = !attempt.ok || !Array.isArray(attempt.parsed);
+    const rawDetailLower = extractRawErrorMessage(attempt.parsed).toLowerCase();
+    const shouldCheckSenderFallback =
+      isRejectedOrNonArray &&
+      (attempt.httpStatus === 400 ||
+        attempt.httpStatus === 422 ||
+        attempt.httpStatus >= 500 ||
+        rawDetailLower.includes('sender'));
+
+    if (shouldCheckSenderFallback) {
+      const sendersRes = await fetchSemaphoreSenderNames(true).catch(() => null);
+      const activeNames = sendersRes?.activeSenderNames || [];
+      const exactActiveMatch = activeNames.find(
+        (name) => name.toLowerCase() === chosenSender.toLowerCase()
+      );
+      if (activeNames.length > 0 && !exactActiveMatch) {
+        const fallbackSender = activeNames[0]!;
+        console.warn(
+          `[Semaphore SMS] Sender name "${chosenSender}" rejected (HTTP ${attempt.httpStatus}). Retrying with active sender name "${fallbackSender}".`
+        );
+        chosenSender = fallbackSender;
+        attempt = await dispatchSingleSemaphorePost(cfg, params.number, params.message, chosenSender);
+      }
+    }
+
+    if (attempt.ok && Array.isArray(attempt.parsed)) {
+      if (attempt.parsed.length === 0) {
+        return {
+          success: false,
+          configured: true,
+          httpStatus: attempt.httpStatus,
+          senderName: chosenSender,
+          error: `Semaphore did not accept the recipient number (${params.number}). Verify it is an active 11-digit Philippine mobile number.`,
+        };
+      }
+
+      const first = attempt.parsed[0] as SemaphoreMessageItem;
+      const normalizedStatus = normalizeStatus(first.status);
+      const messageId =
+        first.message_id !== undefined && first.message_id !== null
+          ? String(first.message_id)
+          : null;
+      const finalSender = first.sender_name || chosenSender;
+
+      // Never report carrier-rejected / refunded messages as success
+      if (normalizedStatus === 'Failed' || normalizedStatus === 'Refunded') {
+        return {
+          success: false,
+          configured: true,
+          httpStatus: attempt.httpStatus,
+          messageId,
+          status: normalizedStatus,
+          senderName: finalSender,
+          network: first.network || null,
+          providerRecipient: first.recipient || null,
+          raw: attempt.parsed,
+          error:
+            normalizedStatus === 'Refunded'
+              ? 'Carrier could not deliver the SMS and Semaphore refunded the credit. Verify the recipient number is active.'
+              : 'Semaphore marked this SMS as Failed immediately upon submission.',
+        };
+      }
+
+      return {
+        success: true,
+        configured: true,
+        httpStatus: attempt.httpStatus,
+        messageId,
+        status: normalizedStatus,
+        senderName: finalSender,
+        network: first.network || null,
+        providerRecipient: first.recipient || null,
+        raw: attempt.parsed,
+      };
+    }
+
+    return {
+      success: false,
+      configured: true,
+      httpStatus: attempt.httpStatus,
+      senderName: chosenSender,
+      error: parseGatewayError(attempt.httpStatus, attempt.parsed, cfg.apiKey),
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      success: false,
+      configured: true,
+      senderName: chosenSender,
+      error: isTimeout
+        ? 'SMS request timed out while contacting Semaphore gateway.'
+        : sanitizeErrorText(err?.message || 'Network error sending SMS via Semaphore.', cfg.apiKey),
+    };
+  }
+}
+
+/**
+ * GET /messages/{id} — Retrieves real-time delivery status for a previously sent message.
+ */
+export async function fetchSemaphoreMessageStatus(messageId: string): Promise<{
+  success: boolean;
+  configured: boolean;
+  status?: string;
+  item?: SemaphoreMessageItem;
+  error?: string;
+}> {
+  const cfg = getSemaphoreConfig();
+  if (!cfg.isConfigured) {
+    return {
+      success: false,
+      configured: false,
+      error: 'API_KEY / SEMAPHORE_API_KEY is not configured.',
+    };
+  }
+
+  const cleanId = messageId.trim();
+  if (!cleanId) {
+    return { success: false, configured: true, error: 'Message ID is required.' };
+  }
+
+  try {
+    const url = `${cfg.baseUrl}/messages/${encodeURIComponent(cleanId)}?apikey=${encodeURIComponent(cfg.apiKey)}`;
+    const res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    const rawText = await res.text();
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = rawText;
+    }
+
+    if (!res.ok) {
+      return {
+        success: false,
+        configured: true,
+        error: parseGatewayError(res.status, parsed, cfg.apiKey),
+      };
+    }
+
+    const item: SemaphoreMessageItem | undefined = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!item) {
+      return { success: false, configured: true, error: 'Message record not found on Semaphore.' };
+    }
+
+    return {
+      success: true,
+      configured: true,
+      status: normalizeStatus(item.status),
+      item,
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      success: false,
+      configured: true,
+      error: isTimeout
+        ? 'Timed out while checking message status on Semaphore.'
+        : sanitizeErrorText(err?.message || 'Failed to check message status.', cfg.apiKey),
+    };
+  }
+}

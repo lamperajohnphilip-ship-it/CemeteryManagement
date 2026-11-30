@@ -1,27 +1,17 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { submitInquiry } from '../../actions/inquiry';
 import { sendEmailOtp, verifyEmailOtp } from '../../actions/otp';
-import { getBookedSchedules, type BookedScheduleItem } from '../../actions/schedule';
+import { isValidPhilippineNumber, normalizePhilippineNumber } from '../../../lib/sms-utils';
 import styles from './page.module.css';
-
-const ALL_TIME_SLOTS = [
-  '8:00 AM \u2013 9:00 AM',
-  '9:00 AM \u2013 10:00 AM',
-  '10:00 AM \u2013 11:00 AM',
-  '11:00 AM \u2013 12:00 PM',
-  '1:00 PM \u2013 2:00 PM',
-  '2:00 PM \u2013 3:00 PM',
-  '3:00 PM \u2013 4:00 PM',
-  '4:00 PM \u2013 5:00 PM',
-];
 
 export default function InquiryPage() {
   const [step, setStep] = useState(1);
   const totalSteps = 3;
-  const stepLabels = ['Personal Information', 'Inquiry Details', 'Review & Confirm'];
+  const stepLabels = ['Personal Info', 'Inquiry Details', 'Review & Confirm'];
+  const formTopRef = useRef<HTMLDivElement>(null);
 
   const [formData, setFormData] = useState({
     firstName: '',
@@ -34,22 +24,34 @@ export default function InquiryPage() {
     reason: '',
     deceased: '',
     plot: '',
-    preferredDate: '',
-    preferredTime: '',
     notes: ''
   });
 
   const [errors, setErrors] = useState<Record<string, boolean | string>>({});
-
-  // Schedule availability state
-  const [bookedSlots, setBookedSlots] = useState<BookedScheduleItem[]>([]);
-  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [refNum, setRefNum] = useState('');
 
-  // Email OTP Verification States
+  // Death Certificate submission states
+  const [deathCertMethod, setDeathCertMethod] = useState<'UPLOAD' | 'PHYSICAL' | ''>('');
+  const [uploadedFile, setUploadedFile] = useState<{
+    name: string;
+    url: string;
+    mime: string;
+    size?: number;
+  } | null>(null);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [physicalAgreed, setPhysicalAgreed] = useState(false);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Email OTP & Google OAuth Verification States
   const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [verifiedMethod, setVerifiedMethod] = useState<'google_oauth' | 'gmail_otp' | null>(null);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [isRedirectingGoogle, setIsRedirectingGoogle] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [isSendingOtp, setIsSendingOtp] = useState(false);
@@ -91,96 +93,168 @@ export default function InquiryPage() {
     return () => clearInterval(interval);
   }, [resendCooldown]);
 
-  useEffect(() => {
-    const today = new Date().toISOString().split('T')[0] || '';
-    const dateInput = document.getElementById('f-date') as HTMLInputElement;
-    if (dateInput) dateInput.min = today;
+  const DRAFT_STORAGE_KEY = 'cemetery_inquiry_draft_v1';
 
-    // Handle One-Click Secure Verification Link redirect (?email=...&verified=true)
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const requestedPlot = params.get('plot')?.trim();
-      const inquiryNotes = params.get('notes')?.trim();
-      const verifiedParam = params.get('verified');
-      const emailParam = params.get('email');
-      const errorParam = params.get('error');
-
-      if (requestedPlot && requestedPlot.length <= 240) {
-        setFormData(prev => ({
-          ...prev,
-          plot: requestedPlot,
-          reason: 'Other Inquiries',
-          ...(inquiryNotes ? { notes: inquiryNotes.slice(0, 1200) } : {}),
-        }));
-      }
-
-      if (verifiedParam === 'true' && emailParam) {
-        setFormData(prev => ({ ...prev, email: emailParam }));
-        setIsEmailVerified(true);
-        setOtpSent(false);
-        setOtpMessage({
-          text: '✅ Email verified successfully via your secure link! You can now proceed with your inquiry.',
-          type: 'success'
-        });
-        setErrors(prev => ({ ...prev, email: false, emailNotVerified: false }));
-        // Clean URL cleanly without triggering a reload
-        window.history.replaceState({}, '', window.location.pathname);
-      } else if (errorParam) {
-        if (emailParam) setFormData(prev => ({ ...prev, email: emailParam }));
-        setOtpMessage({ text: decodeURIComponent(errorParam), type: 'error' });
-        window.history.replaceState({}, '', window.location.pathname);
-      }
-    }
-  }, []);
-
-  // Fetch booked schedules when date changes
-  const fetchScheduleForDate = useCallback(async (dateStr: string) => {
-    if (!dateStr) { setBookedSlots([]); return; }
-    setIsLoadingSlots(true);
+  const saveDraftToSession = (override?: Partial<typeof formData>) => {
     try {
-      const month = dateStr.substring(0, 7); // 'YYYY-MM'
-      const res = await getBookedSchedules(month);
-      if (res.success && res.schedules) {
-        setBookedSlots(res.schedules);
-      }
-    } catch (_) {}
-    setIsLoadingSlots(false);
-  }, []);
-
-  const getSlotStatus = (date: string, time: string): 'available' | 'accepted' | 'pending' => {
-    for (const slot of bookedSlots) {
-      if (slot.date === date && slot.time === time) {
-        if (slot.status === 'accepted' || slot.status === 'confirmed') return 'accepted';
-        if (slot.status === 'pending' || slot.status === 'in progress') return 'pending';
-      }
-    }
-    return 'available';
+      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...formData, ...override }));
+    } catch (_) { }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // 1. Restore any in-progress form fields saved before Google / Gmail redirect
+    try {
+      const savedRaw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed && typeof parsed === 'object') {
+          setFormData(prev => ({
+            ...prev,
+            firstName: parsed.firstName || prev.firstName,
+            lastName: parsed.lastName || prev.lastName,
+            email: parsed.email || prev.email,
+            phone: parsed.phone || prev.phone,
+            relation: parsed.relation || prev.relation,
+            address: parsed.address || prev.address,
+            smsInfo: typeof parsed.smsInfo === 'boolean' ? parsed.smsInfo : prev.smsInfo,
+            reason: parsed.reason || prev.reason,
+            deceased: parsed.deceased || prev.deceased,
+            plot: parsed.plot || prev.plot,
+            notes: parsed.notes || prev.notes,
+          }));
+        }
+      }
+    } catch (_) { }
+
+    const params = new URLSearchParams(window.location.search);
+    const requestedPlot = params.get('plot')?.trim();
+    const inquiryNotes = params.get('notes')?.trim();
+    const googleAuthParam = params.get('googleAuth');
+    const googleEmailParam = params.get('googleEmail');
+    const googleNameParam = params.get('googleName');
+    const emailVerifiedParam = params.get('emailVerified');
+    const errorParam = params.get('error');
+
+    if (requestedPlot && requestedPlot.length <= 240) {
+      setFormData(prev => ({
+        ...prev,
+        plot: requestedPlot,
+        reason: 'Other Inquiries',
+        ...(inquiryNotes ? { notes: inquiryNotes.slice(0, 1200) } : {}),
+      }));
+    }
+
+    if (googleAuthParam === 'otp_sent' && googleEmailParam) {
+      setFormData(prev => {
+        const nameParts = (googleNameParam || '').trim().split(/\s+/);
+        return {
+          ...prev,
+          email: googleEmailParam,
+          firstName: prev.firstName || nameParts[0] || '',
+          lastName: prev.lastName || nameParts.slice(1).join(' ') || '',
+        };
+      });
+      setOtpSent(true);
+      setResendCooldown(45);
+      setOtpMessage({
+        text: `Google account confirmed! A 6-digit OTP has been sent to ${googleEmailParam}. Open Gmail to enter your code.`,
+        type: 'success',
+      });
+    } else if (errorParam) {
+      setOtpMessage({ text: decodeURIComponent(errorParam), type: 'error' });
+    }
+
+    // 2. Always verify email state strictly from server HttpOnly signed cookie (NEVER trust URL params!)
+    const hydrateSecureEmailState = async () => {
+      try {
+        const [sessionRes, googleStatusRes] = await Promise.all([
+          fetch('/api/email/session', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
+          fetch('/api/auth/google/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
+        ]);
+
+        if (googleStatusRes && typeof googleStatusRes.oauthEnabled === 'boolean') {
+          setGoogleOAuthEnabled(googleStatusRes.oauthEnabled);
+        }
+
+        if (sessionRes?.verified && sessionRes?.email) {
+          setFormData(prev => {
+            const nameParts = (sessionRes.name || '').trim().split(/\s+/);
+            return {
+              ...prev,
+              email: sessionRes.email,
+              firstName: prev.firstName || nameParts[0] || '',
+              lastName: prev.lastName || nameParts.slice(1).join(' ') || '',
+            };
+          });
+          setIsEmailVerified(true);
+          setVerifiedMethod(sessionRes.method || 'gmail_otp');
+          setOtpSent(false);
+          setErrors(prev => ({ ...prev, email: false, emailNotVerified: false }));
+
+          if (googleAuthParam === 'verified' || emailVerifiedParam === '1') {
+            setOtpMessage({
+              text:
+                sessionRes.method === 'google_oauth'
+                  ? `✅ Verified securely via Google Sign-In (${sessionRes.email}).`
+                  : `✅ Email verified securely (${sessionRes.email}).`,
+              type: 'success',
+            });
+          }
+        }
+      } catch (_) { }
+    };
+
+    hydrateSecureEmailState();
+
+    if (googleAuthParam || emailVerifiedParam || errorParam || googleEmailParam || googleNameParam) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
 
   const handleInputChange = (field: string, value: string | boolean) => {
     if (field === 'email') {
-      // If user edits email, require re-verification
+      // If user edits email, require fresh verification and clear server session
+      if (isEmailVerified) {
+        fetch('/api/email/session', { method: 'DELETE' }).catch(() => { });
+      }
       setIsEmailVerified(false);
+      setVerifiedMethod(null);
       setOtpSent(false);
       setOtpCode('');
       setOtpMessage(null);
     }
-    if (field === 'preferredDate' && typeof value === 'string') {
-      fetchScheduleForDate(value);
-      // Reset time when date changes
-      setFormData(prev => ({ ...prev, preferredDate: value, preferredTime: '' }));
-      setErrors(prev => ({ ...prev, preferredDate: false, preferredTime: false, slotBooked: false }));
+    setFormData(prev => ({ ...prev, [field]: value }));
+    setErrors(prev => ({ ...prev, [field]: false, emailNotVerified: false }));
+  };
+
+  const handleGoogleSignInRedirect = (mode: 'direct' | 'otp' = 'direct') => {
+    if (!googleOAuthEnabled) {
+      setOtpMessage({
+        text: 'Direct Google Sign-In requires GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET on the server. Enter your Gmail below and click "Send OTP Code" to verify right away.',
+        type: 'info',
+      });
+      const emailEl = document.getElementById('inq-email') as HTMLInputElement | null;
+      if (emailEl) emailEl.focus();
       return;
     }
-    if (field === 'preferredTime' && typeof value === 'string') {
-      const status = getSlotStatus(formData.preferredDate, value);
-      if (status === 'accepted') {
-        setErrors(prev => ({ ...prev, slotBooked: 'This schedule is unavailable. Please select another available date and time.' }));
-        return;
-      }
+    setIsRedirectingGoogle(true);
+    saveDraftToSession();
+    const qs = new URLSearchParams({ mode });
+    if (formData.email.trim()) {
+      qs.set('email', formData.email.trim());
     }
-    setFormData(prev => ({ ...prev, [field]: value }));
-    setErrors(prev => ({ ...prev, [field]: false, emailNotVerified: false, slotBooked: false }));
+    window.location.href = `/api/auth/google/start?${qs.toString()}`;
+  };
+
+  const getGmailInboxRedirectUrl = (emailAddr?: string) => {
+    const clean = (emailAddr || '').trim();
+    const searchContinue = 'https://mail.google.com/mail/u/0/#search/Jasaan+Cemetery+Verification';
+    if (clean) {
+      return `https://accounts.google.com/AccountChooser?service=mail&Email=${encodeURIComponent(clean)}&continue=${encodeURIComponent(searchContinue)}`;
+    }
+    return `https://accounts.google.com/AccountChooser?service=mail&continue=${encodeURIComponent(searchContinue)}`;
   };
 
   // --- Email OTP Verification Handlers ---
@@ -239,8 +313,9 @@ export default function InquiryPage() {
 
       if (res.success) {
         setIsEmailVerified(true);
+        setVerifiedMethod('gmail_otp');
         setOtpMessage({
-          text: '✅ Email verified successfully! You can now proceed with your inquiry.',
+          text: '✅ Email verified securely via 6-digit Gmail OTP! You can now proceed with your inquiry.',
           type: 'success'
         });
         setErrors(prev => ({ ...prev, email: false, emailNotVerified: false }));
@@ -260,11 +335,119 @@ export default function InquiryPage() {
     }
   };
 
-  const handleChangeEmail = () => {
+  const handleChangeEmail = async () => {
+    try {
+      await fetch('/api/email/session', { method: 'DELETE' });
+    } catch (_) { }
     setIsEmailVerified(false);
+    setVerifiedMethod(null);
     setOtpSent(false);
     setOtpCode('');
     setOtpMessage(null);
+  };
+
+  // --- Death Certificate Handlers ---
+  const handleFileUpload = async (file: File) => {
+    setUploadError(null);
+    if (!file) return;
+
+    const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+    const validExts = ['.pdf', '.jpg', '.jpeg', '.png'];
+    const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+
+    if (!validTypes.includes(file.type.toLowerCase()) && !validExts.includes(ext)) {
+      setUploadError('Invalid format. Please upload a PDF, JPG, or PNG document.');
+      return;
+    }
+
+    if (file.size > 15 * 1024 * 1024) {
+      setUploadError('File exceeds 15MB size limit.');
+      return;
+    }
+
+    // Set local image thumbnail
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (e) => setFilePreviewUrl(e.target?.result as string);
+      reader.readAsDataURL(file);
+    } else {
+      setFilePreviewUrl(null);
+    }
+
+    setIsUploadingFile(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+
+      const res = await fetch('/api/inquiries/upload', {
+        method: 'POST',
+        body: fd,
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        setUploadedFile({
+          name: data.fileName,
+          url: data.url,
+          mime: data.mime,
+          size: data.size,
+        });
+        setDeathCertMethod('UPLOAD');
+        setPhysicalAgreed(false);
+        setErrors(prev => ({ ...prev, deathCert: false }));
+      } else {
+        setUploadError(data.message || 'Failed to upload document.');
+      }
+    } catch (err: any) {
+      setUploadError(err.message || 'Error communicating with upload server.');
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
+
+  const handleRemoveFile = () => {
+    setUploadedFile(null);
+    setFilePreviewUrl(null);
+    setUploadError(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleSelectPhysical = (checked: boolean) => {
+    setPhysicalAgreed(checked);
+    if (checked) {
+      setDeathCertMethod('PHYSICAL');
+      setUploadedFile(null);
+      setFilePreviewUrl(null);
+      setUploadError(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setErrors(prev => ({ ...prev, deathCert: false }));
+    } else {
+      setDeathCertMethod('');
+    }
+  };
+
+  const scrollToFormTop = () => {
+    if (formTopRef.current) {
+      const top = formTopRef.current.getBoundingClientRect().top + window.scrollY - 84;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const scrollToFirstError = (errorKeys: string[]) => {
+    if (typeof document === 'undefined' || errorKeys.length === 0) return;
+    requestAnimationFrame(() => {
+      for (const key of errorKeys) {
+        const el = document.querySelector(`[data-field="${key}"]`) as HTMLElement | null;
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const focusable = el.querySelector('input, select, textarea, button') as HTMLElement | null;
+          if (focusable) focusable.focus({ preventScroll: true });
+          break;
+        }
+      }
+    });
   };
 
   const validateStep1 = () => {
@@ -273,44 +456,65 @@ export default function InquiryPage() {
     if (formData.lastName.trim().length < 2) newErrors.lastName = true;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) newErrors.email = true;
     if (!isEmailVerified) newErrors.emailNotVerified = true;
-    if (!/^[\d\s\-\+]{7,}$/.test(formData.phone.trim())) newErrors.phone = true;
+    if (!isValidPhilippineNumber(formData.phone.trim())) newErrors.phone = true;
     if (!formData.relation) newErrors.relation = true;
     if (!formData.smsInfo) newErrors.smsInfo = true;
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    const keys = Object.keys(newErrors);
+    if (keys.length > 0) {
+      scrollToFirstError(keys);
+      return false;
+    }
+    return true;
   };
 
   const validateStep2 = () => {
     const newErrors: Record<string, boolean | string> = {};
     if (!formData.reason) newErrors.reason = true;
-    if (!formData.preferredDate) newErrors.preferredDate = true;
-    if (!formData.preferredTime) newErrors.preferredTime = true;
 
-    // Check if selected slot is booked
-    if (formData.preferredDate && formData.preferredTime) {
-      const status = getSlotStatus(formData.preferredDate, formData.preferredTime);
-      if (status === 'accepted') {
-        newErrors.slotBooked = 'This schedule is unavailable. Please select another available date and time.';
-        newErrors.preferredTime = true;
-      }
+    // Death Certificate requirement validation:
+    // Must select either Upload (with uploaded file) or Physical submission
+    if (!deathCertMethod) {
+      newErrors.deathCert = 'Please select a Death Certificate option: Upload a copy or bring physical document.';
+    } else if (deathCertMethod === 'UPLOAD' && !uploadedFile?.url) {
+      newErrors.deathCert = 'Please upload a scanned copy or clear photo of the Death Certificate (PDF, JPG, PNG).';
+    } else if (deathCertMethod === 'PHYSICAL' && !physicalAgreed) {
+      newErrors.deathCert = 'Please confirm that you will personally bring the Death Certificate to the Cemetery Office.';
     }
 
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    const keys = Object.keys(newErrors);
+    if (keys.length > 0) {
+      scrollToFirstError(keys);
+      return false;
+    }
+    return true;
   };
 
   const goToStep2 = () => {
     if (validateStep1()) {
       setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToFormTop();
     }
   };
 
   const goToStep3 = () => {
     if (validateStep2()) {
       setStep(3);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToFormTop();
+    }
+  };
+
+  const handleStepClick = (targetStep: number) => {
+    if (targetStep === step) return;
+    if (targetStep < step) {
+      setStep(targetStep);
+      scrollToFormTop();
+    } else if (targetStep === 2 && step === 1) {
+      goToStep2();
+    } else if (targetStep === 3 && step === 2) {
+      goToStep3();
     }
   };
 
@@ -333,15 +537,17 @@ export default function InquiryPage() {
         APP_ID: ref,
         FAMILY_NAME: formData.firstName.trim() + ' ' + formData.lastName.trim(),
         email: formData.email.trim(),
-        CONTACT: formData.phone.trim(),
+        CONTACT: normalizePhilippineNumber(formData.phone.trim()) || formData.phone.trim(),
         relationship: formData.relation,
         address: formData.address.trim(),
         reason: formData.reason,
         DECEASED: formData.deceased.trim(),
         REQUESTED_PLOT: formData.plot.trim(),
-        BURIAL_DATE: formData.preferredDate,
-        TIME: formData.preferredTime,
-        notes: formData.notes.trim()
+        notes: formData.notes.trim(),
+        deathCertificateMethod: deathCertMethod as 'UPLOAD' | 'PHYSICAL',
+        deathCertificateUrl: deathCertMethod === 'UPLOAD' ? (uploadedFile?.url || undefined) : undefined,
+        deathCertificateFileName: deathCertMethod === 'UPLOAD' ? (uploadedFile?.name || undefined) : undefined,
+        deathCertificateMime: deathCertMethod === 'UPLOAD' ? (uploadedFile?.mime || undefined) : undefined,
       });
 
       if (!res.success) {
@@ -351,13 +557,16 @@ export default function InquiryPage() {
       }
 
       setRefNum(ref);
+      try {
+        sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch (_) { }
     } catch (e: any) {
       console.error("Failed to submit inquiry to db", e);
       setIsSubmitting(false);
       setSubmitError(e?.message || 'A network error occurred while submitting.');
       return;
     }
-    
+
     // Update local notifications so the admin bell icon works
     const fullName = formData.firstName.trim() + ' ' + formData.lastName.trim();
     let notifications = [];
@@ -445,7 +654,6 @@ export default function InquiryPage() {
     setShowFeedbackModal(false);
   };
 
-  const fmtDate = formData.preferredDate ? new Date(formData.preferredDate + 'T00:00:00').toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }) : '—';
   const pct = (step / totalSteps) * 100;
   const currentActiveRating = feedbackHoverRating || feedbackRating;
 
@@ -473,8 +681,14 @@ export default function InquiryPage() {
           <div className={styles.successDetRow}><div className={styles.successDetKey}>NAME</div><div className={styles.successDetVal}>{formData.firstName + ' ' + formData.lastName}</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>EMAIL</div><div className={styles.successDetVal}>{formData.email} (✓ Verified)</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>CATEGORY</div><div className={styles.successDetVal}>{formData.reason}</div></div>
-          <div className={styles.successDetRow}><div className={styles.successDetKey}>DATE</div><div className={styles.successDetVal}>{fmtDate}</div></div>
-          <div className={styles.successDetRow}><div className={styles.successDetKey}>TIME</div><div className={styles.successDetVal}>{formData.preferredTime}</div></div>
+          <div className={styles.successDetRow}>
+            <div className={styles.successDetKey}>DEATH CERTIFICATE</div>
+            <div className={styles.successDetVal}>
+              {deathCertMethod === 'UPLOAD'
+                ? `Uploaded (${uploadedFile?.name || 'File attached'}) · Pending Verification`
+                : 'Physical Submission · To be presented at Cemetery Office'}
+            </div>
+          </div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>STATUS</div><div className={`${styles.successDetVal} ${styles.statusPending}`}>PENDING · Awaiting Admin Confirmation</div></div>
         </div>
 
@@ -489,7 +703,7 @@ export default function InquiryPage() {
               <div className={styles.feedbackSubmittedText}>
                 You rated our booking system {feedbackRating}/5 stars.
               </div>
-              <p style={{ fontSize: '0.78rem', color: 'rgba(232,224,208,0.5)', margin: '0.3rem 0 0' }}>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '0.3rem 0 0' }}>
                 Your review helps us improve cemetery online services for everyone.
               </p>
             </div>
@@ -612,390 +826,725 @@ export default function InquiryPage() {
     );
   }
 
+  const normalizedPhone = normalizePhilippineNumber(formData.phone);
+  const phoneLooksValid = formData.phone.trim().length > 0 && isValidPhilippineNumber(formData.phone);
+
   return (
     <div className={styles.pageWrapper}>
-      <div className={styles.infoPanel}>
-        <div>
-          <div className={styles.infoEyebrow}>CEMETERY SERVICES</div>
-          <h1 className={styles.infoTitle}>BOOK AN<br /><em>INQUIRY</em></h1>
-          <p className={styles.infoDesc}>Schedule a burial, grave reservation, records retrieval, or any service with the Jasaan Municipal Cemetery Office.</p>
-          <div className={styles.infoDivider}></div>
-          <div className={styles.stepsLabel}>HOW IT WORKS</div>
-          <div className={styles.stepItem}>
-            <div className={styles.stepNum}>1</div>
-            <div>
-              <div className={styles.stepTitle}>PERSONAL & GOOGLE VERIFICATION</div>
-              <div className={styles.stepDesc}>Provide your details and verify your identity securely with Google.</div>
+      <div className={styles.pageShell}>
+        {/* ── Compact Unified Header + Interactive 3-Step Strip ── */}
+        <header className={styles.topCommandBar} ref={formTopRef}>
+          <div className={styles.topCommandRow}>
+            <div className={styles.heroLeft}>
+              <div className={styles.heroEyebrow}>Jasaan Municipal Cemetery Office</div>
+              <h1 className={styles.heroTitle}>Submit a Cemetery <em>Inquiry</em></h1>
+              <p className={styles.heroDesc}>
+                Complete the 3-step form below. Automatic SMS and Email updates are sent once approved.
+              </p>
             </div>
-          </div>
-          <div className={styles.stepItem}>
-            <div className={styles.stepNum}>2</div>
-            <div>
-              <div className={styles.stepTitle}>INQUIRY INFO</div>
-              <div className={styles.stepDesc}>Select the reason, date, and time.</div>
-            </div>
-          </div>
-          <div className={styles.stepItem}>
-            <div className={styles.stepNum}>3</div>
-            <div>
-              <div className={styles.stepTitle}>REVIEW & SUBMIT</div>
-              <div className={styles.stepDesc}>Confirm all information before submitting.</div>
-            </div>
-          </div>
-          <div className={styles.stepItem}>
-            <div className={styles.stepNum}>✓</div>
-            <div>
-              <div className={styles.stepTitle}>WAIT FOR CONFIRMATION</div>
-              <div className={styles.stepDesc}>Admin will review and approve your inquiry.</div>
-            </div>
-          </div>
-        </div>
-        <div className={styles.infoFooter}>
-          <div className={styles.infoFooterLabel}>NEED HELP?</div>
-          <div className={styles.infoFooterText}>
-            Tel: (088) 000-0000<br />
-            cemetery@jasaan.gov.ph<br />
-            Mon–Fri · 8:00 AM – 5:00 PM
-          </div>
-        </div>
-      </div>
 
-      <div className={styles.formPanel}>
-        <div className={styles.progressWrap}>
-          <div className={styles.progressHeader}>
-            <span className={styles.progressLabel}>{stepLabels[step - 1]}</span>
-            <span className={styles.progressCount}>{step} / {totalSteps}</span>
+            <nav className={styles.stepperTrack} aria-label="Inquiry progress">
+              {stepLabels.map((label, idx) => {
+                const sNum = idx + 1;
+                const isDone = sNum < step;
+                const isCurrent = sNum === step;
+                const isClickable = sNum < step;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    className={`${styles.stepperPill} ${isCurrent ? styles.stepperPillActive : ''} ${isDone ? styles.stepperPillDone : ''}`}
+                    onClick={() => handleStepClick(sNum)}
+                    disabled={!isClickable && !isCurrent}
+                    aria-current={isCurrent ? 'step' : undefined}
+                  >
+                    <span className={styles.stepperBadge}>{isDone ? '✓' : sNum}</span>
+                    <span className={styles.stepperInfo}>
+                      <span className={styles.stepperStepMeta}>Step {sNum}</span>
+                      <span className={styles.stepperTitle}>{label}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
           </div>
           <div className={styles.progressTrack}>
             <div className={styles.progressFill} style={{ width: `${pct}%` }}></div>
           </div>
-        </div>
+        </header>
 
-        {step === 1 && (
-          <div>
-            <div className={styles.sectionBadge}><div className={styles.sectionBadgeNum}>1</div> PERSONAL INFORMATION</div>
-            <div className={styles.sectionHeading}>Your Details</div>
-            <div className={styles.sectionSubheading}>Provide your verified details so the cemetery office can send your booking confirmation.</div>
-
-
-
-            <div className={styles.formCard}>
-              <div className={styles.formGrid}>
-                <div className={styles.formRow2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>First Name <span className={styles.req}>*</span></label>
-                    <input className={`${styles.formInput} ${errors.firstName ? styles.formInputErr : ''}`} type="text" placeholder="e.g. Juan" value={formData.firstName} onChange={e => handleInputChange('firstName', e.target.value)} />
-                    {errors.firstName && <div className={styles.errMsg} style={{ display: 'block' }}>Please enter your first name.</div>}
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Last Name <span className={styles.req}>*</span></label>
-                    <input className={`${styles.formInput} ${errors.lastName ? styles.formInputErr : ''}`} type="text" placeholder="e.g. Dela Cruz" value={formData.lastName} onChange={e => handleInputChange('lastName', e.target.value)} />
-                    {errors.lastName && <div className={styles.errMsg} style={{ display: 'block' }}>Please enter your last name.</div>}
-                  </div>
-                </div>
-
-                {/* Email Address with Real Gmail OTP Verification */}
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>
-                    Email Address (Gmail / Personal Email) <span className={styles.req}>*</span>
-                    {isEmailVerified && <span style={{ color: '#86efac', marginLeft: 'auto', fontWeight: 'bold' }}>✓ Email Verified</span>}
-                  </label>
-                  
-                  <div className={styles.emailInputWrap}>
-                    <input
-                      className={`${styles.formInput} ${errors.email || errors.emailNotVerified ? styles.formInputErr : ''}`}
-                      type="email"
-                      placeholder="e.g. juan@gmail.com"
-                      value={formData.email}
-                      onChange={e => handleInputChange('email', e.target.value)}
-                      disabled={isEmailVerified}
-                    />
-
-                    {!isEmailVerified ? (
-                      <button
-                        type="button"
-                        className={styles.btnSendOtp}
-                        onClick={handleSendOtp}
-                        disabled={isSendingOtp || !formData.email || resendCooldown > 0}
-                      >
-                        {isSendingOtp ? (
-                          <><svg className={styles.spin} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Sending…</>
-                        ) : resendCooldown > 0 ? (
-                          `Wait (${resendCooldown}s)`
-                        ) : otpSent ? (
-                          'Resend Code'
-                        ) : (
-                          'Verify Email'
-                        )}
-                      </button>
-                    ) : (
-                      <div className={styles.emailVerifiedBadge}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                        Verified
-                      </div>
-                    )}
-                  </div>
-
-                  {isEmailVerified && (
-                    <button type="button" className={styles.btnChangeEmail} onClick={handleChangeEmail}>
-                      Change email address
-                    </button>
-                  )}
-
-                  {/* OTP Verification Box */}
-                  {!isEmailVerified && otpSent && (
-                    <div className={styles.otpVerificationBox}>
-                      <div className={styles.otpBoxHeader}>
-                        <span>✉️ Enter 6-Digit Code Sent to {formData.email}</span>
-                      </div>
-                      
-                      <p style={{ margin: '0 0 10px 0', fontSize: '0.78rem', color: 'rgba(232, 224, 208, 0.7)', lineHeight: 1.4 }}>
-                        Check your Gmail inbox (or spam folder) for the 6-digit code, or click the one-click link inside the email to verify instantly.
+        {/* ── Clean Organized Step-by-Step Form Workspace ── */}
+        <main className={styles.formColumn}>
+            {step === 1 && (
+              <div className={styles.stepPane}>
+                <div className={styles.formCard}>
+                  <div className={styles.cardHeader}>
+                    <div className={styles.cardHeaderLeft}>
+                      <span className={styles.cardStepBadge}>Step 1 of 3</span>
+                      <h2 className={styles.sectionHeading}>Personal &amp; Contact Information</h2>
+                      <p className={styles.sectionSubheading}>
+                        Provide your verified email and mobile number so we can send automatic approval alerts.
                       </p>
+                    </div>
+                  </div>
 
-                      <div className={styles.otpInputsRow}>
+                  <div className={styles.formGrid}>
+                    <div className={styles.formRow2}>
+                      <div className={styles.formGroup} data-field="firstName">
+                        <label className={styles.formLabel} htmlFor="inq-first-name">
+                          First Name <span className={styles.req}>*</span>
+                        </label>
                         <input
-                          className={styles.otpInput}
+                          id="inq-first-name"
+                          className={`${styles.formInput} ${errors.firstName ? styles.formInputErr : ''}`}
                           type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          placeholder="123456"
-                          value={otpCode}
-                          onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' && otpCode.length === 6) {
-                              e.preventDefault();
-                              handleVerifyOtp();
-                            }
-                          }}
-                          autoFocus
+                          autoComplete="given-name"
+                          autoCapitalize="words"
+                          placeholder="e.g. Juan"
+                          value={formData.firstName}
+                          onChange={e => handleInputChange('firstName', e.target.value)}
                         />
-                        <button
-                          type="button"
-                          className={styles.btnVerifyOtp}
-                          onClick={handleVerifyOtp}
-                          disabled={isVerifyingOtp || otpCode.length !== 6}
-                        >
-                          {isVerifyingOtp ? 'Checking…' : 'Confirm Code'}
-                        </button>
+                        {errors.firstName && <div className={styles.errMsg}>Please enter your first name.</div>}
                       </div>
 
-                      {otpMessage && (
+                      <div className={styles.formGroup} data-field="lastName">
+                        <label className={styles.formLabel} htmlFor="inq-last-name">
+                          Last Name <span className={styles.req}>*</span>
+                        </label>
+                        <input
+                          id="inq-last-name"
+                          className={`${styles.formInput} ${errors.lastName ? styles.formInputErr : ''}`}
+                          type="text"
+                          autoComplete="family-name"
+                          autoCapitalize="words"
+                          placeholder="e.g. Dela Cruz"
+                          value={formData.lastName}
+                          onChange={e => handleInputChange('lastName', e.target.value)}
+                        />
+                        {errors.lastName && <div className={styles.errMsg}>Please enter your last name.</div>}
+                      </div>
+                    </div>
+
+                    {/* Email Address — 2 Clear Choices: Continue with Google OR 6-Digit Email OTP */}
+                    <div className={styles.formGroup} data-field="email">
+                      <label className={styles.formLabel} htmlFor="inq-email">
+                        <span>Gmail / Email Verification <span className={styles.req}>*</span></span>
+                        {isEmailVerified && (
+                          <span className={styles.inlineVerifiedTag}>
+                            ✓ Verified ({verifiedMethod === 'google_oauth' ? 'Google Login' : 'Email OTP'})
+                          </span>
+                        )}
+                      </label>
+
+                      {!isEmailVerified ? (
+                        <div className={styles.verifyChoicesCard} data-field="emailNotVerified">
+                          {/* Choice 1: Full-Width Pill "Continue with Google" Button (Direct Gmail Login) */}
+                          <button
+                            type="button"
+                            className={styles.btnContinueGoogle}
+                            onClick={() => handleGoogleSignInRedirect('direct')}
+                            disabled={isRedirectingGoogle || isSendingOtp}
+                          >
+                            <span className={styles.googleLogoCircle} aria-hidden="true">
+                              <svg width="18" height="18" viewBox="0 0 24 24">
+                                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
+                                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z" />
+                                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                              </svg>
+                            </span>
+                            <span>
+                              {isRedirectingGoogle ? 'Redirecting to Google Login…' : 'Continue with Google'}
+                            </span>
+                          </button>
+
+                          {/* Clean Divider between the 2 Verification Choices */}
+                          <div className={styles.verifyDivider}>
+                            <span>or verify with 6-digit OTP code</span>
+                          </div>
+
+                          {/* Choice 2: Enter Email + Send 6-Digit OTP */}
+                          <div className={styles.emailInputWrap}>
+                            <input
+                              id="inq-email"
+                              className={`${styles.formInput} ${errors.email || errors.emailNotVerified ? styles.formInputErr : ''}`}
+                              type="email"
+                              inputMode="email"
+                              autoComplete="email"
+                              autoCapitalize="none"
+                              placeholder="e.g. juan@gmail.com"
+                              value={formData.email}
+                              onChange={e => handleInputChange('email', e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className={styles.btnSendOtp}
+                              onClick={() => {
+                                saveDraftToSession();
+                                handleSendOtp();
+                              }}
+                              disabled={isSendingOtp || !formData.email || resendCooldown > 0}
+                            >
+                              {isSendingOtp ? (
+                                <><svg className={styles.spin} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Sending…</>
+                              ) : resendCooldown > 0 ? (
+                                `Wait (${resendCooldown}s)`
+                              ) : otpSent ? (
+                                'Resend OTP'
+                              ) : (
+                                'Send OTP Code'
+                              )}
+                            </button>
+                          </div>
+
+                          {/* OTP Input Panel once Code is Sent */}
+                          {otpSent && (
+                            <div className={styles.otpVerificationBox}>
+                              <div className={styles.otpBoxHeaderRow}>
+                                <div className={styles.otpBoxHeader}>
+                                  <span>✉️ Enter 6-Digit OTP Sent to {formData.email}</span>
+                                </div>
+                                <a
+                                  href={getGmailInboxRedirectUrl(formData.email)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={styles.btnOpenGmail}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z" />
+                                  </svg>
+                                  Open Gmail Inbox ↗
+                                </a>
+                              </div>
+
+                              <p className={styles.otpHintText}>
+                                Check your Gmail inbox (or spam folder) and enter the 6-digit code below. Codes expire in 5 minutes.
+                              </p>
+
+                              <div className={styles.otpInputsRow}>
+                                <input
+                                  className={styles.otpInput}
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="one-time-code"
+                                  maxLength={6}
+                                  placeholder="000000"
+                                  value={otpCode}
+                                  onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter' && otpCode.length === 6) {
+                                      e.preventDefault();
+                                      handleVerifyOtp();
+                                    }
+                                  }}
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.btnVerifyOtp}
+                                  onClick={handleVerifyOtp}
+                                  disabled={isVerifyingOtp || otpCode.length !== 6}
+                                >
+                                  {isVerifyingOtp ? 'Verifying…' : 'Confirm Code'}
+                                </button>
+                              </div>
+
+                              {otpMessage && (
+                                <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
+                                  {otpMessage.text}
+                                </div>
+                              )}
+
+                              <div className={styles.otpResendText}>
+                                <span>Didn&apos;t receive code? Check spam folder.</span>
+                                {resendCooldown > 0 ? (
+                                  <span>Resend in {resendCooldown}s</span>
+                                ) : (
+                                  <button type="button" className={styles.btnResendCode} onClick={handleSendOtp} disabled={isSendingOtp}>
+                                    Resend Code Now
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className={styles.securityHintRow}>
+                            <span>🔒 Verified securely via Google OAuth 2.0 or SHA-256 OTP &amp; HttpOnly session binding.</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={styles.verifiedEmailCard}>
+                          <div className={styles.verifiedEmailLeft}>
+                            <span className={styles.verifiedCheckCircle}>✓</span>
+                            <div className={styles.verifiedEmailMeta}>
+                              <div className={styles.verifiedEmailAddress}>{formData.email}</div>
+                              <div className={styles.verifiedSecurityNote}>
+                                🔒 Verified via {verifiedMethod === 'google_oauth' ? 'Google Login' : '6-Digit Email OTP'} · Protected session
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" className={styles.btnChangeEmailPill} onClick={handleChangeEmail}>
+                            Change
+                          </button>
+                        </div>
+                      )}
+
+                      {errors.email && <div className={styles.errMsg}>Please enter a valid email address.</div>}
+                      {errors.emailNotVerified && !isEmailVerified && (
+                        <div className={styles.errMsg}>
+                          ⚠️ Please verify your email using <strong>Continue with Google</strong> or the <strong>6-digit OTP code</strong>.
+                        </div>
+                      )}
+
+                      {otpMessage && (!otpSent || isEmailVerified) && (
                         <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
                           {otpMessage.text}
                         </div>
                       )}
+                    </div>
 
-                      <div className={styles.otpResendText}>
-                        <span>Didn't receive code? Check spam folder.</span>
-                        {resendCooldown > 0 ? (
-                          <span>Resend available in {resendCooldown}s</span>
+                    <div className={styles.formRow2}>
+                      <div className={styles.formGroup} data-field="phone">
+                        <label className={styles.formLabel} htmlFor="inq-phone">
+                          Mobile Number (SMS) <span className={styles.req}>*</span>
+                        </label>
+                        <input
+                          id="inq-phone"
+                          className={`${styles.formInput} ${errors.phone ? styles.formInputErr : ''}`}
+                          type="tel"
+                          inputMode="tel"
+                          autoComplete="tel"
+                          placeholder="0917 123 4567"
+                          value={formData.phone}
+                          onChange={e => handleInputChange('phone', e.target.value)}
+                        />
+                        {errors.phone ? (
+                          <div className={styles.errMsg}>Enter a valid 11-digit PH mobile number (e.g. 0917 123 4567).</div>
+                        ) : phoneLooksValid ? (
+                          <div className={styles.validHint}>✓ Valid PH mobile ({normalizedPhone}) · Approval SMS ready</div>
                         ) : (
-                          <button type="button" className={styles.btnResendCode} onClick={handleSendOtp} disabled={isSendingOtp}>
-                            Resend Code Now
-                          </button>
+                          <div className={styles.formHint}>Format: 09XX XXX XXXX or +639XX XXX XXXX</div>
                         )}
                       </div>
-                    </div>
-                  )}
 
-                  {errors.email && <div className={styles.errMsg} style={{ display: 'block' }}>Please enter a valid email address.</div>}
-                  {errors.emailNotVerified && !isEmailVerified && (
-                    <div className={styles.errMsg} style={{ display: 'block', color: '#f87171' }}>
-                      ⚠️ Please click <strong>"Verify Email"</strong> and enter the 6-digit code sent to your Gmail to verify your identity.
-                    </div>
-                  )}
-
-                  {otpMessage && (!otpSent || isEmailVerified) && (
-                    <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`} style={{ marginTop: '0.6rem' }}>
-                      {otpMessage.text}
-                    </div>
-                  )}
-                </div>
-
-                <div className={styles.formRow2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Contact Number <span className={styles.req}>*</span></label>
-                    <input className={`${styles.formInput} ${errors.phone ? styles.formInputErr : ''}`} type="tel" placeholder="e.g. 0917-123-4567" value={formData.phone} onChange={e => handleInputChange('phone', e.target.value)} />
-                    {errors.phone && <div className={styles.errMsg} style={{ display: 'block' }}>Please enter a valid phone number.</div>}
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Relationship to Deceased <span className={styles.req}>*</span></label>
-                    <select className={`${styles.formSelect} ${errors.relation ? styles.formSelectErr : ''}`} value={formData.relation} onChange={e => handleInputChange('relation', e.target.value)}>
-                      <option value="" disabled>Select relationship…</option>
-                      <option>Spouse</option>
-                      <option>Child / Son / Daughter</option>
-                      <option>Parent</option>
-                      <option>Sibling</option>
-                      <option>Grandchild</option>
-                      <option>Other Relative</option>
-                      <option>Legal Representative</option>
-                    </select>
-                    {errors.relation && <div className={styles.errMsg} style={{ display: 'block' }}>Please select your relationship.</div>}
-                  </div>
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Home Address</label>
-                  <input className={styles.formInput} type="text" placeholder="Barangay, Municipality, Province" value={formData.address} onChange={e => handleInputChange('address', e.target.value)} />
-                </div>
-                <label className={styles.consentBox}>
-                  <input type="checkbox" checked={formData.smsInfo} onChange={e => handleInputChange('smsInfo', e.target.checked)} />
-                  <span className={styles.consentText}>I agree to receive SMS and Email notifications regarding my inquiry status... <span className={styles.req}>*</span></span>
-                </label>
-                {errors.smsInfo && <div className={styles.errMsg} style={{ display: 'block' }}>You must agree to receive notifications.</div>}
-              </div>
-            </div>
-            <div className={styles.formNav}>
-              <button className={styles.btnNext} onClick={goToStep2}>Continue to Inquiry Details <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7" /></svg></button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div>
-            <div className={styles.sectionBadge}><div className={styles.sectionBadgeNum}>2</div> INQUIRY DETAILS</div>
-            <div className={styles.sectionHeading}>Schedule & Purpose</div>
-            <div className={styles.sectionSubheading}>Select your reason for visiting and preferred schedule.</div>
-            <div className={styles.formCard}>
-              <div className={styles.formGrid}>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Inquiry Category <span className={styles.req}>*</span></label>
-                  <div className={styles.reasonGrid}>
-                    {[
-                      { icon: '💳', title: 'PAYMENT INQUIRIES', value: 'Payment Inquiries', desc: 'Payment-related questions and concerns' },
-                      { icon: '⚰️', title: 'BURIAL', value: 'Burial', desc: 'Schedule a burial or interment service' },
-                      { icon: '📜', title: 'CERTIFICATE FOR TRANSFER', value: 'Certificate for Transfer', desc: 'Request certificate for transfer of remains' },
-                      { icon: '💬', title: 'OTHER INQUIRIES', value: 'Other Inquiries', desc: 'General questions or other concerns' }
-                    ].map(r => (
-                      <div key={r.value} className={`${styles.reasonCard} ${formData.reason === r.value ? styles.reasonCardSelected : ''}`} onClick={() => handleInputChange('reason', r.value)}>
-                        <div className={styles.reasonIcon}>{r.icon}</div>
-                        <div className={styles.reasonTitle}>{r.title}</div>
-                        <div className={styles.reasonDesc}>{r.desc}</div>
+                      <div className={styles.formGroup} data-field="relation">
+                        <label className={styles.formLabel} htmlFor="inq-relation">
+                          Relationship to Deceased <span className={styles.req}>*</span>
+                        </label>
+                        <select
+                          id="inq-relation"
+                          className={`${styles.formSelect} ${errors.relation ? styles.formSelectErr : ''}`}
+                          value={formData.relation}
+                          onChange={e => handleInputChange('relation', e.target.value)}
+                        >
+                          <option value="" disabled>Select relationship…</option>
+                          <option>Spouse</option>
+                          <option>Child / Son / Daughter</option>
+                          <option>Parent</option>
+                          <option>Sibling</option>
+                          <option>Grandchild</option>
+                          <option>Other Relative</option>
+                          <option>Legal Representative</option>
+                        </select>
+                        {errors.relation && <div className={styles.errMsg}>Please select your relationship.</div>}
                       </div>
-                    ))}
-                  </div>
-                  {errors.reason && <div className={styles.reasonErr} style={{ display: 'block' }}>Please select an inquiry category.</div>}
-                </div>
-                <div className={styles.formRow2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Name of Deceased</label>
-                    <input className={styles.formInput} type="text" placeholder="Full name" value={formData.deceased} onChange={e => handleInputChange('deceased', e.target.value)} />
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Plot / Section (if known)</label>
-                    <input className={styles.formInput} type="text" placeholder="e.g. Section A · A-12" value={formData.plot} onChange={e => handleInputChange('plot', e.target.value)} />
-                  </div>
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Preferred Date <span className={styles.req}>*</span></label>
-                  <input id="f-date" className={`${styles.formInput} ${errors.preferredDate ? styles.formInputErr : ''}`} type="date" value={formData.preferredDate} onChange={e => handleInputChange('preferredDate', e.target.value)} />
-                  {errors.preferredDate && <div className={styles.errMsg} style={{ display: 'block' }}>Please select a date.</div>}
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Preferred Time <span className={styles.req}>*</span></label>
-                  {!formData.preferredDate ? (
-                    <div className={styles.slotHint}>Please select a date first to see available time slots.</div>
-                  ) : isLoadingSlots ? (
-                    <div className={styles.slotHint}>⏳ Checking schedule availability…</div>
-                  ) : (
-                    <div className={styles.timeSlotGrid}>
-                      {ALL_TIME_SLOTS.map(slot => {
-                        const status = getSlotStatus(formData.preferredDate, slot);
-                        const isSelected = formData.preferredTime === slot;
-                        const isBooked = status === 'accepted';
-                        const isPending = status === 'pending';
-                        return (
-                          <button
-                            key={slot}
-                            type="button"
-                            className={[
-                              styles.timeSlotBtn,
-                              isSelected ? styles.timeSlotSelected : '',
-                              isBooked ? styles.timeSlotBooked : '',
-                              isPending ? styles.timeSlotPending : '',
-                            ].filter(Boolean).join(' ')}
-                            disabled={isBooked}
-                            onClick={() => handleInputChange('preferredTime', slot)}
-                            title={isBooked ? 'This time slot is unavailable' : isPending ? 'Another inquiry is pending for this slot' : 'Available'}
-                          >
-                            <span className={styles.timeSlotLabel}>{slot}</span>
-                            <span className={styles.timeSlotStatus}>
-                              {isBooked ? 'Unavailable' : isPending ? '⏳ Pending' : '✓ Available'}
-                            </span>
-                          </button>
-                        );
-                      })}
                     </div>
-                  )}
-                  {errors.preferredTime && !errors.slotBooked && <div className={styles.errMsg} style={{ display: 'block' }}>Please select a time slot.</div>}
-                  {errors.slotBooked && (
-                    <div className={styles.errMsg} style={{ display: 'block', color: '#f87171', background: 'rgba(248,113,113,0.08)', padding: '10px 14px', borderRadius: '8px', marginTop: '8px', border: '1px solid rgba(248,113,113,0.2)' }}>
-                      ⚠️ {errors.slotBooked}
-                    </div>
-                  )}
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Additional Notes</label>
-                  <textarea className={styles.formTextarea} placeholder="Notes" value={formData.notes} onChange={e => handleInputChange('notes', e.target.value)}></textarea>
-                </div>
-              </div>
-            </div>
-            <div className={styles.formNav}>
-              <button className={styles.btnPrev} onClick={() => setStep(1)} disabled={isSubmitting}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 5l-7 7 7 7" /></svg> Back to Personal Info</button>
-              <button className={styles.btnNext} onClick={goToStep3} disabled={isSubmitting}>
-                Continue to Review & Confirm <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
-              </button>
-            </div>
-          </div>
-        )}
 
-        {step === 3 && (
-          <div>
-            <div className={styles.sectionBadge}><div className={styles.sectionBadgeNum}>3</div> REVIEW & SUBMIT</div>
-            <div className={styles.sectionHeading}>Confirm Details</div>
-            <div className={styles.sectionSubheading}>Please review all information before submitting your inquiry request.</div>
-            <div className={styles.reviewGrid}>
-              <div className={styles.reviewBlock}>
-                <div className={styles.reviewBlockTitle}>PERSONAL INFORMATION</div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Full Name</div><div className={styles.reviewVal}>{formData.firstName} {formData.lastName}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Email</div><div className={styles.reviewVal}>{formData.email} <span style={{ color: '#86efac', fontSize: '0.75rem' }}>(✓ Verified)</span></div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Contact</div><div className={styles.reviewVal}>{formData.phone}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Relationship</div><div className={styles.reviewVal}>{formData.relation}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Address</div><div className={styles.reviewVal}>{formData.address || 'Not provided'}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Notifications</div><div className={styles.reviewVal}>Email & SMS Verified</div></div>
-              </div>
-              <div className={styles.reviewBlock}>
-                <div className={styles.reviewBlockTitle}>INQUIRY DETAILS</div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Inquiry Category</div><div className={styles.reviewVal}>{formData.reason}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Deceased</div><div className={styles.reviewVal}>{formData.deceased || 'Not specified'}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Plot</div><div className={styles.reviewVal}>{formData.plot || 'Not specified'}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Date</div><div className={styles.reviewVal}>{fmtDate}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Time</div><div className={styles.reviewVal}>{formData.preferredTime}</div></div>
-                <div className={styles.reviewRow}><div className={styles.reviewKey}>Notes</div><div className={styles.reviewVal} style={{ fontSize: '0.8rem' }}>{formData.notes || 'None'}</div></div>
-              </div>
-            </div>
-            {submitError && (
-              <div style={{ margin: '16px 0', padding: '12px 16px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', borderRadius: '8px', color: '#fca5a5', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>⚠️</span>
-                <span>{submitError}</span>
+                    <div className={styles.formGroup}>
+                      <label className={styles.formLabel} htmlFor="inq-address">
+                        Home Address <span className={styles.optionalTag}>(Optional)</span>
+                      </label>
+                      <input
+                        id="inq-address"
+                        className={styles.formInput}
+                        type="text"
+                        autoComplete="street-address"
+                        placeholder="Barangay, Municipality, Province"
+                        value={formData.address}
+                        onChange={e => handleInputChange('address', e.target.value)}
+                      />
+                    </div>
+
+                    <div data-field="smsInfo">
+                      <label className={`${styles.consentBox} ${errors.smsInfo ? styles.consentBoxErr : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={formData.smsInfo}
+                          onChange={e => handleInputChange('smsInfo', e.target.checked)}
+                        />
+                        <span className={styles.consentText}>
+                          I agree to receive automatic SMS and Email notifications regarding my inquiry approval and status updates. <span className={styles.req}>*</span>
+                        </span>
+                      </label>
+                      {errors.smsInfo && <div className={styles.errMsg}>Please check this box so we can notify you via SMS and Email.</div>}
+                    </div>
+                  </div>
+
+                  <div className={styles.cardFooterNav}>
+                    <button type="button" className={styles.btnNext} onClick={goToStep2}>
+                      Continue to Inquiry Details
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
-            <div className={styles.formNav}>
-              <button className={styles.btnPrev} disabled={isSubmitting} onClick={() => setStep(2)}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 5l-7 7 7 7" /></svg> Back to Inquiry Details</button>
-              <button className={styles.btnSubmit} disabled={isSubmitting} onClick={handleFinalSubmit}>
-                {isSubmitting ? (
-                  <><svg className={styles.spin} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Submitting…</>
-                ) : (
-                  <><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 6L9 17l-5-5" /></svg> Submit Inquiry</>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
 
+            {step === 2 && (
+              <div className={styles.stepPane}>
+                <div className={styles.formCard}>
+                  <div className={styles.cardHeader}>
+                    <div className={styles.cardHeaderLeft}>
+                      <span className={styles.cardStepBadge}>Step 2 of 3</span>
+                      <h2 className={styles.sectionHeading}>Inquiry Purpose &amp; Document</h2>
+                      <p className={styles.sectionSubheading}>
+                        Select your inquiry category, optionally specify the deceased/plot, and attach or schedule your Death Certificate.
+                      </p>
+                    </div>
+                  </div>
 
+                  <div className={styles.formGrid}>
+                    <div className={styles.formGroup} data-field="reason">
+                      <label className={styles.formLabel}>
+                        Inquiry Category <span className={styles.req}>*</span>
+                      </label>
+                      <div className={styles.reasonGrid}>
+                        {[
+                          { icon: '💳', title: 'Payment Inquiries', value: 'Payment Inquiries', desc: 'Rental fees, balances, and payment questions' },
+                          { icon: '⚰️', title: 'Burial Service', value: 'Burial', desc: 'Burial or interment assistance' },
+                          { icon: '📜', title: 'Transfer Certificate', value: 'Certificate for Transfer', desc: 'Request certificate for transfer of remains' },
+                          { icon: '💬', title: 'Other Inquiries', value: 'Other Inquiries', desc: 'General questions or plot concerns' }
+                        ].map(r => (
+                          <button
+                            key={r.value}
+                            type="button"
+                            className={`${styles.reasonCard} ${formData.reason === r.value ? styles.reasonCardSelected : ''}`}
+                            onClick={() => handleInputChange('reason', r.value)}
+                            aria-pressed={formData.reason === r.value}
+                          >
+                            <div className={styles.reasonIcon}>{r.icon}</div>
+                            <div className={styles.reasonBody}>
+                              <div className={styles.reasonTitle}>{r.title}</div>
+                              <div className={styles.reasonDesc}>{r.desc}</div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      {errors.reason && <div className={styles.errMsg}>Please select an inquiry category above.</div>}
+                    </div>
+
+                    <div className={styles.formRow2}>
+                      <div className={styles.formGroup}>
+                        <label className={styles.formLabel} htmlFor="inq-deceased">
+                          Name of Deceased <span className={styles.optionalTag}>(Optional)</span>
+                        </label>
+                        <input
+                          id="inq-deceased"
+                          className={styles.formInput}
+                          type="text"
+                          autoCapitalize="words"
+                          placeholder="Full name of deceased"
+                          value={formData.deceased}
+                          onChange={e => handleInputChange('deceased', e.target.value)}
+                        />
+                      </div>
+
+                      <div className={styles.formGroup}>
+                        <label className={styles.formLabel} htmlFor="inq-plot">
+                          Plot / Section <span className={styles.optionalTag}>(If known)</span>
+                        </label>
+                        <input
+                          id="inq-plot"
+                          className={styles.formInput}
+                          type="text"
+                          placeholder="e.g. Section A · A-12"
+                          value={formData.plot}
+                          onChange={e => handleInputChange('plot', e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Required Document: Death Certificate */}
+                    <div className={styles.docSection} data-field="deathCert">
+                      <div className={styles.docSectionHeader}>
+                        <div className={styles.docSectionTitle}>
+                          <span>📜 Required Document: Death Certificate</span>
+                          <span className={styles.req}>*</span>
+                        </div>
+                        <div className={styles.docSectionDesc}>
+                          Upload a clear photo or PDF from your device, or choose to bring the original copy to the Cemetery Office.
+                        </div>
+                      </div>
+
+                      <div className={styles.docOptionsGrid}>
+                        <button
+                          type="button"
+                          className={`${styles.docOptionCard} ${deathCertMethod === 'UPLOAD' ? styles.docOptionCardSelected : ''}`}
+                          onClick={() => {
+                            setDeathCertMethod('UPLOAD');
+                            setPhysicalAgreed(false);
+                            setErrors(prev => ({ ...prev, deathCert: false }));
+                          }}
+                          aria-pressed={deathCertMethod === 'UPLOAD'}
+                        >
+                          {deathCertMethod === 'UPLOAD' && <div className={styles.docOptionSelectedBadge}>✓</div>}
+                          <div className={styles.docOptionHeader}>
+                            <span className={styles.docOptionIcon}>📤</span>
+                            <span className={styles.docOptionTitle}>Upload Photo / PDF</span>
+                          </div>
+                          <div className={styles.docOptionDesc}>
+                            Take a photo or choose a PDF, JPG, or PNG copy.
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`${styles.docOptionCard} ${deathCertMethod === 'PHYSICAL' ? styles.docOptionCardSelected : ''}`}
+                          onClick={() => handleSelectPhysical(true)}
+                          aria-pressed={deathCertMethod === 'PHYSICAL'}
+                        >
+                          {deathCertMethod === 'PHYSICAL' && <div className={styles.docOptionSelectedBadge}>✓</div>}
+                          <div className={styles.docOptionHeader}>
+                            <span className={styles.docOptionIcon}>🏢</span>
+                            <span className={styles.docOptionTitle}>Bring Physical Copy</span>
+                          </div>
+                          <div className={styles.docOptionDesc}>
+                            Present the document in person at the Cemetery Office.
+                          </div>
+                        </button>
+                      </div>
+
+                      {deathCertMethod === 'UPLOAD' && (
+                        <div>
+                          <input
+                            type="file"
+                            ref={fileInputRef}
+                            style={{ display: 'none' }}
+                            accept=".pdf,image/png,image/jpeg,image/jpg,image/*"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleFileUpload(file);
+                            }}
+                          />
+
+                          {!uploadedFile ? (
+                            <div
+                              className={`${styles.uploadDropzone} ${isDragOver ? styles.uploadDropzoneActive : ''}`}
+                              onClick={() => fileInputRef.current?.click()}
+                              onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                              onDragLeave={() => setIsDragOver(false)}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                setIsDragOver(false);
+                                const file = e.dataTransfer.files?.[0];
+                                if (file) handleFileUpload(file);
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  fileInputRef.current?.click();
+                                }
+                              }}
+                            >
+                              <div className={styles.uploadIcon}>{isUploadingFile ? '⏳' : '📷'}</div>
+                              <div className={styles.uploadPrompt}>
+                                {isUploadingFile ? 'Uploading document…' : 'Tap to Take Photo or Choose File'}
+                              </div>
+                              <div className={styles.uploadFormats}>
+                                PDF, JPG, or PNG · Max size 15MB
+                              </div>
+                            </div>
+                          ) : (
+                            <div className={styles.uploadedFileCard}>
+                              <div className={styles.uploadedFileLeft}>
+                                {filePreviewUrl ? (
+                                  <img src={filePreviewUrl} alt="Death Certificate Preview" className={styles.fileThumbnail} />
+                                ) : (
+                                  <div className={styles.filePdfIcon}>PDF</div>
+                                )}
+                                <div className={styles.uploadedFileInfo}>
+                                  <div className={styles.uploadedFileName} title={uploadedFile.name}>
+                                    {uploadedFile.name}
+                                  </div>
+                                  <div className={styles.uploadedFileMeta}>
+                                    <span>✓ Ready to submit</span>
+                                    {uploadedFile.size && (
+                                      <span>· {(uploadedFile.size / 1024 / 1024).toFixed(2)} MB</span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className={styles.uploadedFileActions}>
+                                <button
+                                  type="button"
+                                  className={styles.btnReplaceFile}
+                                  onClick={() => fileInputRef.current?.click()}
+                                >
+                                  Replace
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.btnRemoveFile}
+                                  onClick={handleRemoveFile}
+                                >
+                                  ✕ Remove
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {uploadError && (
+                            <div className={styles.errMsg} style={{ marginTop: '6px' }}>
+                              ⚠️ {uploadError}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {deathCertMethod === 'PHYSICAL' && (
+                        <div className={styles.physicalNoticeCard}>
+                          <label className={styles.physicalCheckboxLabel}>
+                            <input
+                              type="checkbox"
+                              className={styles.physicalCheckbox}
+                              checked={physicalAgreed}
+                              onChange={(e) => handleSelectPhysical(e.target.checked)}
+                            />
+                            <span className={styles.physicalCheckboxText}>
+                              I will personally bring the Death Certificate to the Cemetery Office.
+                            </span>
+                          </label>
+                          <div className={styles.physicalNoticeInfo}>
+                            <strong>Notice:</strong> Bring the original or certified true copy to the Jasaan Cemetery Office (Municipal Hall, MEEDO Office) Mon–Fri, 8:00 AM – 5:00 PM.
+                          </div>
+                        </div>
+                      )}
+
+                      {errors.deathCert && (
+                        <div className={styles.errMsg} style={{ marginTop: '8px' }}>
+                          ⚠️ {errors.deathCert}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.formLabel} htmlFor="inq-notes">
+                        Additional Notes <span className={styles.optionalTag}>(Optional)</span>
+                      </label>
+                      <textarea
+                        id="inq-notes"
+                        className={styles.formTextarea}
+                        placeholder="Write any additional details or questions for the cemetery office…"
+                        value={formData.notes}
+                        onChange={e => handleInputChange('notes', e.target.value)}
+                      ></textarea>
+                    </div>
+                  </div>
+
+                  <div className={styles.cardFooterNav}>
+                    <button type="button" className={styles.btnPrev} onClick={() => { setStep(1); scrollToFormTop(); }} disabled={isSubmitting}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M19 12H5M12 5l-7 7 7 7" /></svg>
+                      Back
+                    </button>
+                    <button type="button" className={styles.btnNext} onClick={goToStep3} disabled={isSubmitting}>
+                      Review &amp; Confirm
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className={styles.stepPane}>
+                <div className={styles.formCard}>
+                  <div className={styles.cardHeader}>
+                    <div className={styles.cardHeaderLeft}>
+                      <span className={styles.cardStepBadge}>Step 3 of 3</span>
+                      <h2 className={styles.sectionHeading}>Review &amp; Confirm Inquiry</h2>
+                      <p className={styles.sectionSubheading}>
+                        Verify your details below before submitting. Tap Edit on either section to make changes.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className={styles.reviewGrid}>
+                    <div className={styles.reviewBlock}>
+                      <div className={styles.reviewBlockHead}>
+                        <span className={styles.reviewBlockTitle}>Personal Information</span>
+                        <button type="button" className={styles.reviewEditBtn} onClick={() => { setStep(1); scrollToFormTop(); }}>
+                          Edit
+                        </button>
+                      </div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Full Name</div><div className={styles.reviewVal}>{formData.firstName} {formData.lastName}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Email</div><div className={styles.reviewVal}>{formData.email} <span className={styles.inlineVerifiedTag}>✓ Verified</span></div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Mobile (SMS)</div><div className={styles.reviewVal}>{normalizedPhone || formData.phone}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Relationship</div><div className={styles.reviewVal}>{formData.relation}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Address</div><div className={styles.reviewVal}>{formData.address || 'Not provided'}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Notifications</div><div className={styles.reviewVal}>Automatic SMS &amp; Email enabled</div></div>
+                    </div>
+
+                    <div className={styles.reviewBlock}>
+                      <div className={styles.reviewBlockHead}>
+                        <span className={styles.reviewBlockTitle}>Inquiry Details</span>
+                        <button type="button" className={styles.reviewEditBtn} onClick={() => { setStep(2); scrollToFormTop(); }}>
+                          Edit
+                        </button>
+                      </div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Category</div><div className={styles.reviewVal}>{formData.reason}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Deceased</div><div className={styles.reviewVal}>{formData.deceased || 'Not specified'}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Plot / Section</div><div className={styles.reviewVal}>{formData.plot || 'Not specified'}</div></div>
+                      <div className={styles.reviewRow}>
+                        <div className={styles.reviewKey}>Death Certificate</div>
+                        <div className={styles.reviewVal}>
+                          {deathCertMethod === 'UPLOAD' ? (
+                            <span style={{ color: 'var(--primary-text)', fontWeight: 600 }}>📄 Uploaded ({uploadedFile?.name})</span>
+                          ) : (
+                            <span style={{ color: 'var(--primary-secondary)', fontWeight: 600 }}>🏢 Physical Copy (Bring to Cemetery Office)</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Notes</div><div className={styles.reviewVal}>{formData.notes || 'None'}</div></div>
+                    </div>
+                  </div>
+
+                  {submitError && (
+                    <div className={styles.submitErrorBanner}>
+                      <span>⚠️</span>
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
+                  <div className={styles.cardFooterNav}>
+                    <button type="button" className={styles.btnPrev} disabled={isSubmitting} onClick={() => { setStep(2); scrollToFormTop(); }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M19 12H5M12 5l-7 7 7 7" /></svg>
+                      Back
+                    </button>
+                    <button type="button" className={styles.btnSubmit} disabled={isSubmitting} onClick={handleFinalSubmit}>
+                      {isSubmitting ? (
+                        <><svg className={styles.spin} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Submitting…</>
+                      ) : (
+                        <><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M20 6L9 17l-5-5" /></svg> Submit Inquiry</>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+        </main>
+
+        {/* ── Compact Office Support Footer Strip ── */}
+        <footer className={styles.officeFooterBar}>
+          <span>📍 MEEDO Office, Municipal Hall, Jasaan</span>
+          <span className={styles.footerDot}>·</span>
+          <span>🕒 Mon–Fri, 8:00 AM – 5:00 PM</span>
+          <span className={styles.footerDot}>·</span>
+          <span>📞 (088) 000-0000</span>
+          <span className={styles.footerDot}>·</span>
+          <span>✉️ cemetery@jasaan.gov.ph</span>
+        </footer>
       </div>
     </div>
   );

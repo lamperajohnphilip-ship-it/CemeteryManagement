@@ -1,29 +1,31 @@
 .adminLayout {
   display: flex;
   min-height: 100vh;
-  background: var(--admin-bg);
-  color: var(--admin-text-main);
+  background: var(--ivory, var(--bg-page));
+  color: var(--text-primary);
   font-family: 'Jost', sans-serif;
-  margin-top: -60px; /* Offset root padding */
+  margin-top: 0;
   z-index: 100;
   position: relative;
-  transition: background 0.3s, color 0.3s;
+  transition: background 0.25s ease, color 0.25s ease;
 }
 
+/* ── Deep Emerald Sidebar ── */
 .sidebar {
   position: fixed;
   left: 0;
   top: 0;
   bottom: 0;
   width: 262px;
-  background: var(--admin-sidebar-bg);
-  border-right: 1px solid var(--admin-sidebar-border);
+  background: var(--sidebar-bg);
+  border-right: 1px solid rgba(230, 239, 234, 0.14);
   display: flex;
   flex-direction: column;
   z-index: 200;
-  transition: width 0.3s ease, background 0.3s, border-color 0.3s;
+  transition: width 0.3s ease, background 0.25s ease;
   overflow-y: auto;
   overflow-x: hidden;
+  box-shadow: 4px 0 20px rgba(17, 42, 30, 0.08);
 }
 
 .sidebarCollapsed {
@@ -32,7 +34,7 @@
 
 .sbLogo {
   padding: 22px 20px;
-  border-bottom: 1px solid var(--admin-sidebar-border);
+  border-bottom: 1px solid rgba(230, 239, 234, 0.14);
   display: flex;
   align-items: center;
   gap: 11px;
@@ -44,8 +46,8 @@
   right: 10px;
   top: 50%;
   transform: translateY(-50%);
-  background: var(--admin-input-bg);
-  border: 1px solid var(--admin-sidebar-border);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(197, 155, 95, 0.42);
   border-radius: 50%;
   width: 24px;
   height: 24px;
@@ -53,14 +55,15 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: #C8A84B;
-  font-size: 14px;
-  transition: all 0.2s;
+  color: var(--brass);
+  font-size: 11px;
+  transition: all 0.2s ease;
 }
 
 .sidebarToggle:hover {
-  background: rgba(200, 168, 75, 0.08);
-  border-color: rgba(200, 168, 75, 0.25);
+  background: rgba(197, 155, 95, 0.22);
+  border-color: var(--brass);
+  color: #FFFFFF;
 }
 
 .sidebarCollapsed .sidebarToggle {
@@ -71,32 +74,35 @@
 .sbSeal {
   width: 38px;
   height: 38px;
-  border: 1px solid rgba(200, 168, 75, 0.25);
+  border: 1.5px solid rgba(197, 155, 95, 0.6);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 18px;
-  color: #E2C97E;
-  background: rgba(200,168,75,0.03);
+  color: var(--brass);
+  background: rgba(255, 255, 255, 0.07);
   flex-shrink: 0;
 }
 
 .sbTitle h3 {
   font-family: 'Cormorant Garamond', serif;
-  font-size: 1rem;
+  font-size: 1.12rem;
   font-weight: 600;
-  color: #E2C97E;
+  color: #FFFFFF;
   letter-spacing: 0.04em;
   white-space: nowrap;
+  margin: 0;
 }
 
 .sbTitle p {
-  font-size: 0.6rem;
+  font-size: 0.62rem;
   text-transform: uppercase;
-  color: #4A4640;
+  color: #E6EFEA;
+  opacity: 0.85;
   letter-spacing: 0.1em;
   white-space: nowrap;
+  margin: 2px 0 0;
 }
 
 .sidebarCollapsed .sbTitle {
@@ -110,13 +116,14 @@
 }
 
 .navLabel {
-  font-size: 0.6rem;
+  font-size: 0.62rem;
   font-weight: 600;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #4A4640;
-  padding: 0 10px;
-  margin: 14px 0 5px;
+  color: #E6EFEA;
+  opacity: 0.68;
+  padding: 0 12px;
+  margin: 10px 0 8px;
   white-space: nowrap;
 }
 
@@ -125,31 +132,45 @@
 }
 
 .navItem {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 9px 12px;
   border-radius: 8px;
-  font-size: 0.83rem;
-  color: #7A7570;
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: #E6EFEA;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all 0.18s;
-  margin-bottom: 1px;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+  margin-bottom: 3px;
   white-space: nowrap;
   text-decoration: none;
 }
 
 .navItem:hover {
-  background: var(--admin-input-bg);
-  color: var(--admin-text-main);
+  background: rgba(255, 255, 255, 0.09);
+  color: #FFFFFF;
 }
 
 .navItemActive {
-  background: rgba(200, 168, 75, 0.08);
-  color: #E2C97E;
-  border-color: rgba(200, 168, 75, 0.25);
-  font-weight: 500;
+  background: rgba(197, 155, 95, 0.18);
+  color: #FFFFFF;
+  border-color: rgba(197, 155, 95, 0.45);
+  font-weight: 600;
+}
+
+.navItemActive::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--brass);
 }
 
 .navIcon {
@@ -170,57 +191,60 @@
 
 .sidebarCollapsed .navIcon {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .sbBottom {
   padding: 12px 10px;
-  border-top: 1px solid var(--admin-sidebar-border);
+  border-top: 1px solid rgba(230, 239, 234, 0.14);
   position: relative;
 }
 
 .sbProfile {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   padding: 9px 11px;
   border-radius: 8px;
-  background: var(--admin-input-bg);
-  border: 1px solid var(--admin-sidebar-border);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(230, 239, 234, 0.16);
   cursor: pointer;
-  transition: border-color 0.2s;
+  transition: border-color 0.2s ease, background 0.2s ease;
   position: relative;
   z-index: 5;
 }
 
 .sbProfile:hover {
-  border-color: rgba(200, 168, 75, 0.25);
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(197, 155, 95, 0.55);
 }
 
 .sbAvatar {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #B4944A, #7A5C1A);
+  background: linear-gradient(145deg, #D2AC72, #A88042);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
   font-weight: 700;
-  color: #0f0a00;
+  color: var(--text-primary);
   flex-shrink: 0;
 }
 
 .sbPinfo p {
-  font-size: 0.8rem;
-  font-weight: 500;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #FFFFFF;
   white-space: nowrap;
   margin: 0;
 }
 
 .sbPinfo span {
-  font-size: 0.65rem;
-  color: #4A4640;
+  font-size: 0.67rem;
+  color: #E6EFEA;
+  opacity: 0.82;
   white-space: nowrap;
 }
 
@@ -237,32 +261,35 @@
 .logoutMenu {
   position: absolute;
   bottom: 70px;
-  left: 20px;
-  right: 20px;
-  background: var(--admin-modal-bg);
-  border: 1px solid var(--admin-modal-border);
-  border-radius: 8px;
-  padding: 8px 0;
-  box-shadow: 0 -4px 20px rgba(0,0,0,0.15);
+  left: 14px;
+  right: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 12px 28px rgba(17, 42, 30, 0.18);
   z-index: 300;
 }
 
 .logoutItem {
-  padding: 10px 16px;
+  padding: 9px 12px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: #7A7570;
-  font-size: 0.85rem;
-  transition: all 0.15s;
+  gap: 9px;
+  color: var(--status-err-text);
+  font-size: 0.84rem;
+  font-weight: 500;
+  transition: background 0.15s ease, color 0.15s ease;
   cursor: pointer;
 }
 
 .logoutItem:hover {
-  background: rgba(200, 168, 75, 0.08);
-  color: #E2C97E;
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
 }
 
+/* ── Main Content Area (Soft Ivory) ── */
 .mainContent {
   margin-left: 262px;
   min-height: 100vh;
@@ -270,6 +297,7 @@
   flex-direction: column;
   transition: margin-left 0.3s ease;
   width: calc(100% - 262px);
+  background: var(--bg-page);
 }
 
 .mainExpanded {
@@ -280,30 +308,34 @@
 .topbar {
   position: sticky;
   top: 0;
-  height: 62px;
-  background: var(--admin-topbar-bg);
-  backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--admin-border);
+  height: 64px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: var(--shadow-xs);
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  gap: 20px;
+  padding: 0 26px;
+  gap: 18px;
   z-index: 100;
-  transition: background 0.3s, border-color 0.3s;
 }
 
 .mobileMenuBtn {
   display: none;
-  background: transparent;
-  border: 1px solid var(--admin-border);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   width: 36px;
   height: 36px;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: #C8A84B;
+  color: var(--primary-text);
   font-size: 18px;
+}
+
+.mobileMenuBtn:hover {
+  background: var(--status-ok-bg);
+  border-color: var(--primary-secondary);
 }
 
 .topbarTitle {
@@ -313,18 +345,18 @@
 
 .topbarTitle h2 {
   font-family: 'Cormorant Garamond', serif;
-  font-size: 1.3rem;
+  font-size: 1.4rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #E2C97E;
+  color: var(--text-primary);
   margin: 0;
 }
 
 .topbarTitle p {
   font-size: 0.72rem;
-  color: #7A7570;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,25 +369,27 @@
 }
 
 .topbarSearch input {
-  background: var(--admin-input-bg);
-  border: 1px solid var(--admin-input-border);
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 8px 13px 8px 33px;
-  color: var(--admin-text-main);
+  padding: 8px 13px 8px 34px;
+  color: var(--text-primary);
   font-family: 'Jost', sans-serif;
-  font-size: 0.82rem;
-  width: 190px;
+  font-size: 0.83rem;
+  width: 210px;
   outline: none;
-  transition: 0.2s;
+  transition: border-color 0.2s ease, width 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 }
 
 .topbarSearch input:focus {
-  border-color: #C8A84B;
-  width: 220px;
+  background: var(--bg-surface);
+  border-color: var(--primary-secondary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+  width: 240px;
 }
 
 .topbarSearch input::placeholder {
-  color: #4A4640;
+  color: var(--text-tertiary);
 }
 
 .searchIcon {
@@ -363,40 +397,48 @@
   left: 11px;
   top: 50%;
   transform: translateY(-50%);
-  color: #4A4640;
+  color: var(--text-secondary);
   font-size: 15px;
   pointer-events: none;
 }
 
 .tbBtn {
-  width: 36px;
-  height: 36px;
-  background: var(--admin-input-bg);
-  border: 1px solid var(--admin-input-border);
+  width: 38px;
+  height: 38px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   font-size: 15px;
+  color: var(--primary-text);
   position: relative;
   flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.tbBtn:hover {
+  background: var(--status-ok-bg);
+  border-color: var(--primary-secondary);
 }
 
 .notifPip {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  background: #C8A84B;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  background: var(--brass);
   border-radius: 50%;
-  border: 1.5px solid var(--admin-input-bg);
+  border: 1.5px solid #FFFFFF;
 }
 
 .contentWrapper {
   flex: 1;
-  padding: 24px 24px 28px;
+  padding: 24px 26px 32px;
+  background: var(--bg-page);
 }
 
 @media (max-width: 768px) {
@@ -415,7 +457,7 @@
     padding: 0 16px;
   }
   .topbarTitle h2 {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
   }
   .topbarTitle p {
     font-size: 0.65rem;
@@ -425,5 +467,8 @@
   }
   .mobileMenuBtn {
     display: flex;
+  }
+  .contentWrapper {
+    padding: 18px 16px 26px;
   }
 }

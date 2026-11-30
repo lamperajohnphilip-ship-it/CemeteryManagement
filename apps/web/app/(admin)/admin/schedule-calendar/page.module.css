@@ -10,13 +10,13 @@
   font-family: 'Cormorant Garamond', serif;
   font-size: 1.9rem;
   font-weight: 700;
-  color: #E2C97E;
+  color: var(--text-primary);
   margin: 0 0 4px 0;
   letter-spacing: 0.02em;
 }
 .pageHeader p {
   font-size: 0.85rem;
-  color: #7A7570;
+  color: var(--text-secondary);
   margin: 0;
   line-height: 1.5;
 }
@@ -38,6 +38,7 @@
   gap: 4px;
   position: relative;
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 .statCard::before {
   content: '';
@@ -46,27 +47,27 @@
   height: 3px;
   border-radius: 12px 12px 0 0;
 }
-.statAccepted::before { background: #4ade80; }
-.statPending::before { background: #e6b064; }
-.statTotal::before { background: #C8A84B; }
-.statToday::before { background: #60a5fa; }
+.statAccepted::before { background: var(--primary-secondary); }
+.statPending::before { background: var(--brass); }
+.statTotal::before { background: var(--primary); }
+.statToday::before { background: var(--primary); }
 .statLabel {
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #7A7570;
+  color: var(--text-secondary);
 }
 .statCount {
   font-size: 1.8rem;
   font-weight: 700;
-  color: #E2C97E;
+  color: var(--text-primary);
   line-height: 1;
   font-family: 'Cormorant Garamond', serif;
 }
 .statSub {
   font-size: 0.72rem;
-  color: #5a5650;
+  color: var(--text-secondary);
 }
 
 /* ---- Calendar Panel ---- */
@@ -76,6 +77,7 @@
   border-radius: 14px;
   overflow: hidden;
   margin-bottom: 24px;
+  box-shadow: var(--shadow-sm);
 }
 
 /* ---- Calendar Toolbar ---- */
@@ -94,9 +96,9 @@
   gap: 8px;
 }
 .calendarNavBtn {
-  background: rgba(200,168,75,0.08);
+  background: var(--status-ok-bg);
   border: 1px solid var(--admin-border);
-  color: #C8A84B;
+  color: var(--primary-text);
   border-radius: 8px;
   padding: 6px 12px;
   font-size: 0.78rem;
@@ -105,14 +107,14 @@
   transition: background 0.2s, border-color 0.2s;
 }
 .calendarNavBtn:hover {
-  background: rgba(200,168,75,0.15);
+  background: var(--status-ok-bg);
   border-color: rgba(200,168,75,0.3);
 }
 .calendarMonth {
   font-family: 'Cormorant Garamond', serif;
   font-size: 1.3rem;
   font-weight: 700;
-  color: #E2C97E;
+  color: var(--text-primary);
   min-width: 200px;
   text-align: center;
 }
@@ -122,9 +124,9 @@
   gap: 8px;
 }
 .todayBtn {
-  background: rgba(200,168,75,0.12);
-  border: 1px solid rgba(200,168,75,0.25);
-  color: #C8A84B;
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  color: var(--primary-text);
   border-radius: 8px;
   padding: 6px 14px;
   font-size: 0.78rem;
@@ -133,7 +135,7 @@
   transition: background 0.2s;
 }
 .todayBtn:hover {
-  background: rgba(200,168,75,0.22);
+  background: #C4DFCF;
 }
 .viewToggle {
   display: flex;
@@ -144,7 +146,7 @@
 .viewBtn {
   background: transparent;
   border: none;
-  color: #7A7570;
+  color: var(--text-secondary);
   padding: 6px 14px;
   font-size: 0.75rem;
   font-weight: 600;
@@ -152,11 +154,11 @@
   transition: background 0.2s, color 0.2s;
 }
 .viewBtn:hover {
-  background: rgba(200,168,75,0.08);
+  background: var(--status-ok-bg);
 }
 .viewBtnActive {
-  background: rgba(200,168,75,0.15);
-  color: #C8A84B;
+  background: var(--primary);
+  color: #FFFFFF;
 }
 
 /* ---- Calendar Grid ---- */
@@ -171,9 +173,9 @@
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #7A7570;
+  color: var(--text-secondary);
   border-bottom: 1px solid var(--admin-border);
-  background: rgba(0,0,0,0.15);
+  background: var(--bg-subtle);
 }
 .dayCell {
   min-height: 110px;
@@ -188,17 +190,17 @@
   border-right: none;
 }
 .dayCell:hover {
-  background: rgba(200,168,75,0.04);
+  background: var(--bg-subtle);
 }
 .dayCellOther {
   opacity: 0.3;
 }
 .dayCellToday {
-  background: rgba(200,168,75,0.06);
+  background: var(--bg-subtle);
 }
 .dayCellToday .dayNumber {
-  background: #C8A84B;
-  color: #0A0800;
+  background: var(--primary);
+  color: #FFFFFF;
   border-radius: 50%;
   width: 26px;
   height: 26px;
@@ -209,7 +211,7 @@
 .dayNumber {
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--admin-text-main, #E8E0D0);
+  color: var(--admin-text-main, #112A1E);
   margin-bottom: 4px;
   display: inline-flex;
   align-items: center;
@@ -240,39 +242,39 @@
   opacity: 0.85;
 }
 .eventAccepted {
-  background: rgba(74,222,128,0.15);
-  color: #4ade80;
-  border-left: 3px solid #4ade80;
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+  border-left: 3px solid var(--primary);
 }
 .eventPending {
-  background: rgba(230,176,100,0.15);
-  color: #e6b064;
-  border-left: 3px solid #e6b064;
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+  border-left: 3px solid #9A743B;
 }
 .eventRejected {
-  background: rgba(248,113,113,0.12);
-  color: #f87171;
-  border-left: 3px solid #f87171;
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+  border-left: 3px solid #991B1B;
 }
 .eventInprogress {
-  background: rgba(250,204,21,0.12);
-  color: #facc15;
-  border-left: 3px solid #facc15;
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+  border-left: 3px solid #9A743B;
 }
 .eventCancelled {
-  background: rgba(156,163,175,0.12);
-  color: #9ca3af;
-  border-left: 3px solid #9ca3af;
+  background: var(--status-neutral-bg);
+  color: var(--text-secondary);
+  border-left: 3px solid var(--text-secondary);
 }
 .moreEvents {
   font-size: 0.62rem;
-  color: #9A8A6A;
+  color: var(--text-secondary);
   padding: 2px 6px;
   cursor: pointer;
   font-weight: 600;
 }
 .moreEvents:hover {
-  color: #C8A84B;
+  color: var(--primary-text);
 }
 
 /* ---- Day View Panel ---- */
@@ -294,12 +296,12 @@
   font-family: 'Cormorant Garamond', serif;
   font-size: 1.2rem;
   font-weight: 700;
-  color: #E2C97E;
+  color: var(--text-primary);
 }
 .dayViewClose {
   background: none;
   border: none;
-  color: #7A7570;
+  color: var(--text-secondary);
   font-size: 1.1rem;
   cursor: pointer;
   padding: 4px 8px;
@@ -308,7 +310,7 @@
 }
 .dayViewClose:hover {
   background: rgba(200,168,75,0.1);
-  color: #C8A84B;
+  color: var(--primary-text);
 }
 .dayViewBody {
   padding: 16px 20px;
@@ -318,7 +320,7 @@
   align-items: flex-start;
   gap: 14px;
   padding: 12px 0;
-  border-bottom: 1px solid rgba(200,168,75,0.08);
+  border-bottom: 1px solid #E8F3ED;
 }
 .timeSlotRow:last-child {
   border-bottom: none;
@@ -326,7 +328,7 @@
 .timeSlotTime {
   font-size: 0.78rem;
   font-weight: 700;
-  color: #C8A84B;
+  color: var(--primary-text);
   min-width: 130px;
   font-family: 'DM Mono', monospace;
 }
@@ -334,7 +336,7 @@
   flex: 1;
 }
 .timeSlotEvent {
-  background: rgba(200,168,75,0.06);
+  background: var(--status-ok-bg);
   border: 1px solid var(--admin-border);
   border-radius: 10px;
   padding: 12px 16px;
@@ -343,24 +345,24 @@
 }
 .timeSlotEvent:hover {
   border-color: rgba(200,168,75,0.3);
-  background: rgba(200,168,75,0.08);
+  background: var(--status-ok-bg);
 }
 .timeSlotEventName {
   font-size: 0.88rem;
   font-weight: 600;
-  color: var(--admin-text-main, #E8E0D0);
+  color: var(--admin-text-main, #112A1E);
   margin-bottom: 4px;
 }
 .timeSlotEventMeta {
   font-size: 0.74rem;
-  color: #7A7570;
+  color: var(--text-secondary);
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
 }
 .timeSlotAvailable {
   font-size: 0.78rem;
-  color: #4ade80;
+  color: var(--primary-text);
   font-style: italic;
   padding: 8px 0;
 }
@@ -369,7 +371,7 @@
 .modalOverlay {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.6);
+  background: var(--overlay-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -378,14 +380,14 @@
   backdrop-filter: blur(4px);
 }
 .modal {
-  background: var(--admin-panel-bg, #141210);
-  border: 1px solid var(--admin-border, rgba(200,168,75,0.12));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
   border-radius: 16px;
   width: 100%;
   max-width: 560px;
   max-height: 85vh;
   overflow-y: auto;
-  box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+  box-shadow: 0 18px 40px rgba(17, 42, 30, 0.14);
 }
 .modalHeader {
   padding: 18px 22px;
@@ -398,7 +400,7 @@
   font-family: 'Cormorant Garamond', serif;
   font-size: 1.2rem;
   font-weight: 700;
-  color: #E2C97E;
+  color: var(--text-primary);
   margin: 0;
   display: flex;
   align-items: center;
@@ -407,7 +409,7 @@
 .modalClose {
   background: none;
   border: none;
-  color: #7A7570;
+  color: var(--text-secondary);
   font-size: 1.2rem;
   cursor: pointer;
   padding: 4px;
@@ -417,7 +419,7 @@
 }
 .modalClose:hover {
   background: rgba(200,168,75,0.1);
-  color: #C8A84B;
+  color: var(--primary-text);
 }
 .modalBody {
   padding: 20px 22px;
@@ -437,7 +439,7 @@
   gap: 10px;
 }
 .detailCard {
-  background: rgba(0,0,0,0.15);
+  background: var(--bg-subtle);
   border: 1px solid var(--admin-border);
   border-radius: 10px;
   padding: 12px 14px;
@@ -450,16 +452,16 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #7A7570;
+  color: var(--text-secondary);
   margin-bottom: 4px;
 }
 .detailValue {
   font-size: 0.85rem;
-  color: var(--admin-text-main, #E8E0D0);
+  color: var(--admin-text-main, #112A1E);
   font-weight: 500;
 }
 .highlight {
-  color: #C8A84B;
+  color: var(--primary-text);
 }
 
 /* ---- Status Badges ---- */
@@ -475,31 +477,31 @@
   letter-spacing: 0.04em;
 }
 .badgeAccepted {
-  background: rgba(74,222,128,0.12);
-  color: #4ade80;
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
 }
 .badgePending {
-  background: rgba(230,176,100,0.12);
-  color: #e6b064;
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
 }
 .badgeRejected {
-  background: rgba(248,113,113,0.12);
-  color: #f87171;
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
 }
 .badgeInprogress {
-  background: rgba(250,204,21,0.12);
-  color: #facc15;
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
 }
 .badgeCancelled {
-  background: rgba(156,163,175,0.12);
-  color: #9ca3af;
+  background: var(--status-neutral-bg);
+  color: var(--text-secondary);
 }
 
 /* ---- Buttons ---- */
 .btnGold {
-  background: linear-gradient(135deg, #C8A84B, #a38a3a);
+  background: var(--primary);
   border: none;
-  color: #0A0800;
+  color: #FFFFFF;
   border-radius: 8px;
   padding: 8px 18px;
   font-size: 0.82rem;
@@ -523,22 +525,22 @@
   align-items: center;
   gap: 6px;
   font-size: 0.72rem;
-  color: #7A7570;
+  color: var(--text-secondary);
 }
 .legendDot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
 }
-.legendAccepted { background: #4ade80; }
-.legendPending { background: #e6b064; }
-.legendRejected { background: #f87171; }
+.legendAccepted { background: var(--primary-secondary); }
+.legendPending { background: var(--brass); }
+.legendRejected { background: #B91C1C; }
 
 /* ---- Empty State ---- */
 .emptyState {
   text-align: center;
   padding: 60px 20px;
-  color: #5A5650;
+  color: var(--text-secondary);
 }
 .emptyIcon {
   font-size: 3rem;
@@ -546,13 +548,13 @@
   opacity: 0.4;
 }
 .emptyState h5 {
-  color: #7A7570;
+  color: var(--text-secondary);
   margin: 0 0 6px;
   font-size: 1rem;
 }
 .emptyState p {
   font-size: 0.82rem;
-  color: #5A5650;
+  color: var(--text-secondary);
   margin: 0;
 }
 
@@ -562,7 +564,7 @@
   justify-content: center;
   align-items: center;
   padding: 80px 20px;
-  color: #7A7570;
+  color: var(--text-secondary);
   font-size: 0.85rem;
   gap: 8px;
 }
@@ -604,185 +606,3 @@
     min-height: 50px;
   }
 }
-
-/* ========================================================
-   LIGHT MODE OVERRIDES FOR ADMIN SCHEDULE CALENDAR
-   ======================================================== */
-:global(html[data-theme="light"]) .pageHeader h3 {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .pageHeader p {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .statCard {
-  background: var(--admin-card-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05) !important;
-}
-
-:global(html[data-theme="light"]) .statLabel {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .statCount {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .statSub {
-  color: var(--admin-text-dark) !important;
-}
-
-:global(html[data-theme="light"]) .calendarPanel {
-  background: var(--admin-card-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05) !important;
-}
-
-:global(html[data-theme="light"]) .calendarToolbar {
-  border-bottom: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .calendarNavBtn {
-  background: var(--admin-input-bg) !important;
-  border: 1px solid var(--admin-input-border) !important;
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .calendarNavBtn:hover {
-  background: var(--admin-gold-hover) !important;
-  border-color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .calendarMonth {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .todayBtn {
-  background: var(--admin-gold-hover) !important;
-  border: 1px solid var(--admin-gold) !important;
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .viewToggle {
-  border: 1px solid var(--admin-input-border) !important;
-}
-
-:global(html[data-theme="light"]) .viewBtn {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .viewBtn:hover {
-  background: var(--admin-gold-hover) !important;
-}
-
-:global(html[data-theme="light"]) .viewBtnActive {
-  background: var(--admin-gold) !important;
-  color: #ffffff !important;
-}
-
-:global(html[data-theme="light"]) .dayHeader {
-  background: var(--admin-table-hdr-bg) !important;
-  color: var(--admin-gold) !important;
-  border-bottom: 2px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .dayCell {
-  border-right: 1px solid var(--admin-border) !important;
-  border-bottom: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .dayCell:hover {
-  background: #f5f0e8 !important;
-}
-
-:global(html[data-theme="light"]) .dayCellToday {
-  background: rgba(161, 98, 7, 0.08) !important;
-}
-
-:global(html[data-theme="light"]) .dayCellToday .dayNumber {
-  background: var(--admin-gold) !important;
-  color: #ffffff !important;
-}
-
-:global(html[data-theme="light"]) .dayNumber {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .dayViewPanel {
-  background: var(--admin-card-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .dayViewHeader {
-  border-bottom: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .dayViewTitle {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotRow {
-  border-bottom: 1px solid var(--admin-border-subtle) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotTime {
-  color: var(--admin-gold) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotEvent {
-  background: var(--admin-input-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotEvent:hover {
-  border-color: var(--admin-gold) !important;
-  background: var(--admin-gold-hover) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotEventName {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .timeSlotEventMeta {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .modal {
-  background: #ffffff !important;
-  border: 1px solid var(--admin-border) !important;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.15) !important;
-}
-
-:global(html[data-theme="light"]) .modalHeader {
-  background: var(--admin-table-hdr-bg) !important;
-  border-bottom: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .modalHeader h3 {
-  color: var(--admin-header-text) !important;
-}
-
-:global(html[data-theme="light"]) .modalFooter {
-  background: var(--admin-table-hdr-bg) !important;
-  border-top: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .detailCard {
-  background: var(--admin-input-bg) !important;
-  border: 1px solid var(--admin-border) !important;
-}
-
-:global(html[data-theme="light"]) .detailLabel {
-  color: var(--admin-text-muted) !important;
-}
-
-:global(html[data-theme="light"]) .detailValue {
-  color: var(--admin-text-main) !important;
-}
-
-:global(html[data-theme="light"]) .detailValue.highlight {
-  color: var(--admin-gold) !important;
-}
-

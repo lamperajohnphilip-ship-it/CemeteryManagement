@@ -96,7 +96,7 @@ export default function FeedbackPage() {
 
   const renderStars = (rating: number) => {
     return Array.from({ length: 5 }).map((_, i) => (
-      <svg key={i} width="14" height="14" viewBox="0 0 24 24" fill={i < rating ? '#E2C97E' : 'none'} stroke={i < rating ? '#E2C97E' : '#7A7570'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: '2px'}}>
+      <svg key={i} width="14" height="14" viewBox="0 0 24 24" fill={i < rating ? '#C59B5F' : 'none'} stroke={i < rating ? '#C59B5F' : '#4B6356'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: '2px'}}>
         <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
       </svg>
     ));
@@ -118,7 +118,7 @@ export default function FeedbackPage() {
         <div className={styles.statCard}>
           <div className={styles.statLabel}>Average Rating</div>
           <div className={styles.statNumber} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="#E2C97E" stroke="#E2C97E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="#C59B5F" stroke="#C59B5F" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
             </svg>
             {avgRating}
@@ -171,13 +171,13 @@ export default function FeedbackPage() {
                       {feedback.comment ? (
                         <div style={{ lineHeight: '1.4' }}>{feedback.comment}</div>
                       ) : (
-                        <span style={{ color: '#7A7570', fontStyle: 'italic' }}>No comment provided</span>
+                        <span style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>No comment provided</span>
                       )}
                     </td>
                     <td className={styles.td} style={{ textAlign: 'center' }}>
                       <button 
                         onClick={() => handleDelete(feedback.id)}
-                        style={{ background: 'none', border: 'none', color: '#ff6b6b', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ background: 'none', border: 'none', color: 'var(--status-err-text)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         title="Delete Feedback"
                       >
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>

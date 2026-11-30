@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '../../../../../lib/auth';
+import { fetchSemaphoreAccount } from '../../../../../lib/semaphore-client';
 
 /**
  * GET /api/admin/sms/test
- * Diagnostic endpoint to verify Semaphore API key connectivity and account credits.
+ * Diagnostic endpoint to verify Semaphore API v4 connectivity and credit balance.
+ * Uses server-side environment variables (API_BASE_URL, API_KEY / SEMAPHORE_API_KEY).
  * Restricted to Super Administrator only.
  */
 export async function GET(_req: NextRequest) {
@@ -16,54 +18,41 @@ export async function GET(_req: NextRequest) {
     );
   }
 
-  const rawKey =
-    process.env.SEMAPHORE_API_KEY ||
-    process.env.SEMAPHORE ||
-    '7b6050e0796a02631c5d5887ed34a916';
-  const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
-  const senderName = (process.env.SEMAPHORE_SENDER_NAME || 'SEMAPHORE').trim().replace(/^["']|["']$/g, '');
+  const result = await fetchSemaphoreAccount();
 
-  if (!apiKey || apiKey.toLowerCase() === 'your_semaphore_api_key_here') {
-    return NextResponse.json({
-      success: false,
-      configured: false,
-      message: 'SEMAPHORE_API_KEY is not configured in .env or Vercel Environment Variables.',
-    }, { status: 400 });
+  if (!result.configured) {
+    return NextResponse.json(
+      {
+        success: false,
+        configured: false,
+        message: result.error || 'API_KEY / SEMAPHORE_API_KEY is not configured in environment variables.',
+      },
+      { status: 400 }
+    );
   }
 
-  try {
-    const res = await fetch(`https://api.semaphore.co/api/v4/account?apikey=${apiKey}`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-      return NextResponse.json({
+  if (!result.success) {
+    return NextResponse.json(
+      {
         success: false,
         configured: true,
-        httpStatus: res.status,
-        error: data,
-        message: 'Semaphore API key was rejected by the gateway. Please verify your key on semaphore.co.',
-      }, { status: res.status });
-    }
-
-    return NextResponse.json({
-      success: true,
-      configured: true,
-      senderName,
-      account: data,
-      message: 'Semaphore API connected successfully!',
-    });
-  } catch (error: any) {
-    console.error('Semaphore fetch error:', error);
-    return NextResponse.json({
-      success: false,
-      configured: true,
-      error: error?.message || 'Failed to connect to Semaphore gateway.',
-      cause: error?.cause ? String(error.cause) : undefined,
-      code: error?.cause?.code || error?.code,
-    }, { status: 500 });
+        httpStatus: result.httpStatus,
+        error: result.error,
+        message: result.error || 'Semaphore API key was rejected or gateway is unreachable.',
+      },
+      { status: result.httpStatus && result.httpStatus >= 400 ? result.httpStatus : 502 }
+    );
   }
+
+  return NextResponse.json({
+    success: true,
+    configured: true,
+    senderName: result.senderName,
+    activeSenderNames: result.activeSenderNames || [],
+    senderNameWarning: result.senderNameWarning || null,
+    account: result.account,
+    message: result.senderNameWarning
+      ? `Semaphore API connected, but check sender name: ${result.senderNameWarning}`
+      : 'Semaphore API connected successfully!',
+  });
 }
