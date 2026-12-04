@@ -148,10 +148,6 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
     transform: `rotate(${position.rotation ?? 0}deg)`,
     transformOrigin: 'center',
   };
-  const personStackLayers = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
-  const layerRise = personStackLayers * 4;
-  const raisedPlotX = Math.max(0, position.x - layerRise);
-  const raisedPlotY = Math.max(0, position.y - layerRise);
   return (
     <Fragment>
       <div className={mapStyles.plotFrame} data-public-plot-frame={plot.id} style={plotFrameStyle}>
@@ -161,11 +157,6 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
           aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
           aria-pressed={isSelected}
           title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
-          style={{
-            position: 'relative',
-            zIndex: personStackLayers + 1,
-            transform: `translate(${-layerRise}px, ${-layerRise}px)`,
-          }}
           onClick={event => {
             if (isChoosingRouteStart) {
               event.preventDefault();
@@ -187,8 +178,8 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
             className={styles.locationMarker}
             aria-hidden="true"
             style={{
-              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((raisedPlotY + position.height / 2) / mapHeight) * 100}%`,
+              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((position.y + position.height / 2) / mapHeight) * 100}%`,
               transform: `translate(-50%, -100%) scale(${1 / zoom})`,
             }}
           >
@@ -205,8 +196,8 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
           <span
             className={mapStyles.selectedPlotLabel}
             style={{
-              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
+              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((position.y - 7 / zoom) / mapHeight) * 100}%`,
               bottom: 'auto',
               transform: `translate(-50%, -100%) scale(${1 / zoom})`,
               transformOrigin: 'bottom center',

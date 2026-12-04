@@ -562,17 +562,6 @@
   filter: none;
 }
 
-.personStackLayer {
-  position: absolute;
-  inset: 0;
-  display: block;
-  border: 1px solid #41443c;
-  background: #8b8e82;
-  box-shadow: none;
-  filter: none;
-  pointer-events: none;
-}
-
 .rotateHandle {
   position: absolute;
   top: -24px;

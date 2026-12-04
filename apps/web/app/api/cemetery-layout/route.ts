@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
   getDefaultCemeteryRoads,
+  getGraveLayerCount,
+  getGraveLayerStatus,
   isCemeteryMaps,
   normalizeLegacyCemeteryLandmarks,
   type PublicCemeteryMap,
@@ -44,23 +46,24 @@ export async function GET() {
       plots: map.plots.map(plot => ({
         id: plot.id,
         label: plot.label,
-        status: plot.people?.length
-          ? 'occupied'
-          : plot.status === 'reserved' || plot.status === 'maintenance'
-            ? plot.status
-            : 'available',
-        layerCount: plot.layerCount,
+        status: getGraveLayerStatus(plot, 0),
+        layerCount: getGraveLayerCount(plot),
+        layerStatuses: Array.from(
+          { length: getGraveLayerCount(plot) },
+          (_, layerIndex) => getGraveLayerStatus(plot, layerIndex),
+        ),
         position: plot.position,
         referenceBlue: plot.referenceBlue,
         people: map.publicationStatus === 'creating'
           ? []
-          : (plot.people ?? []).map(person => ({
+          : (plot.people ?? []).map((person, index) => ({
               id: person.id,
               name: person.name,
               birthDate: person.birthDate,
               deathDate: person.deathDate,
               photoDataUrl: person.photoDataUrl,
               memorialText: person.memorialText,
+              layerIndex: person.layerIndex ?? index,
             })),
       })),
     }));

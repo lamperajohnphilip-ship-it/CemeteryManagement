@@ -1450,6 +1450,107 @@
   padding: 16px;
 }
 
+.emptyLayerCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--admin-card-bg);
+}
+
+.emptyLayerPhoto {
+  position: relative;
+  width: 100%;
+  height: clamp(150px, 18vw, 210px);
+  overflow: hidden;
+  border-bottom: 1px solid var(--admin-border);
+  background: var(--admin-input-bg);
+}
+
+.emptyLayerContent {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 17px 18px 20px;
+}
+
+.emptyLayerMeta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emptyLayerBadge {
+  border: 1px solid var(--status-ok-border);
+  border-radius: 999px;
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+  padding: 2px 7px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.emptyLayerCard[data-status='reserved'] .emptyLayerBadge {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+}
+
+.emptyLayerCard[data-status='maintenance'] .emptyLayerBadge {
+  border-color: var(--admin-border);
+  background: var(--admin-input-bg);
+  color: var(--admin-text-muted);
+}
+
+.emptyLayerCard[data-status='occupied'] .emptyLayerBadge {
+  border-color: var(--status-err-border);
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+}
+
+.emptyLayerTitle {
+  overflow: hidden;
+  color: var(--admin-text-main);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emptyLayerDescription {
+  max-width: 30ch;
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.emptyLayerAddButton {
+  min-width: 140px;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+@media (max-width: 560px) {
+  .emptyLayerPhoto {
+    height: 170px;
+  }
+
+  .emptyLayerContent {
+    padding: 16px 14px 18px;
+  }
+
+  .emptyLayerAddButton {
+    width: 100%;
+  }
+}
+
 .photoPreviewBackdrop {
   position: fixed;
   z-index: 1100;
@@ -1525,6 +1626,283 @@
   background: var(--admin-modal-bg);
   box-shadow: var(--shadow-lg);
   padding: 28px;
+}
+
+.residentModal {
+  width: min(100%, 560px);
+  max-height: min(92vh, 820px);
+  overflow: auto;
+  border: 1px solid rgba(197, 155, 95, 0.72);
+  border-radius: 18px;
+  background: #fbfaf5;
+  box-shadow: 0 24px 70px rgba(8, 24, 17, 0.38);
+  padding: 0;
+}
+
+.residentForm {
+  min-width: 0;
+}
+
+.residentModalHeader {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  overflow: hidden;
+  border-top: 4px solid #c59b5f;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(206, 184, 116, 0.18), transparent 48%),
+    linear-gradient(118deg, #1d4938 0%, #153629 58%, #10281f 100%);
+  padding: 22px 28px 19px;
+}
+
+.residentModalHeader::after {
+  position: absolute;
+  top: -72px;
+  right: 68px;
+  width: 194px;
+  height: 194px;
+  border: 1px solid rgba(232, 214, 159, 0.12);
+  border-radius: 50%;
+  box-shadow: 0 0 0 18px rgba(232, 214, 159, 0.035), 0 0 0 38px rgba(232, 214, 159, 0.025);
+  content: '';
+  pointer-events: none;
+}
+
+.residentModalHeader > div,
+.residentCloseButton {
+  position: relative;
+  z-index: 1;
+}
+
+.residentModalHeader h2 {
+  margin: 5px 0 11px;
+  color: #fffdf6;
+  font-family: 'Cinzel', serif;
+  font-size: 1.55rem;
+  font-weight: 600;
+}
+
+.residentModalHeader .modalEyebrow {
+  color: #d6c58e;
+  font-size: 0.63rem;
+}
+
+.residentModalPlot {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  border: 1px solid rgba(230, 215, 170, 0.32);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5efd9;
+  padding: 0 9px;
+  font: 600 0.7rem 'DM Mono', monospace;
+}
+
+.residentCloseButton {
+  flex: 0 0 34px;
+  border-color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fffdf6;
+  font-size: 1.35rem;
+}
+
+.residentCloseButton:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.residentFormBody {
+  display: grid;
+  min-width: 0;
+  background:
+    linear-gradient(90deg, transparent 0, transparent 27px, rgba(197, 155, 95, 0.09) 28px, transparent 29px),
+    #fffefa;
+  padding: 15px 28px 21px;
+}
+
+.residentFormBody > .fieldLabel:first-child {
+  margin-top: 0;
+}
+
+.residentFormBody .fieldLabel {
+  margin: 14px 0 6px;
+  color: #315343;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.residentFormBody .textInput {
+  border-color: #d5d9cd;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.residentFormBody .textInput:focus {
+  border-color: #397156;
+  box-shadow: 0 0 0 3px rgba(57, 113, 86, 0.12);
+}
+
+.residentTextarea {
+  min-height: 70px;
+  resize: vertical;
+  padding: 10px 11px;
+  line-height: 1.45;
+}
+
+.residentFormBody .dateFields {
+  margin-top: 15px;
+  border: 1px solid #e0e2d9;
+  border-radius: 11px;
+  background: #f5f6f0;
+  padding: 11px 12px 12px;
+}
+
+.residentFormBody .dateFields .fieldLabel {
+  margin: 0 0 6px;
+  font-size: 0.62rem;
+}
+
+.residentPhotoField {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+  border: 1px solid #e0e2d9;
+  border-radius: 11px;
+  background: #f5f6f0;
+  padding: 12px;
+}
+
+.residentPhotoHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.residentPhotoHeading .fieldLabel {
+  margin: 0;
+}
+
+.residentPhotoActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.visuallyHiddenInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.residentPhotoOption {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #d5d9cd;
+  border-radius: 9px;
+  background: #fff;
+  color: #244735;
+  cursor: pointer;
+  font: 600 0.78rem 'Jost', sans-serif;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.residentPhotoOption:hover {
+  border-color: #ad9453;
+  background: #f6f1df;
+}
+
+.residentPhotoOption:active {
+  transform: translateY(1px);
+}
+
+.residentPhotoOption:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.residentPhotoOption svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.residentPhotoPreview {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 0;
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  background: var(--admin-input-bg);
+  padding: 9px;
+}
+
+.residentPhotoPreview img {
+  width: 48px;
+  height: 56px;
+  border-radius: 6px;
+}
+
+.residentPhotoPreview > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.residentPhotoPreview strong {
+  color: var(--admin-text-main);
+  font-size: 0.74rem;
+}
+
+.residentPhotoPreview span {
+  color: var(--admin-text-muted);
+  font-size: 0.67rem;
+  line-height: 1.35;
+}
+
+.removePhotoButton {
+  border: 0;
+  background: transparent;
+  color: var(--status-err-text);
+  cursor: pointer;
+  font: 600 0.7rem 'Jost', sans-serif;
+  padding: 6px;
+}
+
+.removePhotoButton:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--status-err-text);
+  outline-offset: 2px;
+}
+
+.residentPhotoField .fieldHint {
+  margin-top: 0;
+}
+
+.residentModalActions {
+  border-top: 1px solid var(--admin-border);
+  background: #f3f4ee;
+  padding: 15px 28px 20px;
 }
 
 .modalHeader {
@@ -1683,6 +2061,37 @@
 @media (max-width: 560px) {
   .page {
     padding: 20px 12px 28px;
+  }
+
+  .residentModal {
+    max-height: calc(100dvh - 24px);
+    border-radius: 14px;
+  }
+
+  .residentModalHeader {
+    padding: 18px 18px 16px;
+  }
+
+  .residentModalHeader h2 {
+    font-size: 1.35rem;
+  }
+
+  .residentFormBody {
+    padding: 15px 18px 18px;
+  }
+
+  .residentPhotoActions {
+    gap: 8px;
+  }
+
+  .residentModalActions {
+    padding: 13px 18px 16px;
+  }
+
+  .residentModalActions .secondaryButton,
+  .residentModalActions .primaryButton {
+    flex: 1;
+    min-width: 0;
   }
 
   .overviewDetails {

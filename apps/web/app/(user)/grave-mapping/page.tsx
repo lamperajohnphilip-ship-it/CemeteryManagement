@@ -5,7 +5,15 @@ import Image from 'next/image';
 import Link from 'next/link';
 import Map2DView from './Map2DView';
 import { getDefaultPlotPosition, MAP_HEIGHT, MAP_WIDTH } from '../../(admin)/admin/grave-mapping/mapGeometry';
-import { isPublicCemeteryMaps, type PublicCemeteryMap, type PublicGravePlot } from '../../../lib/cemetery-map';
+import {
+  getGraveLayerCount,
+  getGraveLayerLabel,
+  getGraveLayerPerson,
+  getGraveLayerStatus,
+  isPublicCemeteryMaps,
+  type PublicCemeteryMap,
+  type PublicGravePlot,
+} from '../../../lib/cemetery-map';
 import {
   readCachedPublicCemeteryMaps,
   writeCachedPublicCemeteryMaps,
@@ -52,13 +60,21 @@ function getGraveSearchMatchScore(plot: PublicGravePlot, query: string): number 
   const label = plot.label.toLocaleLowerCase();
   const id = plot.id.toLocaleLowerCase();
   const names = plot.people.map(person => person.name.toLocaleLowerCase());
+  const subgraveMatch = /^(.+)\.(\d+)$/.exec(query);
+  const matchesLayer = Boolean(
+    subgraveMatch &&
+    subgraveMatch[1] === label &&
+    Number(subgraveMatch[2]) < getGraveLayerCount(plot),
+  );
   if (
     !label.includes(query) &&
     !id.includes(query) &&
-    !names.some(name => name.includes(query))
+    !names.some(name => name.includes(query)) &&
+    !matchesLayer
   ) {
     return Number.POSITIVE_INFINITY;
   }
+  if (matchesLayer) return 0;
   if (label === query) return 0;
   if (label.startsWith(query)) return 1;
   if (names.some(name => name.startsWith(query))) return 2;
@@ -81,7 +97,7 @@ export default function MappingPage() {
   const [maps, setMaps] = useState<PublicCemeteryMap[]>([]);
   const [selectedMapId, setSelectedMapId] = useState('');
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
-  const [selectedPersonIndex, setSelectedPersonIndex] = useState(0);
+  const [selectedLayerIndex, setSelectedLayerIndex] = useState(0);
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -226,6 +242,7 @@ export default function MappingPage() {
     const params = new URLSearchParams(window.location.search);
     const mapId = params.get('map');
     const plotId = params.get('grave');
+    const requestedLayerIndex = Number(params.get('layer') ?? 0);
     if (!mapId && !plotId) return;
 
     const sharedMap = maps.find(map => map.id === mapId && isMapPublished(map));
@@ -237,7 +254,13 @@ export default function MappingPage() {
 
     setSelectedMapId(sharedMap.id);
     setSelectedPlotId(sharedPlot.id);
-    setSelectedPersonIndex(0);
+    setSelectedLayerIndex(
+      Number.isInteger(requestedLayerIndex) &&
+      requestedLayerIndex >= 0 &&
+      requestedLayerIndex < getGraveLayerCount(sharedPlot)
+        ? requestedLayerIndex
+        : 0,
+    );
     setSharedLocationPlotId(sharedPlot.id);
     setIsDetailsOpen(true);
   }, [isLoading, maps]);
@@ -304,21 +327,25 @@ export default function MappingPage() {
       }${cacheWarning ? ` | ${cacheWarning}` : ''}`
     : cacheWarning;
   const selectedPlot = selectedMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
+  const selectedLayerCount = selectedPlot ? getGraveLayerCount(selectedPlot) : 1;
+  const activeLayerIndex = Math.min(selectedLayerIndex, selectedLayerCount - 1);
+  const activeLayerPerson = selectedPlot
+    ? getGraveLayerPerson(selectedPlot, activeLayerIndex)
+    : undefined;
+  const activeLayerStatus = selectedPlot
+    ? getGraveLayerStatus(selectedPlot, activeLayerIndex)
+    : 'available';
   const inquiryHref = useMemo(() => {
     if (!selectedMap || !selectedPlot) return '/inquiries';
     const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
-      ? `Grave ${selectedPlot.label.trim()}`
-      : selectedPlot.label;
+      ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
+      : getGraveLayerLabel(selectedPlot.label, activeLayerIndex);
     const params = new URLSearchParams({
       plot: `${selectedMap.name} · ${graveLabel}`,
       notes: `I would like to inquire about the availability of ${graveLabel} in ${selectedMap.name}.`,
     });
     return `/inquiries?${params.toString()}`;
-  }, [selectedMap, selectedPlot]);
-  const activePersonIndex = Math.min(
-    selectedPersonIndex,
-    Math.max(0, (selectedPlot?.people.length ?? 1) - 1),
-  );
+  }, [activeLayerIndex, selectedMap, selectedPlot]);
   const visiblePlotIds = useMemo(
     () => new Set(selectedMap?.plots.map(plot => plot.id) ?? []),
     [selectedMap],
@@ -327,7 +354,7 @@ export default function MappingPage() {
     if (!isMapPublished(map)) return;
     setSelectedMapId(map.id);
     setSelectedPlotId(getDefaultPlotId(map) || null);
-    setSelectedPersonIndex(0);
+    setSelectedLayerIndex(0);
     setSharedLocationPlotId(null);
     setShareFeedback(null);
     setSearchError('');
@@ -338,11 +365,21 @@ export default function MappingPage() {
   };
 
   const selectGraveSuggestion = (plot: PublicGravePlot) => {
+    const subgraveMatch = /^(.+)\.(\d+)$/.exec(searchQuery);
+    const requestedLayerIndex = subgraveMatch &&
+      subgraveMatch[1] === plot.label.toLocaleLowerCase()
+      ? Number(subgraveMatch[2])
+      : null;
     const matchedPersonIndex = plot.people.findIndex(person =>
       person.name.toLocaleLowerCase().includes(searchQuery),
     );
+    const matchedPerson = matchedPersonIndex >= 0 ? plot.people[matchedPersonIndex] : undefined;
     setSelectedPlotId(plot.id);
-    setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
+    setSelectedLayerIndex(
+      requestedLayerIndex !== null && requestedLayerIndex < getGraveLayerCount(plot)
+        ? requestedLayerIndex
+        : Math.max(0, matchedPerson?.layerIndex ?? matchedPersonIndex),
+    );
     setSharedLocationPlotId(null);
     setShareFeedback(null);
     setIsDetailsOpen(true);
@@ -369,12 +406,13 @@ export default function MappingPage() {
     if (!selectedMap || !selectedPlot) return;
 
     const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
-      ? `Grave ${selectedPlot.label.trim()}`
-      : selectedPlot.label;
+      ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
+      : getGraveLayerLabel(selectedPlot.label, activeLayerIndex);
     const shareUrl = new URL(window.location.href);
     shareUrl.searchParams.delete('locate');
     shareUrl.searchParams.set('map', selectedMap.id);
     shareUrl.searchParams.set('grave', selectedPlot.id);
+    shareUrl.searchParams.set('layer', String(activeLayerIndex));
     setShareFeedback(null);
 
     try {
@@ -409,7 +447,7 @@ export default function MappingPage() {
 
   const selectPlot = useCallback((plot: PublicGravePlot) => {
     setSelectedPlotId(plot.id);
-    setSelectedPersonIndex(0);
+    setSelectedLayerIndex(0);
     setSharedLocationPlotId(null);
     setShareFeedback(null);
   }, []);
@@ -650,28 +688,37 @@ export default function MappingPage() {
                 }}
                 aria-label={`View details for ${
                   /^\d+$/.test(selectedPlot.label.trim())
-                    ? `Grave ${selectedPlot.label.trim()}`
-                    : selectedPlot.label
+                  ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
+                  : getGraveLayerLabel(selectedPlot.label, activeLayerIndex)
                 }`}
               >
                 <span className={styles.detailsButtonMarker} aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none">
-                    <path d="M6 20V9a6 6 0 0 1 12 0v11M4 20h16" />
-                    <path d="M12 7v5m-2.5-2.5h5" />
+                    <circle cx="12" cy="12" r="8" />
+                    <circle cx="12" cy="12" r="2.5" />
+                    <path d="M12 1.5v4m0 13v4m10.5-10.5h-4m-13 0h-4" />
                   </svg>
                 </span>
                 <span className={styles.detailsButtonCopy}>
-                  <span className={styles.detailsButtonEyebrow}>LOCATION FOUND</span>
-                  <span className={styles.detailsButtonLabel}>
-                    {/^\d+$/.test(selectedPlot.label.trim())
-                      ? `Grave ${selectedPlot.label.trim()}`
-                      : selectedPlot.label}
+                  <span className={styles.detailsButtonEyebrow}>
+                    <i aria-hidden="true" />
+                    PINNED ON MAP
                   </span>
+                  {/^\d+$/.test(selectedPlot.label.trim()) ? (
+                    <span className={styles.detailsButtonGraveNumber}>
+                      <span>GRAVE</span>
+                      <strong>{getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}</strong>
+                    </span>
+                  ) : (
+                    <span className={styles.detailsButtonLabel}>
+                      {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
+                    </span>
+                  )}
                 </span>
                 <span className={styles.detailsButtonAction}>
-                  OPEN RECORD
-                  <svg className={styles.detailsButtonArrow} aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                    <path d="M4 10h11M10 5l5 5-5 5" />
+                  <span>VIEW<br />RECORD</span>
+                  <svg className={styles.detailsButtonArrow} aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M7 17 17 7M7 7h10v10" />
                   </svg>
                 </span>
               </button>
@@ -710,8 +757,8 @@ export default function MappingPage() {
                   onClick={() => void shareSelectedGrave()}
                   aria-label={`Share location for ${
                     /^\d+$/.test(selectedPlot.label.trim())
-                      ? `Grave ${selectedPlot.label.trim()}`
-                      : selectedPlot.label
+                      ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
+                      : getGraveLayerLabel(selectedPlot.label, activeLayerIndex)
                   }`}
                 >
                   <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
@@ -735,90 +782,106 @@ export default function MappingPage() {
             {selectedPlot ? (
               <>
                 <div className={styles.peopleList}>
-                  {selectedPlot.people.length ? selectedPlot.people.map((person, index) => (
-                    index === activePersonIndex ? (
-                    <article className={mapStyles.personCard} key={person.id}>
+                  {activeLayerPerson ? (
+                    <article className={mapStyles.personCard} key={activeLayerPerson.id}>
                       <button
                         type="button"
                         className={mapStyles.personPhotoButton}
                         onClick={() => setPhotoPreview({
-                          src: person.photoDataUrl || '/grave-default.jpg',
-                          alt: person.name ? `Memorial image for ${person.name}` : 'Memorial image',
+                          src: activeLayerPerson.photoDataUrl || '/grave-default.jpg',
+                          alt: activeLayerPerson.name
+                            ? `Memorial image for ${activeLayerPerson.name}`
+                            : 'Memorial image',
                         })}
-                        aria-label={`View memorial image for ${person.name || 'resident'}`}
+                        aria-label={`View memorial image for ${activeLayerPerson.name || 'resident'}`}
                       >
                         <Image
-                          className={`${mapStyles.personPhoto} ${person.photoDataUrl ? '' : mapStyles.defaultPersonPhoto}`}
-                          src={person.photoDataUrl || '/grave-default.jpg'}
-                          alt={person.name ? `Memorial image for ${person.name}` : 'Memorial image'}
+                          className={`${mapStyles.personPhoto} ${activeLayerPerson.photoDataUrl ? '' : mapStyles.defaultPersonPhoto}`}
+                          src={activeLayerPerson.photoDataUrl || '/grave-default.jpg'}
+                          alt={activeLayerPerson.name
+                            ? `Memorial image for ${activeLayerPerson.name}`
+                            : 'Memorial image'}
                           fill
                           sizes="(max-width: 800px) 90vw, 28vw"
                           unoptimized
-                          loading={index === 0 ? 'eager' : 'lazy'}
+                          loading={activeLayerIndex === 0 ? 'eager' : 'lazy'}
                         />
                         <span className={mapStyles.personPhotoLabel}>
-                          {person.photoDataUrl ? 'Resident photo' : 'Memorial image'}
+                          {activeLayerPerson.photoDataUrl ? 'Resident photo' : 'Memorial image'}
                         </span>
                         <span className={mapStyles.photoViewHint}>View photo</span>
                       </button>
                       <div className={mapStyles.personInfo}>
                         <div className={mapStyles.personDataHeading}>
                           <span className={mapStyles.personGraveLabel}>
-                            {selectedPlot.label}{index ? `.${index}` : ''}
+                            {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
                           </span>
                           <span className={mapStyles.memorialFixedText}>IN LOVING MEMORY OF</span>
-                          <strong className={mapStyles.memorialPersonName}>{person.name || 'Name not entered'}</strong>
+                          <strong className={mapStyles.memorialPersonName}>
+                            {activeLayerPerson.name || 'Name not entered'}
+                          </strong>
                         </div>
                         <div className={mapStyles.personData}>
-                          <span><small>Born</small><strong>{formatPersonDate(person.birthDate)}</strong></span>
-                          <span><small>Died</small><strong>{formatPersonDate(person.deathDate)}</strong></span>
+                          <span>
+                            <small>Born</small>
+                            <strong>{formatPersonDate(activeLayerPerson.birthDate)}</strong>
+                          </span>
+                          <span>
+                            <small>Died</small>
+                            <strong>{formatPersonDate(activeLayerPerson.deathDate)}</strong>
+                          </span>
                         </div>
-                        {person.memorialText?.trim() && (
+                        {activeLayerPerson.memorialText?.trim() && (
                           <div className={mapStyles.memorialHeading}>
-                            <p className={mapStyles.memorialText}>{person.memorialText.trim()}</p>
+                            <p className={mapStyles.memorialText}>
+                              {activeLayerPerson.memorialText.trim()}
+                            </p>
                           </div>
                         )}
                       </div>
                     </article>
-                    ) : null
-                  )) : (
+                  ) : (
                     <section
                       className={styles.availabilityCard}
-                      data-status={selectedPlot.status}
-                      aria-label={`Grave ${selectedPlot.label} status`}
+                      data-status={activeLayerStatus}
+                      aria-label={`Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} status`}
                     >
                       <div className={styles.availabilityHeader}>
                         <span className={styles.availabilityIcon} aria-hidden="true">
-                          {selectedPlot.status === 'available' ? '✓' : selectedPlot.status === 'reserved' ? '!' : '—'}
+                          {activeLayerStatus === 'available'
+                            ? '✓'
+                            : activeLayerStatus === 'reserved'
+                              ? '!'
+                              : '—'}
                         </span>
                         <div>
                           <span className={styles.availabilityEyebrow}>
-                            {selectedPlot.status === 'available'
+                            {activeLayerStatus === 'available'
                               ? 'AVAILABLE'
-                              : selectedPlot.status === 'reserved'
+                              : activeLayerStatus === 'reserved'
                                 ? 'RESERVED'
                                 : 'TEMPORARILY UNAVAILABLE'}
                           </span>
                           <h2>
-                            {selectedPlot.status === 'available'
-                              ? 'This grave is available'
-                              : selectedPlot.status === 'reserved'
-                                ? 'This grave is reserved'
-                                : 'This grave is under maintenance'}
+                            {activeLayerStatus === 'available'
+                              ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is available`
+                              : activeLayerStatus === 'reserved'
+                                ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is reserved`
+                                : `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is under maintenance`}
                           </h2>
                         </div>
                       </div>
                       <p className={styles.availabilityDescription}>
-                        {selectedPlot.status === 'available'
+                        {activeLayerStatus === 'available'
                           ? 'No resident is currently recorded here. Contact the cemetery office to ask about availability and next steps.'
-                          : selectedPlot.status === 'reserved'
+                          : activeLayerStatus === 'reserved'
                             ? 'No resident is currently recorded here, but this grave is reserved. Contact the cemetery office to confirm its status.'
                             : 'No resident is currently recorded here, and this grave is marked for maintenance.'}
                       </p>
                       <Link
                         href={inquiryHref}
                         className={styles.inquireGraveButton}
-                        aria-label={`Inquire about ${selectedPlot.label} in ${selectedMap?.name ?? 'the cemetery'}`}
+                        aria-label={`Inquire about Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} in ${selectedMap?.name ?? 'the cemetery'}`}
                       >
                         <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                           <path d="M3 4.5h14v9H9l-4.5 3v-3H3v-9Z" />
@@ -831,31 +894,27 @@ export default function MappingPage() {
                       </p>
                     </section>
                   )}
-                  {selectedPlot.people.length > 1 && (
+                  {selectedLayerCount > 1 && (
                     <nav className={styles.personPagination} aria-label="Grave resident details">
-                    {selectedPlot.people.length > 1 && (
-                      <>
                       <button
                         type="button"
-                        onClick={() => setSelectedPersonIndex(Math.max(0, activePersonIndex - 1))}
-                        disabled={activePersonIndex === 0}
-                        aria-label="Previous resident"
+                        onClick={() => setSelectedLayerIndex(Math.max(0, activeLayerIndex - 1))}
+                        disabled={activeLayerIndex === 0}
+                        aria-label="Previous grave layer"
                       >
                         ‹
                       </button>
                       <span aria-live="polite">
-                        {activePersonIndex + 1} of {selectedPlot.people.length}
+                        Grave {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} · {activeLayerIndex + 1} of {selectedLayerCount}
                       </span>
                       <button
                         type="button"
-                        onClick={() => setSelectedPersonIndex(Math.min(selectedPlot.people.length - 1, activePersonIndex + 1))}
-                        disabled={activePersonIndex >= selectedPlot.people.length - 1}
-                        aria-label="Next resident"
+                        onClick={() => setSelectedLayerIndex(Math.min(selectedLayerCount - 1, activeLayerIndex + 1))}
+                        disabled={activeLayerIndex >= selectedLayerCount - 1}
+                        aria-label="Next grave layer"
                       >
                         ›
                       </button>
-                      </>
-                    )}
                     </nav>
                   )}
                 </div>

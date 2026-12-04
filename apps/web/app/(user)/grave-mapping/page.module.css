@@ -641,36 +641,42 @@
   display: flex;
   box-sizing: border-box;
   width: calc(100% - 20px);
-  min-height: 82px;
+  min-height: 84px;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   overflow: hidden;
-  border: 1px solid rgba(212, 174, 114, 0.7);
-  border-radius: 5px;
+  border: 1px solid #c9b991;
+  border-left: 5px solid #254d39;
+  border-radius: 5px 15px 5px 5px;
   background:
-    radial-gradient(ellipse at 8% 50%, rgba(212, 174, 114, 0.12), transparent 34%),
-    linear-gradient(112deg, #173b2d 0%, #102b21 58%, #0c241c 100%);
+    radial-gradient(ellipse at 100% 0%, rgba(197, 155, 95, 0.13), transparent 52%),
+    repeating-linear-gradient(0deg, rgba(37, 77, 57, 0.025) 0 1px, transparent 1px 8px),
+    #f6f2e8;
   margin: 9px 10px 0;
-  padding: 12px 15px;
-  color: #F7F1E5;
+  padding: 11px 13px;
+  color: #203c2e;
   cursor: pointer;
   text-align: left;
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: 0 4px 13px rgba(18, 35, 25, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .openDetailsButton::before {
   position: absolute;
-  inset: 5px;
-  border: 1px solid rgba(212, 174, 114, 0.24);
-  border-radius: 2px;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  background: linear-gradient(225deg, #d6c69f 0 49%, #e7dfcc 50% 100%);
+  clip-path: polygon(0 0, 100% 100%, 100% 0);
   content: '';
   pointer-events: none;
 }
 
 .openDetailsButton:hover {
-  border-color: var(--brass);
-  box-shadow: 0 7px 20px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  border-color: #9c895f;
+  border-left-color: #254d39;
+  box-shadow: 0 6px 17px rgba(18, 35, 25, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transform: translateY(-1px);
 }
 
@@ -680,7 +686,7 @@
 
 .openDetailsButton:focus-visible {
   z-index: 2;
-  outline: 3px solid var(--brass);
+  outline: 3px solid var(--primary-secondary);
   outline-offset: -3px;
 }
 
@@ -689,22 +695,22 @@
   z-index: 1;
   display: grid;
   width: 42px;
-  height: 46px;
+  height: 42px;
   flex: 0 0 42px;
   place-items: center;
-  border: 1px solid rgba(212, 174, 114, 0.72);
-  border-radius: 50% 50% 4px 4px;
-  background: rgba(212, 174, 114, 0.1);
-  color: var(--brass);
+  border: 1px solid rgba(37, 77, 57, 0.2);
+  border-radius: 50%;
+  background: rgba(37, 77, 57, 0.08);
+  color: #254d39;
 }
 
 .detailsButtonMarker svg {
-  width: 23px;
-  height: 23px;
+  width: 22px;
+  height: 22px;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.5;
+  stroke-width: 1.6;
 }
 
 .detailsButtonCopy {
@@ -717,58 +723,94 @@
 }
 
 .detailsButtonEyebrow {
-  color: var(--brass);
-  font: 600 8px/1.2 'Jost', Arial, sans-serif;
-  letter-spacing: 0.18em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #687968;
+  font: 700 8px/1.2 'Jost', Arial, sans-serif;
+  letter-spacing: 0.16em;
+}
+
+.detailsButtonEyebrow i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #347b58;
+  box-shadow: 0 0 0 3px rgba(52, 123, 88, 0.12);
 }
 
 .detailsButtonLabel {
   overflow: hidden;
-  color: #F7F1E5;
-  font: 600 19px/1.05 'Cinzel', Georgia, serif;
-  letter-spacing: 0.02em;
+  color: #203c2e;
+  font: 600 18px/1.1 'Cinzel', Georgia, serif;
+  letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detailsButtonGraveNumber {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 7px;
+  color: #203c2e;
+}
+
+.detailsButtonGraveNumber span {
+  color: #687968;
+  font: 700 9px/1 'Jost', Arial, sans-serif;
+  letter-spacing: 0.12em;
+}
+
+.detailsButtonGraveNumber strong {
+  overflow: hidden;
+  font: 600 22px/1 'DM Mono', monospace;
+  letter-spacing: -0.06em;
+  text-overflow: ellipsis;
 }
 
 .detailsButtonAction {
   position: relative;
   z-index: 1;
   display: inline-flex;
-  min-height: 40px;
+  min-height: 46px;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--brass);
-  border-radius: 3px;
-  background: var(--brass);
-  padding: 0 12px;
-  color: #14281F;
-  font: 700 9px/1 'Jost', Arial, sans-serif;
-  letter-spacing: 0.08em;
+  gap: 9px;
+  border: 1px solid rgba(37, 77, 57, 0.2);
+  border-radius: 24px;
+  background: #254d39;
+  padding: 0 7px 0 13px;
+  color: #fffdf6;
+  font: 700 8px/1.25 'Jost', Arial, sans-serif;
+  letter-spacing: 0.09em;
   white-space: nowrap;
-  transition: background 0.16s ease, border-color 0.16s ease;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .openDetailsButton:hover .detailsButtonAction {
-  border-color: #E5C58F;
-  background: #E5C58F;
+  background: #173b2d;
+  box-shadow: 0 3px 8px rgba(23, 59, 45, 0.2);
 }
 
 .detailsButtonArrow {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 50%;
+  background: #d3b77f;
+  padding: 7px;
+  color: #173b2d;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.8;
+  stroke-width: 1.7;
   transition: transform 0.16s ease;
 }
 
 .openDetailsButton:hover .detailsButtonArrow {
-  transform: translateX(2px);
+  transform: rotate(45deg);
 }
 
 .mapAttribution {
@@ -1342,7 +1384,7 @@
 
   .detailsButtonMarker {
     width: 38px;
-    height: 42px;
+    height: 38px;
     flex-basis: 38px;
   }
 
@@ -1350,18 +1392,23 @@
     font-size: 16px;
   }
 
+  .detailsButtonGraveNumber strong {
+    font-size: 20px;
+  }
+
   .detailsButtonAction {
-    min-height: 38px;
-    gap: 5px;
-    padding-inline: 8px;
+    min-height: 42px;
+    gap: 6px;
+    padding: 0 6px 0 10px;
     font-size: 8px;
     letter-spacing: 0.06em;
   }
 
   .detailsButtonArrow {
-    width: 15px;
-    height: 15px;
-    flex-basis: 15px;
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+    padding: 6px;
   }
 
   .plotPanel.mobileDetailsClosed {

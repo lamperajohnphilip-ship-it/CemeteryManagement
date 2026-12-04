@@ -5,6 +5,7 @@ export interface GravePerson {
   deathDate: string;
   photoDataUrl: string;
   memorialText?: string;
+  layerIndex?: number;
 }
 
 export type GravePlotStatus = 'available' | 'occupied' | 'reserved' | 'maintenance';
@@ -26,6 +27,7 @@ export interface GravePlot {
   name: string;
   restingCount: number | null;
   layerCount?: number;
+  layerStatuses?: GravePlotStatus[];
   status: GravePlotStatus;
   position?: GravePlotPosition;
   referenceBlue?: boolean;
@@ -210,6 +212,7 @@ export interface PublicGravePlot {
   label: string;
   status: GravePlotStatus;
   layerCount?: number;
+  layerStatuses?: GravePlotStatus[];
   position?: GravePlotPosition;
   referenceBlue?: boolean;
   people: PublicGravePerson[];
@@ -222,6 +225,44 @@ export interface PublicGravePerson {
   deathDate: string;
   photoDataUrl: string;
   memorialText?: string;
+  layerIndex?: number;
+}
+
+interface GraveLayerData {
+  layerCount?: number;
+  layerStatuses?: GravePlotStatus[];
+  status: GravePlotStatus;
+  people?: Array<{ layerIndex?: number }>;
+}
+
+export function getGraveLayerCount(plot: GraveLayerData): number {
+  const highestAssignedLayer = (plot.people ?? []).reduce(
+    (highest, person, index) => Math.max(highest, person.layerIndex ?? index),
+    0,
+  );
+  return Math.max(
+    1,
+    plot.layerCount ?? 1,
+    plot.layerStatuses?.length ?? 0,
+    highestAssignedLayer + 1,
+  );
+}
+
+export function getGraveLayerPerson<T extends { layerIndex?: number }>(
+  plot: { people?: T[] },
+  layerIndex: number,
+): T | undefined {
+  return plot.people?.find((person, index) => (person.layerIndex ?? index) === layerIndex);
+}
+
+export function getGraveLayerStatus(plot: GraveLayerData, layerIndex: number): GravePlotStatus {
+  if (getGraveLayerPerson(plot, layerIndex)) return 'occupied';
+  return plot.layerStatuses?.[layerIndex] ??
+    (layerIndex === 0 && plot.status !== 'occupied' ? plot.status : 'available');
+}
+
+export function getGraveLayerLabel(label: string, layerIndex: number): string {
+  return `${label}${layerIndex > 0 ? `.${layerIndex}` : ''}`;
 }
 
 export interface PublicCemeteryMap {
@@ -256,11 +297,23 @@ function isGravePerson(value: unknown): value is GravePerson {
     typeof person.birthDate === 'string' &&
     typeof person.deathDate === 'string' &&
     typeof person.photoDataUrl === 'string' &&
+    (person.layerIndex === undefined ||
+      (Number.isInteger(person.layerIndex) && (person.layerIndex as number) >= 0 && (person.layerIndex as number) < 100)) &&
     (person.memorialText === undefined ||
       (typeof person.memorialText === 'string' && person.memorialText.length <= 240)) &&
     (person.photoDataUrl === '' ||
       /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl))
   );
+}
+
+function hasUniqueGravePersonLayers(people: GravePerson[]): boolean {
+  const layerIndexes = new Set<number>();
+  return people.every((person, index) => {
+    const layerIndex = person.layerIndex ?? index;
+    if (layerIndexes.has(layerIndex)) return false;
+    layerIndexes.add(layerIndex);
+    return true;
+  });
 }
 
 function isGravePlotPosition(value: unknown): value is GravePlotPosition {
@@ -451,6 +504,15 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
               (Number.isInteger(plot.restingCount) && plot.restingCount >= 1)) &&
             (plot.layerCount === undefined ||
               (Number.isInteger(plot.layerCount) && plot.layerCount >= 1 && plot.layerCount <= 100)) &&
+            (plot.layerStatuses === undefined ||
+              (Array.isArray(plot.layerStatuses) &&
+                plot.layerStatuses.length <= 100 &&
+                plot.layerStatuses.every(status =>
+                  status === 'available' ||
+                  status === 'occupied' ||
+                  status === 'reserved' ||
+                  status === 'maintenance',
+                ))) &&
             (plot.status === undefined ||
               plot.status === 'available' ||
               plot.status === 'occupied' ||
@@ -459,7 +521,9 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
             (plot.position === undefined || isGravePlotPosition(plot.position)) &&
             (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
             (plot.people === undefined ||
-              (Array.isArray(plot.people) && plot.people.every(isGravePerson))),
+              (Array.isArray(plot.people) &&
+                plot.people.every(isGravePerson) &&
+                hasUniqueGravePersonLayers(plot.people))),
         ),
     )
   );
@@ -528,6 +592,15 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
               plot.status === 'maintenance') &&
             (plot.layerCount === undefined ||
               (Number.isInteger(plot.layerCount) && plot.layerCount >= 1 && plot.layerCount <= 100)) &&
+            (plot.layerStatuses === undefined ||
+              (Array.isArray(plot.layerStatuses) &&
+                plot.layerStatuses.length <= 100 &&
+                plot.layerStatuses.every(status =>
+                  status === 'available' ||
+                  status === 'occupied' ||
+                  status === 'reserved' ||
+                  status === 'maintenance',
+                ))) &&
             (plot.position === undefined || isGravePlotPosition(plot.position)) &&
             (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
             Array.isArray(plot.people) &&
@@ -542,6 +615,8 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
                 person.name.length <= 160 &&
                 typeof person.birthDate === 'string' &&
                 person.birthDate.length <= 32 &&
+                (person.layerIndex === undefined ||
+                  (Number.isInteger(person.layerIndex) && person.layerIndex >= 0 && person.layerIndex < 100)) &&
                 typeof person.deathDate === 'string' &&
                 person.deathDate.length <= 32 &&
                 typeof person.photoDataUrl === 'string' &&
@@ -550,7 +625,8 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
                   /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl)) &&
                 (person.memorialText === undefined ||
                   (typeof person.memorialText === 'string' && person.memorialText.length <= 240)),
-            ),
+            ) &&
+            hasUniqueGravePersonLayers(plot.people),
         ),
     )
   );

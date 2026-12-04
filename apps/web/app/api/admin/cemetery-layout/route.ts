@@ -88,6 +88,7 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
         name: plot.name,
         restingCount: plot.restingCount,
         ...(plot.layerCount === undefined ? {} : { layerCount: plot.layerCount }),
+        ...(plot.layerStatuses === undefined ? {} : { layerStatuses: plot.layerStatuses }),
         status: plot.status,
         referenceBlue: plot.referenceBlue ?? false,
         ...(plot.position
@@ -111,6 +112,7 @@ function toMapSnapshot(maps: CemeteryMap[]): Prisma.InputJsonValue {
             deathDate: person.deathDate,
             photoDataUrl: person.photoDataUrl,
             memorialText: person.memorialText ?? '',
+            ...(person.layerIndex === undefined ? {} : { layerIndex: person.layerIndex }),
           }),
         ),
       }),

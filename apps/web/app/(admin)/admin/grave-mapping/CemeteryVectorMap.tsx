@@ -24,6 +24,7 @@ import {
   CEMETERY_LANDMARK_TYPE_LABELS,
   getCemeterySectionGridCellLabel,
   getDefaultSectionGridLabels,
+  getGraveLayerCount,
 } from '../../../../lib/cemetery-map';
 import CemeteryLandmarkIcon from '../../../../components/CemeteryLandmarkIcon';
 
@@ -36,7 +37,9 @@ export interface VectorPlot {
   position?: PlotPosition;
   referenceBlue?: boolean;
   layerCount?: number;
+  layerStatuses?: GravePlotStatus[];
   peopleCount?: number;
+  people?: Array<{ layerIndex?: number }>;
 }
 
 interface MapViewBox {
@@ -890,7 +893,7 @@ export default function CemeteryVectorMap({
   const selectedPlotWidth = selectedPlotPosition?.width;
   const selectedPlotHeight = selectedPlotPosition?.height;
   const selectedPlotLayerCount = selectedPlot
-    ? selectedPlot.layerCount ?? selectedPlot.peopleCount ?? 1
+    ? getGraveLayerCount(selectedPlot)
     : undefined;
   const contextMenuRoad = contextMenu?.kind === 'road'
     ? roads.find(road => road.id === contextMenu.id)
@@ -943,7 +946,18 @@ export default function CemeteryVectorMap({
       return;
     }
 
-    const layerCount = Math.max(1, Math.min(MAX_PLOT_LAYERS, Math.round(parsedValue)));
+    const minimumOccupiedLayers = (selectedPlot?.people ?? []).reduce(
+      (count, person, index) => Math.max(count, (person.layerIndex ?? index) + 1),
+      1,
+    );
+    const minimumConfiguredLayers = (selectedPlot?.layerStatuses ?? []).reduce(
+      (count, status, index) => status !== 'available' ? index + 1 : count,
+      minimumOccupiedLayers,
+    );
+    const layerCount = Math.max(
+      minimumConfiguredLayers,
+      Math.min(MAX_PLOT_LAYERS, Math.max(1, Math.round(parsedValue))),
+    );
     onPlotLayerCountChange(selectedPlotId, layerCount);
     setPlotLayerCountDraft(String(layerCount));
   };
@@ -2015,14 +2029,9 @@ export default function CemeteryVectorMap({
                 transform: `rotate(${position.rotation ?? 0}deg)`,
                 transformOrigin: 'center',
               };
-              const personStackLayers = Math.max(0, (plot.layerCount ?? plot.peopleCount ?? 1) - 1);
-              const personStackScale = scaleX;
-              const layerRise = personStackLayers * 4 * personStackScale;
-              const raisedPlotX = Math.max(0, position.x - personStackLayers * 4);
-              const raisedPlotY = Math.max(0, position.y - personStackLayers * 4);
               const labelStyle: CSSProperties = {
-                left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-                top: `${(Math.max(0, raisedPlotY - 7) / mapHeight) * 100}%`,
+                left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+                top: `${(Math.max(0, position.y - 7) / mapHeight) * 100}%`,
                 bottom: 'auto',
                 transform: 'translate(-50%, -100%)',
                 zIndex: 1000,
@@ -2033,12 +2042,6 @@ export default function CemeteryVectorMap({
                 selected && !isEditing ? styles.selectedPlot : '',
                 multiSelected && (!isEditing || selectedPlotIds.size > 1) ? styles.multiSelectedPlot : '',
               ].filter(Boolean).join(' ');
-              const stackLayerClassName = [
-                styles.plot,
-                plot.referenceBlue ? styles.bluePlot : '',
-                styles.personStackLayer,
-              ].filter(Boolean).join(' ');
-
               return (
                 <Fragment key={plot.id}>
                 <div
@@ -2051,20 +2054,6 @@ export default function CemeteryVectorMap({
                   onPointerCancel={handlePlotPointerUp}
                   onContextMenu={event => openPlotContextMenu(event, plot)}
                 >
-                  {Array.from({ length: personStackLayers }, (_, layerIndex) => {
-                    const offset = layerIndex * 4 * personStackScale;
-                    return (
-                      <span
-                        key={`${plot.id}-person-layer-${layerIndex}`}
-                        className={stackLayerClassName}
-                        aria-hidden="true"
-                        style={{
-                          zIndex: layerIndex + 1,
-                          transform: `translate(${-offset}px, ${-offset}px)`,
-                        }}
-                      />
-                    );
-                  })}
                   <button
                     type="button"
                     className={plotClassName}
@@ -2073,8 +2062,7 @@ export default function CemeteryVectorMap({
                     aria-pressed={multiSelected || selected}
                     style={{
                       position: 'relative',
-                      zIndex: personStackLayers + 1,
-                      transform: `translate(${-layerRise}px, ${-layerRise}px)`,
+                      zIndex: 1,
                     }}
                     onClick={event => {
                       if (event.ctrlKey || event.metaKey) return;
@@ -2089,7 +2077,7 @@ export default function CemeteryVectorMap({
                       data-rotate-handle="true"
                       aria-label={`Rotate ${getDisplayPlotLabel(plot.label)}`}
                       title="Drag or use [ and ] to rotate by 90 degrees"
-                      style={{ top: `${-24 - layerRise}px` }}
+                      style={{ top: '-24px' }}
                     />
                   )}
                   {isEditing && isResizingPlot && (selected || multiSelected) && (
@@ -2151,7 +2139,7 @@ export default function CemeteryVectorMap({
                           className={styles.inlinePlotLabelError}
                           id={`grave-label-error-${plot.id}`}
                           role="alert"
-                          style={{ ...labelStyle, top: `${(Math.max(0, raisedPlotY - 39) / mapHeight) * 100}%` }}
+                          style={{ ...labelStyle, top: `${(Math.max(0, position.y - 39) / mapHeight) * 100}%` }}
                         >
                           {plotLabelError}
                         </span>

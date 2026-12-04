@@ -123,7 +123,6 @@ export default function CemeteryMapCanvas({
 
 		for (const [index, plot] of map.plots.entries()) {
 			const position = plot.position ?? getDefaultPlotPosition(index, map.id === 'lower-cemetery');
-			const layerCount = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
 			const centerX = position.x + position.width / 2;
 			const centerY = position.y + position.height / 2;
 			const rotation = (position.rotation ?? 0) * (Math.PI / 180);
@@ -132,25 +131,6 @@ export default function CemeteryMapCanvas({
 			context.globalAlpha = visiblePlotIds.has(plot.id) ? 1 : 0.18;
 			context.translate(centerX, centerY);
 			context.rotate(rotation);
-
-			for (let layer = layerCount; layer > 0; layer -= 1) {
-				const offset = layer * 4;
-				context.fillStyle = '#8b8e82';
-				context.fillRect(
-					-position.width / 2 - offset,
-					-position.height / 2 - offset,
-					position.width,
-					position.height,
-				);
-				context.strokeStyle = '#41443c';
-				context.lineWidth = 1;
-				context.strokeRect(
-					-position.width / 2 - offset,
-					-position.height / 2 - offset,
-					position.width,
-					position.height,
-				);
-			}
 
 			const plotGradient = context.createLinearGradient(0, -position.height / 2, 0, position.height / 2);
 			if (plot.referenceBlue) {
