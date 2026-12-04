@@ -637,29 +637,41 @@
 }
 
 .openDetailsButton {
-  position: absolute;
-  z-index: 6;
-  bottom: 14px;
-  left: 14px;
+  position: relative;
   display: flex;
-  min-height: 58px;
+  box-sizing: border-box;
+  width: calc(100% - 20px);
+  min-height: 82px;
   align-items: center;
-  gap: 10px;
-  border: 1px solid var(--primary);
-  border-radius: 10px;
-  background: var(--primary);
-  padding: 7px 14px 7px 10px;
-  color: #FFFFFF;
+  gap: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(212, 174, 114, 0.7);
+  border-radius: 5px;
+  background:
+    radial-gradient(ellipse at 8% 50%, rgba(212, 174, 114, 0.12), transparent 34%),
+    linear-gradient(112deg, #173b2d 0%, #102b21 58%, #0c241c 100%);
+  margin: 9px 10px 0;
+  padding: 12px 15px;
+  color: #F7F1E5;
   cursor: pointer;
   text-align: left;
-  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(200, 168, 75, 0.15);
-  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.openDetailsButton::before {
+  position: absolute;
+  inset: 5px;
+  border: 1px solid rgba(212, 174, 114, 0.24);
+  border-radius: 2px;
+  content: '';
+  pointer-events: none;
 }
 
 .openDetailsButton:hover {
-  filter: brightness(1.08);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38), 0 0 0 4px rgba(200, 168, 75, 0.2);
+  border-color: var(--brass);
+  box-shadow: 0 7px 20px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transform: translateY(-1px);
 }
 
 .openDetailsButton:active {
@@ -667,30 +679,87 @@
 }
 
 .openDetailsButton:focus-visible {
-  outline: 3px solid #fff4c9;
-  outline-offset: 3px;
+  z-index: 2;
+  outline: 3px solid var(--brass);
+  outline-offset: -3px;
+}
+
+.detailsButtonMarker {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 42px;
+  height: 46px;
+  flex: 0 0 42px;
+  place-items: center;
+  border: 1px solid rgba(212, 174, 114, 0.72);
+  border-radius: 50% 50% 4px 4px;
+  background: rgba(212, 174, 114, 0.1);
+  color: var(--brass);
+}
+
+.detailsButtonMarker svg {
+  width: 23px;
+  height: 23px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
 }
 
 .detailsButtonCopy {
   display: grid;
-  gap: 2px;
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 4px;
+}
+
+.detailsButtonEyebrow {
+  color: var(--brass);
+  font: 600 8px/1.2 'Jost', Arial, sans-serif;
+  letter-spacing: 0.18em;
 }
 
 .detailsButtonLabel {
-  color: #E6EFEA;
-  font: 700 8px/1.2 'Jost', Arial, sans-serif;
-  letter-spacing: 0.12em;
+  overflow: hidden;
+  color: #F7F1E5;
+  font: 600 19px/1.05 'Cinzel', Georgia, serif;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .detailsButtonAction {
-  color: #FFFFFF;
-  font: 700 12px/1.25 'Jost', Arial, sans-serif;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 40px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--brass);
+  border-radius: 3px;
+  background: var(--brass);
+  padding: 0 12px;
+  color: #14281F;
+  font: 700 9px/1 'Jost', Arial, sans-serif;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.openDetailsButton:hover .detailsButtonAction {
+  border-color: #E5C58F;
+  background: #E5C58F;
 }
 
 .detailsButtonArrow {
-  width: 18px;
-  height: 18px;
-  margin-left: 4px;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1192,7 +1261,7 @@
 
   .mapBody {
     flex: 0 0 auto;
-    aspect-ratio: 914 / 844;
+    width: 100%;
     max-height: calc(100dvh - 180px);
   }
 }
@@ -1264,26 +1333,35 @@
   }
 
   .openDetailsButton {
-    bottom: 10px;
-    left: 10px;
-    min-height: 46px;
-    gap: 7px;
-    padding: 5px 9px 5px 6px;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3), 0 0 0 2px rgba(200, 168, 75, 0.14);
+    width: calc(100% - 16px);
+    min-height: 78px;
+    gap: 9px;
+    margin: 8px 8px 0;
+    padding: 10px 11px;
+  }
+
+  .detailsButtonMarker {
+    width: 38px;
+    height: 42px;
+    flex-basis: 38px;
   }
 
   .detailsButtonLabel {
-    font-size: 7px;
+    font-size: 16px;
   }
 
   .detailsButtonAction {
-    font-size: 11px;
+    min-height: 38px;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 8px;
+    letter-spacing: 0.06em;
   }
 
   .detailsButtonArrow {
     width: 15px;
     height: 15px;
-    margin-left: 1px;
+    flex-basis: 15px;
   }
 
   .plotPanel.mobileDetailsClosed {
@@ -1356,16 +1434,6 @@
 
   .mapHeaderActions {
     gap: 5px;
-  }
-
-  .openDetailsButton {
-    min-height: 42px;
-    gap: 6px;
-    padding: 4px 8px 4px 5px;
-  }
-
-  .detailsButtonAction {
-    font-size: 10px;
   }
 
   .mapSearchOpen {
@@ -1472,8 +1540,8 @@
 
   .mapBody {
     flex: 0 0 auto;
+    width: 100%;
     height: clamp(280px, 78dvh, 460px);
     max-height: none;
-    aspect-ratio: auto;
   }
 }

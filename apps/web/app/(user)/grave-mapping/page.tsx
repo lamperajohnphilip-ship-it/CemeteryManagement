@@ -449,20 +449,25 @@ export default function MappingPage() {
               </div>
             </header>
 
-            <div className={styles.mapBody}>
+            <div
+              className={styles.mapBody}
+              style={{
+                aspectRatio: `${Math.max(MAP_WIDTH, selectedMap.ground?.width ?? MAP_WIDTH)} / ${Math.max(MAP_HEIGHT, selectedMap.ground?.height ?? MAP_HEIGHT)}`,
+              }}
+            >
               <Map2DView
                 map={selectedMap}
                 selectedPlotId={selectedPlotId}
                 visiblePlotIds={visiblePlotIds}
                 focusPlotId={sharedLocationPlotId}
-                isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen}
-                showSectionGridToggle={!isDetailsOpen}
+                isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen && !isMapPickerOpen}
+                showSectionGridToggle={!isDetailsOpen && !isMapPickerOpen}
                 zoom={zoom}
                 onZoomChange={setZoom}
                 onSelectPlot={selectPlot}
                 onCloseRouteGuide={() => setIsRouteGuideVisible(false)}
               />
-              {!isDetailsOpen && (
+              {!isDetailsOpen && !isMapPickerOpen && (
                 <div
                   className={styles.mapSearchOverlay}
                   data-map-control="true"
@@ -632,35 +637,45 @@ export default function MappingPage() {
                 </div>
               )}
 
-              {selectedPlot && !isDetailsOpen && (
-                <button
-                  type="button"
-                  className={styles.openDetailsButton}
-                  onClick={() => {
-                    setIsSearchOpen(false);
-                    setSearchError('');
-                    setIsDetailsOpen(true);
-                  }}
-                  aria-label={`View details for ${
-                    /^\d+$/.test(selectedPlot.label.trim())
+            </div>
+
+            {selectedPlot && !isDetailsOpen && !isMapPickerOpen && (
+              <button
+                type="button"
+                className={styles.openDetailsButton}
+                onClick={() => {
+                  setIsSearchOpen(false);
+                  setSearchError('');
+                  setIsDetailsOpen(true);
+                }}
+                aria-label={`View details for ${
+                  /^\d+$/.test(selectedPlot.label.trim())
+                    ? `Grave ${selectedPlot.label.trim()}`
+                    : selectedPlot.label
+                }`}
+              >
+                <span className={styles.detailsButtonMarker} aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M6 20V9a6 6 0 0 1 12 0v11M4 20h16" />
+                    <path d="M12 7v5m-2.5-2.5h5" />
+                  </svg>
+                </span>
+                <span className={styles.detailsButtonCopy}>
+                  <span className={styles.detailsButtonEyebrow}>LOCATION FOUND</span>
+                  <span className={styles.detailsButtonLabel}>
+                    {/^\d+$/.test(selectedPlot.label.trim())
                       ? `Grave ${selectedPlot.label.trim()}`
-                      : selectedPlot.label
-                  }`}
-                >
-                  <span className={styles.detailsButtonCopy}>
-                    <span className={styles.detailsButtonLabel}>
-                      {/^\d+$/.test(selectedPlot.label.trim())
-                        ? `GRAVE ${selectedPlot.label.trim()}`
-                        : selectedPlot.label.toLocaleUpperCase()}
-                    </span>
-                    <span className={styles.detailsButtonAction}>View grave details</span>
+                      : selectedPlot.label}
                   </span>
+                </span>
+                <span className={styles.detailsButtonAction}>
+                  OPEN RECORD
                   <svg className={styles.detailsButtonArrow} aria-hidden="true" viewBox="0 0 20 20" fill="none">
                     <path d="M4 10h11M10 5l5 5-5 5" />
                   </svg>
-                </button>
-              )}
-            </div>
+                </span>
+              </button>
+            )}
 
             <footer className={styles.mapFooter}>
               <span><i className={styles.selectedLegendDot} /> Selected location</span>

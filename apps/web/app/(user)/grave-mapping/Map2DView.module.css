@@ -13,7 +13,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  min-height: 390px;
+  min-height: 0;
   overflow: hidden;
   background: #cececc;
   cursor: grab;
@@ -469,10 +469,6 @@
 }
 
 @media (max-width: 640px) {
-  .viewport {
-    min-height: 480px;
-  }
-
   .routeGuide {
     top: 10px;
     left: 10px;

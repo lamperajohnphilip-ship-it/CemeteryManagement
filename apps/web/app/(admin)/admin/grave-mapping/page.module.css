@@ -142,7 +142,6 @@
 }
 
 .mapSelect,
-.statusFilter,
 .plotStatusSelect,
 .textInput {
   min-height: 42px;
@@ -168,11 +167,6 @@
   border-color: var(--admin-header-text);
   outline: none;
   box-shadow: 0 0 0 3px var(--admin-gold-hover);
-}
-
-.statusFilter {
-  min-width: 132px;
-  padding: 0 30px 0 10px;
 }
 
 .plotStatusSelect {
@@ -617,14 +611,6 @@
   stroke-width: 1.5;
 }
 
-.statusFilterLabel {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--admin-text-muted);
-  font-size: 0.72rem;
-}
-
 .panelHeader h2 {
   margin: 3px 0 4px;
   color: var(--admin-text-main);
@@ -642,6 +628,215 @@
   font-size: 0.62rem;
   font-weight: 600;
   letter-spacing: 0.15em;
+}
+
+.selectMapButton {
+  display: inline-flex;
+  min-height: 38px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  padding: 0 12px;
+  color: #FFFFFF;
+  cursor: pointer;
+  font: 700 0.68rem 'Jost', sans-serif;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.selectMapButton svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.selectMapButton:hover:not(:disabled) {
+  border-color: var(--primary-secondary);
+  background: var(--primary-secondary);
+}
+
+.selectMapButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.selectMapButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mapPickerBackdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--overlay-bg);
+  padding: 20px;
+}
+
+.mapPickerDialog {
+  display: flex;
+  width: min(520px, 100%);
+  max-height: min(80dvh, 640px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--admin-modal-border);
+  border-radius: 14px;
+  background: var(--admin-modal-bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.mapPickerDialogHeader {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 16px 18px;
+}
+
+.mapPickerDialogHeader h2 {
+  margin: 3px 0 0;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.mapPickerClose {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--admin-text-muted);
+  cursor: pointer;
+  font: 300 1.4rem/1 'Jost', sans-serif;
+}
+
+.mapPickerClose:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  color: var(--admin-text-main);
+}
+
+.mapPickerClose:focus-visible,
+.mapPickerOption:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.mapPickerList {
+  display: grid;
+  min-height: 0;
+  max-height: min(60dvh, 500px);
+  flex: 1 1 auto;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.mapPickerOption {
+  display: grid;
+  min-height: 76px;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  border: 1px solid var(--admin-border);
+  border-radius: 9px;
+  background: var(--admin-input-bg);
+  padding: 9px 12px;
+  color: var(--admin-text-main);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.mapPickerOption:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.mapPickerOption:active {
+  transform: scale(0.99);
+}
+
+.mapPickerOptionSelected,
+.mapPickerOptionSelected:hover {
+  border-color: var(--primary);
+  background: var(--admin-gold-hover);
+  box-shadow: inset 3px 0 var(--primary);
+}
+
+.mapPickerPreview {
+  display: grid;
+  width: 58px;
+  height: 54px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+  border-radius: 6px;
+  background: #414c3a;
+}
+
+.mapPickerPreview svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mapPickerDetails {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.mapPickerName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.mapPickerOption small {
+  min-width: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.66rem;
+}
+
+.mapPickerState {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: flex-end;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  color: var(--admin-text-muted);
+  padding: 0 8px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mapPickerOptionSelected .mapPickerState {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
 }
 
 .mapSearchOverlay {
@@ -1553,6 +1748,36 @@
     align-items: flex-start;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .selectMapButton {
+    align-self: flex-start;
+  }
+
+  .mapPickerBackdrop {
+    padding: 12px;
+  }
+
+  .mapPickerDialog {
+    max-height: 85dvh;
+  }
+
+  .mapPickerOption {
+    min-height: 68px;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 7px;
+    padding: 8px;
+  }
+
+  .mapPickerPreview {
+    width: 48px;
+    height: 48px;
+  }
+
+  .mapPickerState {
+    max-width: 84px;
+    white-space: normal;
+    text-align: center;
   }
 
   .mapFooter {

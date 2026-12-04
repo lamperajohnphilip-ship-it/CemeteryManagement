@@ -239,6 +239,13 @@ export default function Map2DView({
   const didPanRef = useRef(false);
   const focusedSharedPlotRef = useRef<string | null>(null);
   const plotFramesHiddenRef = useRef(false);
+  const previousFitRef = useRef<{
+    mapId: string;
+    mapWidth: number;
+    mapHeight: number;
+    viewportWidth: number;
+    viewportHeight: number;
+  } | null>(null);
   const pendingPanRef = useRef<PanPosition>({ x: 0, y: 0 });
   const pendingZoomRef = useRef(zoom);
   const pinchStartRef = useRef<PinchStart | null>(null);
@@ -260,6 +267,7 @@ export default function Map2DView({
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
   const sectionGridCellWidth = map.sectionGridCellWidth ?? CEMETERY_SECTION_GRID_CELL_WIDTH;
   const sectionGridCellHeight = map.sectionGridCellHeight ?? CEMETERY_SECTION_GRID_CELL_HEIGHT;
+  const { width: viewportWidth, height: viewportHeight } = viewportSize;
   const minZoom = viewportSize.width && viewportSize.height
     ? Math.min(1, viewportSize.width / mapWidth, viewportSize.height / mapHeight)
     : MIN_ZOOM;
@@ -381,6 +389,33 @@ export default function Map2DView({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!viewportWidth || !viewportHeight) return;
+    const previousFit = previousFitRef.current;
+    previousFitRef.current = {
+      mapId: map.id,
+      mapWidth,
+      mapHeight,
+      viewportWidth,
+      viewportHeight,
+    };
+    if (previousFit &&
+      previousFit.mapId === map.id &&
+      previousFit.mapWidth === mapWidth &&
+      previousFit.mapHeight === mapHeight &&
+      previousFit.viewportWidth === viewportWidth &&
+      previousFit.viewportHeight === viewportHeight
+    ) return;
+
+    const fittedPan = { x: 0, y: 0 };
+    setPan(fittedPan);
+    pendingPanRef.current = fittedPan;
+    pendingZoomRef.current = minZoom;
+    pinchStartRef.current = null;
+    pinchTransformRef.current = null;
+    onZoomChange(minZoom);
+  }, [map.id, mapHeight, mapWidth, minZoom, onZoomChange, viewportHeight, viewportWidth]);
 
   useEffect(() => {
     if (!focusPlotId || !viewportSize.width || !viewportSize.height) return;
