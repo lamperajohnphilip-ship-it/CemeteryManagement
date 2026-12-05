@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { getDefaultPlotPosition } from '../app/(admin)/admin/grave-mapping/mapGeometry';
 import type { PublicCemeteryMap } from '../lib/cemetery-map';
+import { drawAerialGround } from '../lib/cemetery-ground-texture';
 
 interface CemeteryMapCanvasProps {
 	map: PublicCemeteryMap;
@@ -31,12 +32,7 @@ export default function CemeteryMapCanvas({
 		canvas.height = Math.round(mapHeight * pixelRatio);
 		context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
-		const ground = context.createLinearGradient(0, 0, mapWidth, mapHeight);
-		ground.addColorStop(0, '#b7c59c');
-		ground.addColorStop(0.52, '#9bac7f');
-		ground.addColorStop(1, '#87996d');
-		context.fillStyle = ground;
-		context.fillRect(0, 0, mapWidth, mapHeight);
+		drawAerialGround(context, mapWidth, mapHeight, map.id);
 
 		context.save();
 		context.strokeStyle = 'rgba(226, 235, 202, 0.38)';
@@ -54,24 +50,12 @@ export default function CemeteryMapCanvas({
 		context.stroke();
 		context.restore();
 
-		const hillShades: [number, number, number, number][] = [
-			[164, 126, 116, 34],
-			[mapWidth - 154, 168, 92, 28],
-			[mapWidth - 234, mapHeight - 124, 128, 38],
-		];
-		for (const [x, y, radiusX, radiusY] of hillShades) {
-			context.fillStyle = 'rgba(224, 230, 194, 0.13)';
-			context.beginPath();
-			context.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
-			context.fill();
-		}
-
 		if (!isSectionGridVisible) {
 			context.save();
 			context.strokeStyle = 'rgba(255, 255, 255, 0.9)';
 			context.lineWidth = 2;
 			context.lineCap = 'round';
-			context.setLineDash([1, 4]);
+			context.setLineDash([]);
 			for (const section of map.sections ?? []) {
 				context.strokeRect(section.x, section.y, section.width, section.height);
 			}

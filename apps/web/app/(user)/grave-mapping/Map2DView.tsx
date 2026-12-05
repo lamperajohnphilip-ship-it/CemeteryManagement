@@ -572,6 +572,11 @@ export default function Map2DView({
       setIsChoosingRouteStart(false);
       setRouteStartPreview(null);
       routeStartBeforePickingRef.current = null;
+    } else if (routeStart) {
+      setRouteStart(null);
+      setRouteStartPreview(null);
+      routeStartBeforePickingRef.current = null;
+      firstRouteStartRef.current = null;
     } else {
       routeStartBeforePickingRef.current = routeStart;
       setRouteStart(null);
@@ -1148,7 +1153,7 @@ export default function Map2DView({
                     <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
                     <circle cx="10" cy="8" r="2" />
                   </svg>
-                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Change start' : 'Choose start'}
+                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove start' : 'Choose start'}
                 </button>
                 {routeStart && (
                   <button

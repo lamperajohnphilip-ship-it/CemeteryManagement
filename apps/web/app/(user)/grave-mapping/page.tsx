@@ -102,8 +102,9 @@ export default function MappingPage() {
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
-  const [isRouteGuideVisible, setIsRouteGuideVisible] = useState(true);
+  const [isRouteGuideVisible, setIsRouteGuideVisible] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isMapFullscreen, setIsMapFullscreen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<{
     type: 'success' | 'error';
@@ -300,6 +301,20 @@ export default function MappingPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMapPickerOpen]);
 
+  useEffect(() => {
+    if (!isMapFullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsMapFullscreen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMapFullscreen]);
+
   const selectedMap = maps.find(map => map.id === selectedMapId) ?? null;
   const searchQuery = searchText.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
   const graveSuggestions = useMemo(() => {
@@ -352,6 +367,7 @@ export default function MappingPage() {
   );
   const selectMap = (map: PublicCemeteryMap) => {
     if (!isMapPublished(map)) return;
+    setIsMapFullscreen(false);
     setSelectedMapId(map.id);
     setSelectedPlotId(getDefaultPlotId(map) || null);
     setSelectedLayerIndex(0);
@@ -362,6 +378,17 @@ export default function MappingPage() {
     setIsDetailsOpen(false);
     setIsMapPickerOpen(false);
     mapPickerTriggerRef.current?.focus();
+  };
+
+  const toggleMapFullscreen = () => {
+    const nextIsFullscreen = !isMapFullscreen;
+    setIsMapFullscreen(nextIsFullscreen);
+    if (nextIsFullscreen) {
+      setIsDetailsOpen(false);
+      setIsMapPickerOpen(false);
+      setIsSearchOpen(false);
+      setSearchError('');
+    }
   };
 
   const selectGraveSuggestion = (plot: PublicGravePlot) => {
@@ -450,6 +477,9 @@ export default function MappingPage() {
     setSelectedLayerIndex(0);
     setSharedLocationPlotId(null);
     setShareFeedback(null);
+    setIsSearchOpen(false);
+    setSearchError('');
+    setIsDetailsOpen(true);
   }, []);
 
   return (
@@ -463,7 +493,10 @@ export default function MappingPage() {
         </div>
       ) : selectedMap ? (
         <div className={`${styles.workspace} ${!isDetailsOpen ? styles.detailsClosedWorkspace : ''}`}>
-          <section className={styles.mapPanel} aria-label={`${selectedMap.name} map`}>
+          <section
+            className={`${styles.mapPanel} ${isMapFullscreen ? styles.fullscreenMapPanel : ''}`}
+            aria-label={`${selectedMap.name} map`}
+          >
             <header className={styles.panelHeader}>
               <div className={styles.panelHeading}>
                 <span className={styles.panelEyebrow}>MAP VIEW</span>
@@ -472,10 +505,29 @@ export default function MappingPage() {
               </div>
               <div className={styles.mapHeaderActions}>
                 <button
+                  type="button"
+                  className={styles.fullscreenButton}
+                  onClick={toggleMapFullscreen}
+                  aria-label={isMapFullscreen ? 'Exit full screen map' : 'View map full screen'}
+                  aria-pressed={isMapFullscreen}
+                  title={isMapFullscreen ? 'Exit full screen map' : 'View map full screen'}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    {isMapFullscreen ? (
+                      <path d="M7 3v4H3m14 0h-4V3M3 13h4v4m10-4h-4v4" />
+                    ) : (
+                      <path d="M3 7V3h4m10 4V3h-4M3 13v4h4m10-4v4h-4" />
+                    )}
+                  </svg>
+                </button>
+                <button
                   ref={mapPickerTriggerRef}
                   type="button"
                   className={styles.selectMapButton}
-                  onClick={() => setIsMapPickerOpen(true)}
+                  onClick={() => {
+                    setIsMapFullscreen(false);
+                    setIsMapPickerOpen(true);
+                  }}
                   aria-haspopup="dialog"
                 >
                   <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
@@ -490,7 +542,9 @@ export default function MappingPage() {
             <div
               className={styles.mapBody}
               style={{
-                aspectRatio: `${Math.max(MAP_WIDTH, selectedMap.ground?.width ?? MAP_WIDTH)} / ${Math.max(MAP_HEIGHT, selectedMap.ground?.height ?? MAP_HEIGHT)}`,
+                aspectRatio: isMapFullscreen
+                  ? 'auto'
+                  : `${Math.max(MAP_WIDTH, selectedMap.ground?.width ?? MAP_WIDTH)} / ${Math.max(MAP_HEIGHT, selectedMap.ground?.height ?? MAP_HEIGHT)}`,
               }}
             >
               <Map2DView
@@ -677,53 +731,6 @@ export default function MappingPage() {
 
             </div>
 
-            {selectedPlot && !isDetailsOpen && !isMapPickerOpen && (
-              <button
-                type="button"
-                className={styles.openDetailsButton}
-                onClick={() => {
-                  setIsSearchOpen(false);
-                  setSearchError('');
-                  setIsDetailsOpen(true);
-                }}
-                aria-label={`View details for ${
-                  /^\d+$/.test(selectedPlot.label.trim())
-                  ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
-                  : getGraveLayerLabel(selectedPlot.label, activeLayerIndex)
-                }`}
-              >
-                <span className={styles.detailsButtonMarker} aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none">
-                    <circle cx="12" cy="12" r="8" />
-                    <circle cx="12" cy="12" r="2.5" />
-                    <path d="M12 1.5v4m0 13v4m10.5-10.5h-4m-13 0h-4" />
-                  </svg>
-                </span>
-                <span className={styles.detailsButtonCopy}>
-                  <span className={styles.detailsButtonEyebrow}>
-                    <i aria-hidden="true" />
-                    PINNED ON MAP
-                  </span>
-                  {/^\d+$/.test(selectedPlot.label.trim()) ? (
-                    <span className={styles.detailsButtonGraveNumber}>
-                      <span>GRAVE</span>
-                      <strong>{getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}</strong>
-                    </span>
-                  ) : (
-                    <span className={styles.detailsButtonLabel}>
-                      {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
-                    </span>
-                  )}
-                </span>
-                <span className={styles.detailsButtonAction}>
-                  <span>VIEW<br />RECORD</span>
-                  <svg className={styles.detailsButtonArrow} aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                    <path d="M7 17 17 7M7 7h10v10" />
-                  </svg>
-                </span>
-              </button>
-            )}
-
             <footer className={styles.mapFooter}>
               <span><i className={styles.selectedLegendDot} /> Selected location</span>
               {freshnessMessage && (
@@ -737,7 +744,7 @@ export default function MappingPage() {
           <aside
             className={`${styles.plotPanel} ${!isDetailsOpen ? styles.detailsClosed : ''} ${
               isDetailsOpen ? styles.mobileDetailsOpen : styles.mobileDetailsClosed
-            }`}
+            } ${isMapFullscreen && isDetailsOpen ? styles.fullscreenDetailsPanel : ''}`}
             aria-label="Grave details"
           >
             <button

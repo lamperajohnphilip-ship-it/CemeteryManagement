@@ -27,6 +27,7 @@ import {
   getGraveLayerCount,
 } from '../../../../lib/cemetery-map';
 import CemeteryLandmarkIcon from '../../../../components/CemeteryLandmarkIcon';
+import { drawAerialGround } from '../../../../lib/cemetery-ground-texture';
 
 export interface VectorPlot {
   id: string;
@@ -60,6 +61,7 @@ interface DragStart {
 interface PlotEditStart {
   pointerId: number;
   plotId: string;
+  wasSelected: boolean;
   mode: 'move' | 'resize' | 'rotate';
   resizeCorner?: 'nw' | 'ne' | 'sw' | 'se';
   startPoint: { x: number; y: number };
@@ -99,6 +101,7 @@ interface LandmarkMoveStart {
 interface SectionEditStart {
   pointerId: number;
   sectionId: string;
+  wasSelected: boolean;
   mode: 'move' | 'resize';
   corner?: 'nw' | 'ne' | 'sw' | 'se';
   startPoint: { x: number; y: number };
@@ -135,6 +138,7 @@ interface CemeteryVectorMapProps {
   isAddingSection: boolean;
   landmarkType: CemeteryLandmarkType;
   onSelectPlot: (plot: VectorPlot) => void;
+  onClearPlotSelection: () => void;
   onRenamePlot: (plotId: string, label: string) => void;
   onPlotPositionChange: (plotId: string, position: PlotPosition) => void;
   onPlotLayerCountChange: (plotId: string, layerCount: number) => void;
@@ -275,6 +279,7 @@ export default function CemeteryVectorMap({
   isAddingSection,
   landmarkType,
   onSelectPlot,
+  onClearPlotSelection,
   onRenamePlot,
   onPlotPositionChange,
   onPlotLayerCountChange,
@@ -345,14 +350,17 @@ export default function CemeteryVectorMap({
   };
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
+  const groundCanvasRef = useRef<HTMLCanvasElement>(null);
   const plotLabelInputRef = useRef<HTMLInputElement>(null);
   const skipPlotLabelBlurRef = useRef(false);
   const dragStartRef = useRef<DragStart | null>(null);
   const plotEditStartRef = useRef<PlotEditStart | null>(null);
+  const suppressPlotClickRef = useRef(false);
   const roadPointEditRef = useRef<RoadPointEditStart | null>(null);
   const roadMoveRef = useRef<RoadMoveStart | null>(null);
   const landmarkMoveRef = useRef<LandmarkMoveStart | null>(null);
   const sectionEditStartRef = useRef<SectionEditStart | null>(null);
+  const suppressSectionClickRef = useRef(false);
   const [previewPositions, setPreviewPositions] = useState<Record<string, PlotPosition>>({});
   const [selectedPlotIds, setSelectedPlotIds] = useState<Set<string>>(new Set());
   const [editingPlotLabelId, setEditingPlotLabelId] = useState<string | null>(null);
@@ -399,6 +407,23 @@ export default function CemeteryVectorMap({
     kind: 'grave' | 'road';
     id: string;
   } | null>(null);
+
+  useEffect(() => {
+    const canvas = groundCanvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
+
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(mapWidth * pixelRatio);
+    canvas.height = Math.round(mapHeight * pixelRatio);
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    drawAerialGround(context, mapWidth, mapHeight, cemeteryName);
+
+    return () => {
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+  }, [cemeteryName, mapHeight, mapWidth]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1005,6 +1030,7 @@ export default function CemeteryVectorMap({
     plot: VectorPlot,
     position: PlotPosition,
   ) => {
+    suppressPlotClickRef.current = false;
     if (event.ctrlKey || event.metaKey) {
       if (!isEditing || isAddingPlot || isAddingRoad || isAddingLandmark || isResizingPlot || event.button !== 0) return;
       event.preventDefault();
@@ -1077,6 +1103,7 @@ export default function CemeteryVectorMap({
     plotEditStartRef.current = {
       pointerId: event.pointerId,
       plotId: plot.id,
+      wasSelected: selectedPlotId === plot.id,
       mode,
       resizeCorner,
       startPoint,
@@ -1102,6 +1129,7 @@ export default function CemeteryVectorMap({
     const dx = point.x - edit.startPoint.x;
     const dy = point.y - edit.startPoint.y;
     const moved = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+    if (moved) suppressPlotClickRef.current = true;
     let position: PlotPosition;
     if (edit.mode === 'move') {
       let allowedDx = dx;
@@ -1172,6 +1200,13 @@ export default function CemeteryVectorMap({
     const edit = plotEditStartRef.current;
     if (!edit || edit.pointerId !== event.pointerId) return;
     plotEditStartRef.current = null;
+    if (event.type === 'pointerup') {
+      suppressPlotClickRef.current = true;
+      if (!edit.moved && edit.wasSelected && edit.mode === 'move') {
+        setSelectedPlotIds(new Set());
+        onClearPlotSelection();
+      }
+    }
     if (edit.moved && edit.latestPosition) {
       if (edit.selectedPlotIds.length > 1 && (edit.mode === 'move' || edit.mode === 'resize')) {
         onPlotPositionsChange(edit.latestPositions);
@@ -1377,10 +1412,21 @@ export default function CemeteryVectorMap({
     }, mapWidth, mapHeight));
   }, [mapHeight, mapWidth, viewportSize.height, viewportSize.width]);
 
+  const selectSection = (sectionId: string, gridCellKey: string | null = null) => {
+    setSelectedSectionId(sectionId);
+    setSelectedGridCellKey(gridCellKey);
+    setSelectedLandmarkId(null);
+    setSelectedRoadId(null);
+    setSelectedRoadPointIndex(null);
+    setSelectedPlotIds(new Set());
+    onClearPlotSelection();
+  };
+
   const handleSectionPointerDown = (
     event: PointerEvent<HTMLDivElement>,
     section: CemeterySection,
   ) => {
+    suppressSectionClickRef.current = false;
     if (!isEditing || isSaveDecisionOpen || isAddingSection || event.button !== 0) {
       event.stopPropagation();
       return;
@@ -1394,15 +1440,14 @@ export default function CemeteryVectorMap({
 
     event.preventDefault();
     event.stopPropagation();
-    setSelectedSectionId(section.id);
-    setSelectedLandmarkId(null);
-    setSelectedRoadId(null);
+    selectSection(section.id);
     const point = getMapPoint(event.clientX, event.clientY);
     if (!point) return;
 
     sectionEditStartRef.current = {
       pointerId: event.pointerId,
       sectionId: section.id,
+      wasSelected: selectedSectionId === section.id,
       mode: corner ? 'resize' : 'move',
       corner,
       startPoint: point,
@@ -1476,6 +1521,13 @@ export default function CemeteryVectorMap({
     if (!edit || edit.pointerId !== event.pointerId) return;
     event.stopPropagation();
     sectionEditStartRef.current = null;
+    if (event.type === 'pointerup') {
+      suppressSectionClickRef.current = true;
+      if (!edit.moved && edit.wasSelected && edit.mode === 'move') {
+        setSelectedSectionId(null);
+        setSelectedGridCellKey(null);
+      }
+    }
     setPreviewSections(null);
     if (edit.moved) {
       onSectionsChange(sections.map(section =>
@@ -1739,6 +1791,7 @@ export default function CemeteryVectorMap({
         >
           <div className={styles.mapContent} style={mapContentStyle}>
             <div className={styles.mapGround} aria-hidden="true">
+              <canvas ref={groundCanvasRef} className={styles.groundCanvas} />
               <svg
                 className={styles.terrainDetails}
                 viewBox={`0 0 ${mapWidth} ${mapHeight}`}
@@ -1747,11 +1800,6 @@ export default function CemeteryVectorMap({
                 <g className={styles.sectionMarkings}>
                   <path d="M30 112 V730 M884 112 V730" />
                   <path d="M46 96 H868 M46 748 H868" />
-                </g>
-                <g className={styles.hillShade}>
-                  <ellipse cx="164" cy="126" rx="116" ry="34" />
-                  <ellipse cx="760" cy="168" rx="92" ry="28" />
-                  <ellipse cx="680" cy="720" rx="128" ry="38" />
                 </g>
               </svg>
               <svg
@@ -1791,7 +1839,7 @@ export default function CemeteryVectorMap({
             </div>
 
             <div
-              className={`${styles.sectionLayer} ${isSectionGridVisible ? '' : styles.sectionLayerGridHidden}`}
+              className={`${styles.sectionLayer} ${!isSectionGridVisible && !isEditing ? styles.sectionLayerGridHidden : ''}`}
               aria-label="Cemetery sections"
             >
               {displayedSections.map(section => {
@@ -1805,7 +1853,7 @@ export default function CemeteryVectorMap({
                 return (
                   <div
                     key={section.id}
-                    className={`${styles.sectionMarker} ${isSectionGridVisible ? styles.sectionMarkerGridVisible : ''} ${selectedSectionId === section.id ? styles.sectionMarkerSelected : ''}`}
+                    className={`${styles.sectionMarker} ${isSectionGridVisible ? styles.sectionMarkerGridVisible : isEditing ? styles.sectionMarkerEditBoundary : styles.sectionMarkerCanvasBoundary} ${selectedSectionId === section.id ? styles.sectionMarkerSelected : ''}`}
                     style={{
                       left: `${(section.x / mapWidth) * 100}%`,
                       top: `${(section.y / mapHeight) * 100}%`,
@@ -1821,13 +1869,19 @@ export default function CemeteryVectorMap({
                     onPointerCancel={handleSectionPointerUp}
                     onClick={event => {
                       event.stopPropagation();
-                      setSelectedSectionId(section.id);
-                      setSelectedGridCellKey(null);
-                      setSelectedLandmarkId(null);
-                      setSelectedRoadId(null);
+                      if (suppressSectionClickRef.current) {
+                        suppressSectionClickRef.current = false;
+                        return;
+                      }
+                      if (selectedSectionId === section.id) {
+                        setSelectedSectionId(null);
+                        setSelectedGridCellKey(null);
+                        return;
+                      }
+                      selectSection(section.id);
                     }}
                   >
-                    {isSectionGridVisible && (
+                    {(isSectionGridVisible || (isEditing && !isAddingSection)) && (
                       <span className={styles.sectionLabel}>{section.name}</span>
                     )}
                     {isSectionGridVisible && gridColumns > 0 && gridRows > 0 && (
@@ -1871,18 +1925,12 @@ export default function CemeteryVectorMap({
                                       },
                                       onClick: (event: ReactMouseEvent<HTMLSpanElement>) => {
                                         event.stopPropagation();
-                                        setSelectedSectionId(section.id);
-                                        setSelectedGridCellKey(cellKey);
-                                        setSelectedLandmarkId(null);
-                                        setSelectedRoadId(null);
+                                        selectSection(section.id, cellKey);
                                       },
                                       onKeyDown: (event: ReactKeyboardEvent<HTMLSpanElement>) => {
                                         if (event.key === 'Enter' || event.key === ' ') {
                                           event.preventDefault();
-                                          setSelectedSectionId(section.id);
-                                          setSelectedGridCellKey(cellKey);
-                                          setSelectedLandmarkId(null);
-                                          setSelectedRoadId(null);
+                                          selectSection(section.id, cellKey);
                                         }
                                       },
                                     }
@@ -2066,6 +2114,15 @@ export default function CemeteryVectorMap({
                     }}
                     onClick={event => {
                       if (event.ctrlKey || event.metaKey) return;
+                      if (suppressPlotClickRef.current) {
+                        suppressPlotClickRef.current = false;
+                        return;
+                      }
+                      if (selectedPlotId === plot.id) {
+                        setSelectedPlotIds(new Set());
+                        onClearPlotSelection();
+                        return;
+                      }
                       setSelectedPlotIds(new Set([plot.id]));
                       onSelectPlot(plot);
                     }}
@@ -2494,49 +2551,51 @@ export default function CemeteryVectorMap({
                     </button>
                   </div>
                 </div>
-                <div className={`${styles.toolInspector} ${styles.gridCellSizeInspector}`} role="group" aria-label="Section grid cell size">
-                  <span className={styles.toolInspectorLabel}>GRID CELL SIZE</span>
-                  <label>
-                    <span>Width</span>
-                    <input
-                      type="number"
-                      min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
-                      max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
-                      step="1"
-                      value={gridCellWidthDraft}
-                      aria-label="Grid cell width in map units"
-                      onChange={event => {
-                        setGridCellWidthDraft(event.currentTarget.value);
-                        setGridCellSizeError('');
-                      }}
-                      onBlur={commitGridCellSize}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter') event.currentTarget.blur();
-                      }}
-                    />
-                  </label>
-                  <label>
-                    <span>Height</span>
-                    <input
-                      type="number"
-                      min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
-                      max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
-                      step="1"
-                      value={gridCellHeightDraft}
-                      aria-label="Grid cell height in map units"
-                      onChange={event => {
-                        setGridCellHeightDraft(event.currentTarget.value);
-                        setGridCellSizeError('');
-                      }}
-                      onBlur={commitGridCellSize}
-                      onKeyDown={event => {
-                        if (event.key === 'Enter') event.currentTarget.blur();
-                      }}
-                    />
-                  </label>
-                  <span className={styles.inspectorHint}>Map units · {CEMETERY_SECTION_GRID_CELL_MIN_SIZE}–{CEMETERY_SECTION_GRID_CELL_MAX_SIZE}</span>
-                  {gridCellSizeError && <span role="alert" className={styles.gridCellSizeError}>{gridCellSizeError}</span>}
-                </div>
+                {isSectionGridVisible && (
+                  <div className={`${styles.toolInspector} ${styles.gridCellSizeInspector}`} role="group" aria-label="Section grid cell size">
+                    <span className={styles.toolInspectorLabel}>GRID CELL SIZE</span>
+                    <label>
+                      <span>Width</span>
+                      <input
+                        type="number"
+                        min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
+                        max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
+                        step="1"
+                        value={gridCellWidthDraft}
+                        aria-label="Grid cell width in map units"
+                        onChange={event => {
+                          setGridCellWidthDraft(event.currentTarget.value);
+                          setGridCellSizeError('');
+                        }}
+                        onBlur={commitGridCellSize}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                    <label>
+                      <span>Height</span>
+                      <input
+                        type="number"
+                        min={CEMETERY_SECTION_GRID_CELL_MIN_SIZE}
+                        max={CEMETERY_SECTION_GRID_CELL_MAX_SIZE}
+                        step="1"
+                        value={gridCellHeightDraft}
+                        aria-label="Grid cell height in map units"
+                        onChange={event => {
+                          setGridCellHeightDraft(event.currentTarget.value);
+                          setGridCellSizeError('');
+                        }}
+                        onBlur={commitGridCellSize}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                    <span className={styles.inspectorHint}>Map units · {CEMETERY_SECTION_GRID_CELL_MIN_SIZE}–{CEMETERY_SECTION_GRID_CELL_MAX_SIZE}</span>
+                    {gridCellSizeError && <span role="alert" className={styles.gridCellSizeError}>{gridCellSizeError}</span>}
+                  </div>
+                )}
                 {isAddingLandmark && (
                   <div className={`${styles.toolInspector} ${styles.landmarkInspector}`}>
                     <label>

@@ -1475,41 +1475,8 @@
   padding: 17px 18px 20px;
 }
 
-.emptyLayerMeta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.emptyLayerBadge {
-  border: 1px solid var(--status-ok-border);
-  border-radius: 999px;
-  background: var(--status-ok-bg);
-  color: var(--primary-text);
-  padding: 2px 7px;
-  font-size: 0.58rem;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.emptyLayerCard[data-status='reserved'] .emptyLayerBadge {
-  border-color: var(--status-warn-border);
-  background: var(--status-warn-bg);
-  color: var(--brass-text);
-}
-
-.emptyLayerCard[data-status='maintenance'] .emptyLayerBadge {
-  border-color: var(--admin-border);
-  background: var(--admin-input-bg);
-  color: var(--admin-text-muted);
-}
-
-.emptyLayerCard[data-status='occupied'] .emptyLayerBadge {
-  border-color: var(--status-err-border);
-  background: var(--status-err-bg);
-  color: var(--status-err-text);
+.emptyLayerContent .memorialFixedText {
+  font-size: 0.78rem;
 }
 
 .emptyLayerTitle {
@@ -1526,15 +1493,20 @@
   max-width: 30ch;
   margin: 0;
   color: var(--admin-text-muted);
-  font-size: 0.7rem;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  line-height: 1.5;
   text-align: center;
 }
 
 .emptyLayerAddButton {
-  min-width: 140px;
+  grid-column: 1 / -1;
+  width: 100%;
   justify-content: center;
-  margin-top: 2px;
+  margin-top: 0;
+}
+
+.emptyLayerActions {
+  width: 100%;
 }
 
 @media (max-width: 560px) {
@@ -1544,10 +1516,6 @@
 
   .emptyLayerContent {
     padding: 16px 14px 18px;
-  }
-
-  .emptyLayerAddButton {
-    width: 100%;
   }
 }
 

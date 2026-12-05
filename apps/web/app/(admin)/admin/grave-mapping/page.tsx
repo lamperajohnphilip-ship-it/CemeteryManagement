@@ -32,6 +32,7 @@ const STORAGE_KEY = 'cemeteryAdminMaps';
 const LOWER_CEMETERY_ID = 'lower-cemetery';
 const MAX_MAP_UNDO_STEPS = 100;
 const DEFAULT_GRAVE_IMAGE = '/grave-default.jpg';
+const DEFAULT_MAP_GROUND_HEIGHT = 1244;
 
 interface MapLayoutSnapshot {
   mapId: string;
@@ -815,6 +816,11 @@ export default function GraveMappingPage() {
     setSelectedLayerIndex(0);
   };
 
+  const clearPlotSelection = () => {
+    setSelectedPlotId(null);
+    setSelectedLayerIndex(0);
+  };
+
   const renamePlot = (plotId: string, label: string) => {
     updateLayoutMaps(current =>
       current.map(map =>
@@ -1327,6 +1333,7 @@ export default function GraveMappingPage() {
       publicationStatus: 'creating',
       plots: [],
       roads: getDefaultCemeteryRoads(),
+      ground: { width: MAP_WIDTH, height: DEFAULT_MAP_GROUND_HEIGHT },
       sectionGridCellWidth: CEMETERY_SECTION_GRID_CELL_WIDTH,
       sectionGridCellHeight: CEMETERY_SECTION_GRID_CELL_HEIGHT,
     };
@@ -1625,6 +1632,7 @@ export default function GraveMappingPage() {
             isAddingSection={isAddingSection}
             landmarkType={landmarkType}
             onSelectPlot={selectPlot}
+            onClearPlotSelection={clearPlotSelection}
             onRenamePlot={renamePlot}
             onPlotPositionChange={updatePlotPosition}
             onPlotLayerCountChange={updatePlotLayerCount}
@@ -1884,14 +1892,9 @@ export default function GraveMappingPage() {
                       <span className={styles.personPhotoLabel}>Memorial image</span>
                     </div>
                     <div className={`${styles.personInfo} ${styles.emptyLayerContent}`}>
-                      <div className={styles.emptyLayerMeta}>
-                        <span className={styles.personGraveLabel}>
-                          {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
-                        </span>
-                        <span className={styles.emptyLayerBadge}>
-                          {PLOT_STATUS_LABELS[activeLayerStatus]}
-                        </span>
-                      </div>
+                      <span className={styles.personGraveLabel}>
+                        {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
+                      </span>
                       <span className={styles.memorialFixedText}>
                         {activeLayerStatus === 'available'
                           ? 'AVAILABLE'
@@ -1903,16 +1906,18 @@ export default function GraveMappingPage() {
                           : `No resident record. This layer is ${PLOT_STATUS_LABELS[activeLayerStatus].toLowerCase()}.`}
                       </p>
                       {activeLayerStatus === 'available' && (
-                        <button
-                          type="button"
-                          className={`${styles.addPersonButton} ${styles.emptyLayerAddButton}`}
-                          onClick={() => openPersonEditor(selectedPlot)}
-                        >
-                          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                            <path d="M10 4v12M4 10h12" />
-                          </svg>
-                          Add person
-                        </button>
+                        <div className={`${styles.personActions} ${styles.emptyLayerActions}`}>
+                          <button
+                            type="button"
+                            className={`${styles.addPersonButton} ${styles.emptyLayerAddButton}`}
+                            onClick={() => openPersonEditor(selectedPlot)}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                              <path d="M10 4v12M4 10h12" />
+                            </svg>
+                            Add person
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
