@@ -125,7 +125,12 @@ export default function MappingPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
-  const [photoPreview, setPhotoPreview] = useState<{ src: string; alt: string } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{
+    src: string;
+    alt: string;
+    width: number;
+    height: number;
+  } | null>(null);
   const searchSuggestionsId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
@@ -794,12 +799,17 @@ export default function MappingPage() {
                       <button
                         type="button"
                         className={mapStyles.personPhotoButton}
-                        onClick={() => setPhotoPreview({
-                          src: activeLayerPerson.photoDataUrl || '/grave-default.jpg',
-                          alt: activeLayerPerson.name
-                            ? `Memorial image for ${activeLayerPerson.name}`
-                            : 'Memorial image',
-                        })}
+                        onClick={event => {
+                          const image = event.currentTarget.querySelector<HTMLImageElement>('img');
+                          setPhotoPreview({
+                            src: activeLayerPerson.photoDataUrl || '/grave-default.jpg',
+                            alt: activeLayerPerson.name
+                              ? `Memorial image for ${activeLayerPerson.name}`
+                              : 'Memorial image',
+                            width: image?.naturalWidth || 612,
+                            height: image?.naturalHeight || 408,
+                          });
+                        }}
                         aria-label={`View memorial image for ${activeLayerPerson.name || 'resident'}`}
                       >
                         <Image
@@ -853,52 +863,76 @@ export default function MappingPage() {
                       data-status={activeLayerStatus}
                       aria-label={`Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} status`}
                     >
-                      <div className={styles.availabilityHeader}>
-                        <span className={styles.availabilityIcon} aria-hidden="true">
-                          {activeLayerStatus === 'available'
-                            ? '✓'
-                            : activeLayerStatus === 'reserved'
-                              ? '!'
-                              : '—'}
-                        </span>
-                        <div>
-                          <span className={styles.availabilityEyebrow}>
-                            {activeLayerStatus === 'available'
-                              ? 'AVAILABLE'
-                              : activeLayerStatus === 'reserved'
-                                ? 'RESERVED'
-                                : 'TEMPORARILY UNAVAILABLE'}
-                          </span>
-                          <h2>
-                            {activeLayerStatus === 'available'
-                              ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is available`
-                              : activeLayerStatus === 'reserved'
-                                ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is reserved`
-                                : `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is under maintenance`}
-                          </h2>
-                        </div>
-                      </div>
-                      <p className={styles.availabilityDescription}>
-                        {activeLayerStatus === 'available'
-                          ? 'No resident is currently recorded here. Contact the cemetery office to ask about availability and next steps.'
-                          : activeLayerStatus === 'reserved'
-                            ? 'No resident is currently recorded here, but this grave is reserved. Contact the cemetery office to confirm its status.'
-                            : 'No resident is currently recorded here, and this grave is marked for maintenance.'}
-                      </p>
-                      <Link
-                        href={inquiryHref}
-                        className={styles.inquireGraveButton}
-                        aria-label={`Inquire about Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} in ${selectedMap?.name ?? 'the cemetery'}`}
+                      <button
+                        type="button"
+                        className={styles.availabilityPhoto}
+                        aria-label="View full-size cemetery image"
+                        onClick={event => {
+                          const image = event.currentTarget.querySelector<HTMLImageElement>('img');
+                          setPhotoPreview({
+                            src: '/grave-default.jpg',
+                            alt: 'Illustrated cemetery grounds with grave markers',
+                            width: image?.naturalWidth || 612,
+                            height: image?.naturalHeight || 408,
+                          });
+                        }}
                       >
-                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                          <path d="M3 4.5h14v9H9l-4.5 3v-3H3v-9Z" />
-                          <path d="M6.5 8h7M6.5 10.5h4" />
-                        </svg>
-                        Inquire about this grave
-                      </Link>
-                      <p className={styles.availabilityFootnote}>
-                        The inquiry form will include this map and grave number.
-                      </p>
+                        <Image
+                          src="/grave-default.jpg"
+                          alt="Illustrated cemetery grounds with grave markers"
+                          fill
+                          sizes="(max-width: 800px) 90vw, 28vw"
+                        />
+                        <span className={styles.availabilityPhotoCaption}>CEMETERY GROUNDS</span>
+                      </button>
+                      <div className={styles.availabilityBody}>
+                        <div className={styles.availabilityHeader}>
+                          <span className={styles.availabilityIcon} aria-hidden="true">
+                            {activeLayerStatus === 'available'
+                              ? '✓'
+                              : activeLayerStatus === 'reserved'
+                                ? '!'
+                                : '—'}
+                          </span>
+                          <div>
+                            <span className={styles.availabilityEyebrow}>
+                              {activeLayerStatus === 'available'
+                                ? 'AVAILABLE'
+                                : activeLayerStatus === 'reserved'
+                                  ? 'RESERVED'
+                                  : 'TEMPORARILY UNAVAILABLE'}
+                            </span>
+                            <h2>
+                              {activeLayerStatus === 'available'
+                                ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is available`
+                                : activeLayerStatus === 'reserved'
+                                  ? `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is reserved`
+                                  : `Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} is under maintenance`}
+                            </h2>
+                          </div>
+                        </div>
+                        <p className={styles.availabilityDescription}>
+                          {activeLayerStatus === 'available'
+                            ? 'No resident is currently recorded here. Contact the cemetery office to ask about availability and next steps.'
+                            : activeLayerStatus === 'reserved'
+                              ? 'No resident is currently recorded here, but this grave is reserved. Contact the cemetery office to confirm its status.'
+                              : 'No resident is currently recorded here, and this grave is marked for maintenance.'}
+                        </p>
+                        <Link
+                          href={inquiryHref}
+                          className={styles.inquireGraveButton}
+                          aria-label={`Inquire about Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} in ${selectedMap?.name ?? 'the cemetery'}`}
+                        >
+                          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                            <path d="M3 4.5h14v9H9l-4.5 3v-3H3v-9Z" />
+                            <path d="M6.5 8h7M6.5 10.5h4" />
+                          </svg>
+                          Inquire about this grave
+                        </Link>
+                        <p className={styles.availabilityFootnote}>
+                          The inquiry form will include this map and grave number.
+                        </p>
+                      </div>
                     </section>
                   )}
                   {selectedLayerCount > 1 && (
@@ -1080,23 +1114,30 @@ export default function MappingPage() {
       )}
       {photoPreview && (
         <div className={styles.photoPreviewBackdrop} role="presentation" onClick={() => setPhotoPreview(null)}>
-          <button
-            type="button"
-            className={styles.photoPreviewClose}
-            aria-label="Close image preview"
-            onClick={() => setPhotoPreview(null)}
-          >
-            ×
-          </button>
           <div className={styles.photoPreviewImage} onClick={event => event.stopPropagation()}>
             <Image
               src={photoPreview.src}
               alt={photoPreview.alt}
-              fill
+              width={photoPreview.width}
+              height={photoPreview.height}
               sizes="92vw"
               unoptimized
-              style={{ objectFit: 'contain' }}
+              style={{
+                width: 'auto',
+                height: 'auto',
+                objectFit: 'contain',
+              }}
             />
+            <button
+              type="button"
+              className={styles.photoPreviewClose}
+              aria-label="Close image preview"
+              onClick={() => setPhotoPreview(null)}
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="m5 5 10 10M15 5 5 15" />
+              </svg>
+            </button>
           </div>
         </div>
       )}

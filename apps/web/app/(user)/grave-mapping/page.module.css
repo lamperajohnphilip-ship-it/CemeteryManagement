@@ -953,24 +953,82 @@
 
 .availabilityCard {
   display: grid;
-  justify-items: start;
-  gap: 12px;
+  overflow: hidden;
   border: 1px solid var(--status-ok-border);
-  border-left: 3px solid var(--primary-secondary);
-  border-radius: 10px;
-  background: var(--status-ok-bg);
-  padding: 16px;
+  border-radius: 0 0 13px 13px;
+  background: var(--bg-surface);
+  box-shadow: 0 8px 20px rgba(27, 55, 39, 0.1);
 }
 
 .availabilityCard[data-status='reserved'] {
   border-color: var(--status-warn-border);
-  border-left-color: var(--brass);
-  background: var(--status-warn-bg);
 }
 
 .availabilityCard[data-status='maintenance'] {
   border-color: var(--border-strong);
-  border-left-color: #6B8275;
+}
+
+.availabilityPhoto {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 128px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  appearance: none;
+  overflow: hidden;
+  background: #dce8dd;
+  cursor: zoom-in;
+  text-align: left;
+}
+
+.availabilityPhoto:focus-visible {
+  z-index: 1;
+  outline: 3px solid var(--primary-secondary);
+  outline-offset: -3px;
+}
+
+.availabilityPhoto::after {
+  position: absolute;
+  inset: 35% 0 0;
+  background: linear-gradient(0deg, rgba(20, 42, 30, 0.68), transparent);
+  content: '';
+}
+
+.availabilityPhoto img {
+  object-fit: cover;
+  object-position: center 56%;
+}
+
+.availabilityPhotoCaption {
+  position: absolute;
+  z-index: 1;
+  bottom: 11px;
+  left: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  border-radius: 999px;
+  background: rgba(25, 55, 38, 0.72);
+  padding: 5px 8px;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.availabilityBody {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  background: var(--status-ok-bg);
+  padding: 14px;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityBody {
+  background: var(--status-warn-bg);
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityBody {
   background: var(--status-neutral-bg);
 }
 
@@ -1035,6 +1093,7 @@
 
 .inquireGraveButton {
   display: inline-flex;
+  width: 100%;
   min-height: 42px;
   align-items: center;
   justify-content: center;
@@ -1137,21 +1196,52 @@
 
 .photoPreviewImage {
   position: relative;
-  width: min(92vw, 1400px);
-  height: min(88vh, 1000px);
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100dvh - 96px);
+  line-height: 0;
+}
+
+.photoPreviewImage img {
+  display: block;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100dvh - 96px);
 }
 
 .photoPreviewClose {
   position: absolute;
-  top: 14px;
-  right: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.42);
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  padding: 4px 11px;
+  background: rgba(17, 27, 21, 0.88);
+  padding: 0;
   color: #fff;
   cursor: pointer;
-  font-size: 27px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.photoPreviewClose svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.photoPreviewClose:hover {
+  background: rgba(45, 70, 53, 0.96);
+}
+
+.photoPreviewClose:focus-visible {
+  outline: 3px solid #f3ca57;
+  outline-offset: 3px;
 }
 
 .srOnly {
@@ -1407,13 +1497,18 @@
   }
 
   .photoPreviewImage {
-    width: 100%;
-    height: min(80dvh, 1000px);
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
+  }
+
+  .photoPreviewImage img {
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
   }
 
   .photoPreviewClose {
-    top: 8px;
-    right: 8px;
+    top: 10px;
+    right: 10px;
   }
 }
 

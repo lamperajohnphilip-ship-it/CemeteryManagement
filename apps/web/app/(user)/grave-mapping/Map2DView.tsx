@@ -1018,22 +1018,40 @@ export default function Map2DView({
               aria-hidden="true"
             >
               {walkingRoute.startConnectorPoints.length > 1 && (
-                <polyline
-                  className={styles.routeConnector}
-                  points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routeConnector}
+                    points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
               {walkingRoute.roadPoints.length > 1 && (
-                <polyline
-                  className={styles.routePath}
-                  points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routePath}
+                    points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
               {walkingRoute.gapPoints.length > 1 && (
-                <polyline
-                  className={styles.routeConnector}
-                  points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routeConnector}
+                    points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
             </svg>
           )}
@@ -1041,8 +1059,8 @@ export default function Map2DView({
             <button
               type="button"
               className={styles.routeStartMarker}
-              aria-label={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
-              title={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
+              aria-label={isChoosingRouteStart ? 'Drag to set walking route start' : 'Drag to move walking route starting point'}
+              title={isChoosingRouteStart ? 'Drag to set walking route start' : 'Drag to move walking route starting point'}
               onPointerDown={startRouteStartDrag}
               onPointerMove={moveRouteStart}
               onPointerUp={finishRouteStartDrag}
@@ -1050,7 +1068,7 @@ export default function Map2DView({
               style={{
                 left: `${(routeStartPreview ?? routeStart).x / mapWidth * 100}%`,
                 top: `${(routeStartPreview ?? routeStart).y / mapHeight * 100}%`,
-                transform: `translate(-50%, -50%) rotate(${routeStartPreview ? 0 : routeStartRotation}deg) scale(${1 / zoom})`,
+                transform: `translate(-50%, -50%) scale(${1 / zoom})`,
               }}
             >
               <svg
@@ -1058,6 +1076,7 @@ export default function Map2DView({
                 viewBox="0 0 48 48"
                 aria-hidden="true"
                 focusable="false"
+                style={{ transform: `rotate(${routeStartPreview ? 0 : routeStartRotation}deg)` }}
               >
                 <path
                   d="M24 3 44 39c1.7 3-1.1 6.1-4.3 4.7L24 36 8.3 43.7C5.1 45.1 2.3 42 4 39L24 3Z"
@@ -1074,6 +1093,7 @@ export default function Map2DView({
                   </linearGradient>
                 </defs>
               </svg>
+              <span className={styles.routeStartLabel} aria-hidden="true">START</span>
             </button>
           )}
         </div>
@@ -1130,38 +1150,88 @@ export default function Map2DView({
               </button>
             </div>
             <div className={styles.routeGuideContent}>
+              <div className={styles.routeJourney} role="group" aria-label="Route start and destination">
+                <div className={styles.routeEndpoint}>
+                  <span className={`${styles.routeEndpointMarker} ${styles.routeOriginMarker}`} aria-hidden="true">A</span>
+                  <div className={styles.routeEndpointText}>
+                    <span>STARTING POINT</span>
+                    <strong>{routeStart ? 'Custom map point' : isChoosingRouteStart ? 'Tap anywhere on map' : 'Not set yet'}</strong>
+                  </div>
+                </div>
+                <span className={styles.routeJourneyConnector} aria-hidden="true" />
+                <div className={styles.routeEndpoint}>
+                  <span className={`${styles.routeEndpointMarker} ${styles.routeDestinationMarker}`} aria-hidden="true">B</span>
+                  <div className={styles.routeEndpointText}>
+                    <span>DESTINATION</span>
+                    <strong>{selectedPlot ? getDisplayPlotLabel(selectedPlot.label) : 'Select a grave on map'}</strong>
+                  </div>
+                </div>
+              </div>
+              <div className={`${styles.routeStatusCard} ${walkingRoute ? styles.routeStatusReady : isChoosingRouteStart ? styles.routeStatusPicking : routeSelectionError || (routeResult && !routeResult.route) ? styles.routeStatusIssue : ''}`}>
+                <span className={styles.routeStatusIndicator} aria-hidden="true" />
+                <span className={styles.routeStatusLabel}>
+                  {isChoosingRouteStart
+                    ? 'PICK A START'
+                    : routeSelectionError || (routeResult && !routeResult.route)
+                      ? 'ROUTE ISSUE'
+                      : walkingRoute
+                        ? 'ROUTE READY'
+                        : routeStart
+                          ? 'ADD DESTINATION'
+                          : 'START NEEDED'}
+                </span>
+              </div>
               <p className={styles.routeStatus} aria-live="polite">
                 {isChoosingRouteStart
-                  ? 'Click or tap anywhere on the map to place the starting point.'
+                  ? 'Tap or click anywhere on the map to place your starting point. You can drag the pin to fine-tune it.'
                   : routeSelectionError
                     ?? (!routeStart
-                      ? 'Choose any mapped road as your starting point.'
+                      ? 'Set where you are on the map to get walking directions.'
                       : !selectedPlot
-                        ? 'Select a grave to see its route.'
+                        ? 'Choose a grave to complete your route.'
                         : routeResult && !routeResult.route && routeResult.error
                           ? getRouteErrorMessage(routeResult.error)
-                          : `Route to ${getDisplayPlotLabel(selectedPlot.label)} is highlighted.`)}
+                          : `Follow the highlighted path to ${getDisplayPlotLabel(selectedPlot.label)}.`)}
               </p>
               <div className={styles.routeActions}>
                 <button
                   type="button"
                   className={styles.routeStartButton}
                   aria-pressed={isChoosingRouteStart}
+                  aria-label={isChoosingRouteStart ? 'Cancel starting point selection' : routeStart ? 'Remove starting point' : 'Set starting point'}
                   onClick={toggleRouteStartSelection}
                 >
                   <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
-                    <circle cx="10" cy="8" r="2" />
+                    {routeStart ? (
+                      <>
+                        <path d="M10 17.5s5.5-4.2 5.5-9.2a5.5 5.5 0 1 0-11 0c0 5 5.5 9.2 5.5 9.2Z" />
+                        <path d="M7.5 8.5h5" />
+                      </>
+                    ) : isChoosingRouteStart ? (
+                      <path d="m6 6 8 8m0-8-8 8" />
+                    ) : (
+                      <>
+                        <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
+                        <circle cx="10" cy="8" r="2" />
+                      </>
+                    )}
                   </svg>
-                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove start' : 'Choose start'}
+                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove' : 'Set start'}
                 </button>
                 {routeStart && (
                   <button
                     type="button"
                     className={styles.routeResetButton}
+                    aria-label="Reset starting point"
                     onClick={resetRouteStart}
                   >
-                    Reset starting point
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M16 8a6.5 6.5 0 0 0-11.2-3.5L3 6.5" />
+                      <path d="M3 3.5v3h3" />
+                      <path d="M4 12a6.5 6.5 0 0 0 11.2 3.5L17 13.5" />
+                      <path d="M17 16.5v-3h-3" />
+                    </svg>
+                    Reset
                   </button>
                 )}
               </div>
