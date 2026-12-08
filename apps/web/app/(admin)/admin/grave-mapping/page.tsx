@@ -293,6 +293,8 @@ export default function GraveMappingPage() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMapEditing, setIsMapEditing] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
+  const [isSwitchingMap, setIsSwitchingMap] = useState(false);
+  const mapSwitchTimerRef = useRef<number | null>(null);
   const [isSaveDecisionOpen, setIsSaveDecisionOpen] = useState(false);
   const [isAddingPlot, setIsAddingPlot] = useState(false);
   const [isAddingRoad, setIsAddingRoad] = useState(false);
@@ -318,12 +320,15 @@ export default function GraveMappingPage() {
   const [newMapName, setNewMapName] = useState('');
   const [isRenamingMap, setIsRenamingMap] = useState(false);
   const [renamedMapName, setRenamedMapName] = useState('');
+  const [renamedPublicationStatus, setRenamedPublicationStatus] = useState<'published' | 'creating'>('published');
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState('');
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
   const [history, setHistory] = useState<SharedMapRevision[]>([]);
   const [historyError, setHistoryError] = useState('');
-  const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
+  const [activeViewTab, setActiveViewTab] = useState<'layout' | 'history'>('layout');
+  const [historyPage, setHistoryPage] = useState(1);
+  const historyPageSize = 6;
   const updatedAtRef = useRef<string | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const editSnapshotRef = useRef<CemeteryMap[] | null>(null);
@@ -338,6 +343,10 @@ export default function GraveMappingPage() {
   const skipNextSaveRef = useRef(false);
   const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => () => {
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!isMapPickerOpen) return;
@@ -810,6 +819,24 @@ export default function GraveMappingPage() {
   const availableRate = mapStats.total
     ? Math.round((mapStats.available / mapStats.total) * 100)
     : 0;
+  const historyTotalPages = Math.max(1, Math.ceil(history.length / historyPageSize));
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const historyStartIndex = (safeHistoryPage - 1) * historyPageSize;
+  const visibleHistory = history.slice(historyStartIndex, historyStartIndex + historyPageSize);
+  const historyPageNumbers = useMemo<(number | 'ellipsis')[]>(() => {
+    if (historyTotalPages <= 5) {
+      return Array.from({ length: historyTotalPages }, (_, index) => index + 1);
+    }
+    if (safeHistoryPage <= 3) return [1, 2, 3, 'ellipsis', historyTotalPages];
+    if (safeHistoryPage >= historyTotalPages - 2) {
+      return [1, 'ellipsis', historyTotalPages - 2, historyTotalPages - 1, historyTotalPages];
+    }
+    return [1, 'ellipsis', safeHistoryPage - 1, safeHistoryPage, safeHistoryPage + 1, 'ellipsis', historyTotalPages];
+  }, [historyTotalPages, safeHistoryPage]);
+
+  useEffect(() => {
+    setHistoryPage(current => Math.min(current, historyTotalPages));
+  }, [historyTotalPages]);
 
   const selectPlot = (plot: Pick<GravePlot, 'id'>) => {
     setSelectedPlotId(plot.id);
@@ -1345,20 +1372,31 @@ export default function GraveMappingPage() {
   };
 
   const selectMap = (map: CemeteryMap) => {
-    setActiveMapId(map.id);
-    setSelectedPlotId(null);
-    setSelectedLayerIndex(0);
-    setIsMapEditing(false);
-    setIsAddingPlot(false);
-    setIsAddingRoad(false);
-    setIsAddingLandmark(false);
-    setIsAddingSection(false);
-    setPersonDraft(null);
-    setSearch('');
-    setSearchError('');
-    setFormError('');
+    if (map.id === activeMap.id) {
+      setIsMapPickerOpen(false);
+      mapPickerTriggerRef.current?.focus();
+      return;
+    }
     setIsMapPickerOpen(false);
-    mapPickerTriggerRef.current?.focus();
+    setIsSwitchingMap(true);
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+    mapSwitchTimerRef.current = window.setTimeout(() => {
+      setActiveMapId(map.id);
+      setSelectedPlotId(null);
+      setSelectedLayerIndex(0);
+      setIsMapEditing(false);
+      setIsAddingPlot(false);
+      setIsAddingRoad(false);
+      setIsAddingLandmark(false);
+      setIsAddingSection(false);
+      setPersonDraft(null);
+      setSearch('');
+      setSearchError('');
+      setFormError('');
+      setIsSwitchingMap(false);
+      mapSwitchTimerRef.current = null;
+      mapPickerTriggerRef.current?.focus();
+    }, 420);
   };
 
   const renameMap = (event: FormEvent<HTMLFormElement>) => {
@@ -1370,10 +1408,13 @@ export default function GraveMappingPage() {
     }
 
     setMaps(current =>
-      current.map(map => map.id === activeMap.id ? { ...map, name } : map),
+      current.map(map => map.id === activeMap.id
+        ? { ...map, name, publicationStatus: renamedPublicationStatus }
+        : map),
     );
     setIsRenamingMap(false);
     setRenamedMapName('');
+    setRenamedPublicationStatus('published');
     setFormError('');
   };
 
@@ -1464,59 +1505,34 @@ export default function GraveMappingPage() {
               </div>
               <p>Manage grave locations and occupancy</p>
             </div>
-            <div className={styles.headerActions}>
-              <label className={styles.controlGroup} htmlFor="cemetery-map-publication-status">
-                <span className={styles.mapSelectLabel}>Public status</span>
-                <select
-                  id="cemetery-map-publication-status"
-                  className={styles.mapSelect}
-                  value={activeMap.publicationStatus ?? 'published'}
-                  disabled={isMapEditing}
-                  onChange={event => {
-                    const publicationStatus = event.target.value;
-                    if (publicationStatus !== 'published' && publicationStatus !== 'creating') return;
-                    setMaps(current => current.map(map =>
-                      map.id === activeMap.id ? { ...map, publicationStatus } : map,
-                    ));
-                  }}
-                >
-                  <option value="published">Published</option>
-                  <option value="creating">Creating</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={isMapEditing}
-                onClick={() => {
-                  setFormError('');
-                  setPersonDraft(null);
-                  setIsAddingMap(true);
-                }}
-              >
-                <span aria-hidden="true">＋</span> Add cemetery map
-              </button>
-            </div>
+            <div className={styles.headerActions} />
           </header>
-          <p className={styles.storageStatus} role="status" aria-live="polite">
-            <i
-              className={`${styles.storageStatusDot} ${
-                saveStatus === 'saving' || isMapEditing
+          <div
+            className={`${styles.storageStatus} ${
+              saveStatus === 'error'
+                ? styles.storageStatusError
+                : saveStatus === 'saving' || isMapEditing
                   ? styles.storageStatusPending
+                  : styles.storageStatusSaved
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className={styles.storageStatusIcon} aria-hidden="true">
+              {saveStatus === 'error' ? '!' : saveStatus === 'saving' || isMapEditing ? '•' : '✓'}
+            </span>
+            <span>
+              {isMapEditing
+                ? hasDraftChanges
+                  ? 'Unsaved changes'
+                  : 'Edit mode'
+                : saveStatus === 'saving'
+                  ? 'Saving changes'
                   : saveStatus === 'error'
-                    ? styles.storageStatusError
-                    : styles.storageStatusSaved
-              }`}
-              aria-hidden="true"
-            />
-            {isMapEditing
-              ? hasDraftChanges
-                ? 'Unsaved map changes · choose Done to save or discard.'
-                : 'Edit mode · changes are not saved until you choose.'
-              : saveStatus === 'saving'
-                ? 'Saving shared map…'
-                : 'Changes saved to shared map'}
-          </p>
+                    ? 'Changes could not be saved'
+                    : 'All changes synced'}
+            </span>
+          </div>
         </div>
 
         <section className={styles.statsGrid} aria-label="Map summary">
@@ -1561,7 +1577,58 @@ export default function GraveMappingPage() {
         </section>
       </div>
 
-      <section className={styles.workspace}>
+      <nav className={styles.viewTabs} role="tablist" aria-label="Cemetery map views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'layout'}
+          aria-controls="map-layout-panel"
+          className={`${styles.viewTab} ${activeViewTab === 'layout' ? styles.viewTabActive : ''}`}
+          onClick={() => setActiveViewTab('layout')}
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" />
+            <path d="M7.5 3v12m5-10v12" />
+          </svg>
+          Map layout
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'history'}
+          aria-controls="map-history-panel"
+          className={`${styles.viewTab} ${activeViewTab === 'history' ? styles.viewTabActive : ''}`}
+          onClick={() => setActiveViewTab('history')}
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 5v5l3.5 2" />
+            <path d="M4.2 7A6.5 6.5 0 1 1 3.5 12" />
+            <path d="M3 4v4h4" />
+          </svg>
+          Change history
+          <span className={styles.viewTabCount}>{history.length}</span>
+        </button>
+        <button
+          type="button"
+          className={styles.viewAddMapButton}
+          disabled={isMapEditing}
+          onClick={() => {
+            setFormError('');
+            setPersonDraft(null);
+            setIsAddingMap(true);
+          }}
+        >
+          <span aria-hidden="true">＋</span>
+          Add cemetery map
+        </button>
+      </nav>
+
+      {activeViewTab === 'layout' && (
+      <section
+        id="map-layout-panel"
+        role="tabpanel"
+        className={styles.workspace}
+      >
         <div className={styles.mapPanel}>
           <div className={styles.panelHeader}>
             <div className={styles.panelHeading}>
@@ -1574,16 +1641,17 @@ export default function GraveMappingPage() {
                   disabled={isMapEditing}
                   onClick={() => {
                     setRenamedMapName(activeMap.name);
+                    setRenamedPublicationStatus(activeMap.publicationStatus ?? 'published');
                     setFormError('');
                     setIsRenamingMap(true);
                   }}
-                  aria-label={`Rename ${activeMap.name}`}
+                  aria-label={`Edit ${activeMap.name}`}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5 13l-3 1 1-3 8.5-8.5Z" />
                     <path d="m10.5 3.5 2 2" />
                   </svg>
-                  Rename
+                  Edit
                 </button>
               </div>
               <p>{activeMap.name} · Search a grave, then explore the floorplan.</p>
@@ -1758,7 +1826,6 @@ export default function GraveMappingPage() {
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendReserved}`} /> Reserved</span>
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendMaintenance}`} /> Maintenance</span>
             <span><i className={styles.selectedLegendDot} /> Selected location</span>
-            <span>Select a grave to manage its resident records.</span>
           </div>
         </div>
 
@@ -1952,52 +2019,104 @@ export default function GraveMappingPage() {
           </section>
         </aside>
       </section>
+      )}
 
-      <section className={styles.historyPanel} aria-labelledby="map-history-title">
-        <button
-          type="button"
-          className={styles.historyToggle}
-          onClick={() => setIsHistoryExpanded(expanded => !expanded)}
-          aria-expanded={isHistoryExpanded}
-          aria-controls="map-history-list"
+      {activeViewTab === 'history' && (
+        <section
+          id="map-history-panel"
+          role="tabpanel"
+          className={styles.historyTabPanel}
+          aria-labelledby="map-history-title"
         >
-          <span>
-            <strong id="map-history-title">Map change history</strong>
-            <small>{history.length} saved revisions · up to 30 retained</small>
-          </span>
-          <span aria-hidden="true">{isHistoryExpanded ? '−' : '+'}</span>
-        </button>
-        {historyError && <p className={styles.historyError} role="status">{historyError}</p>}
-        {isHistoryExpanded && (
+          <header className={styles.historyTabHeader}>
+            <div>
+              <span>REVISION CONTROL</span>
+              <h2 id="map-history-title">Map change history</h2>
+              <p>{history.length} saved revisions · up to 30 retained</p>
+            </div>
+          </header>
+          {historyError && <p className={styles.historyError} role="status">{historyError}</p>}
           <ol className={styles.historyList} id="map-history-list">
-            {history.length ? history.map((revision, index) => (
-              <li className={styles.historyItem} key={revision.id}>
-                <div>
-                  <strong>{index === 0 ? 'Current map' : 'Saved revision'}</strong>
-                  <time dateTime={revision.changedAt}>
-                    {new Date(revision.changedAt).toLocaleString()}
-                  </time>
-                  <span>Changed by {revision.changedBy}</span>
-                </div>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={index === 0 || restoringRevisionId !== null || isMapEditing}
-                  onClick={() => void restoreMapRevision(revision)}
+            {visibleHistory.length ? visibleHistory.map((revision, pageIndex) => {
+              const revisionIndex = historyStartIndex + pageIndex;
+              return (
+                <li
+                  className={`${styles.historyItem} ${revisionIndex === 0 ? styles.historyItemCurrent : ''}`}
+                  key={revision.id}
                 >
-                  {restoringRevisionId === revision.id
-                    ? 'Restoring…'
-                    : index === 0
-                      ? 'Current'
-                      : 'Restore'}
-                </button>
-              </li>
-            )) : (
+                  <span className={styles.historySequence} aria-hidden="true">
+                    {String(revisionIndex + 1).padStart(2, '0')}
+                  </span>
+                  <div className={styles.historyItemDetails}>
+                    <span className={styles.historyStatus}>
+                      {revisionIndex === 0 ? 'CURRENT VERSION' : 'SAVED REVISION'}
+                    </span>
+                    <strong>{activeMap.name}</strong>
+                    <time dateTime={revision.changedAt}>
+                      {new Date(revision.changedAt).toLocaleString()}
+                    </time>
+                    <span>Changed by {revision.changedBy}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`${styles.secondaryButton} ${styles.historyRestoreButton}`}
+                    disabled={revisionIndex === 0 || restoringRevisionId !== null || isMapEditing}
+                    onClick={() => void restoreMapRevision(revision)}
+                  >
+                    {restoringRevisionId === revision.id
+                      ? 'Restoring…'
+                      : revisionIndex === 0
+                        ? 'Current'
+                        : 'Restore'}
+                  </button>
+                </li>
+              );
+            }) : (
               <li className={styles.historyEmpty}>No saved revisions yet.</li>
             )}
           </ol>
-        )}
-      </section>
+          {history.length > 0 && (
+            <footer className={styles.historyPagination} aria-label="History pagination">
+              <p>
+                Showing <strong>{historyStartIndex + 1}</strong>–<strong>{Math.min(historyStartIndex + historyPageSize, history.length)}</strong> of <strong>{history.length}</strong>
+              </p>
+              <div className={styles.historyPaginationControls}>
+                <button
+                  type="button"
+                  aria-label="Previous history page"
+                  disabled={safeHistoryPage === 1}
+                  onClick={() => setHistoryPage(current => Math.max(1, current - 1))}
+                >
+                  ‹
+                </button>
+                {historyPageNumbers.map((page, index) =>
+                  page === 'ellipsis' ? (
+                    <span key={`ellipsis-${index}`} aria-hidden="true">…</span>
+                  ) : (
+                    <button
+                      type="button"
+                      key={page}
+                      className={page === safeHistoryPage ? styles.historyPageActive : ''}
+                      aria-current={page === safeHistoryPage ? 'page' : undefined}
+                      onClick={() => setHistoryPage(page)}
+                    >
+                      {page}
+                    </button>
+                  ),
+                )}
+                <button
+                  type="button"
+                  aria-label="Next history page"
+                  disabled={safeHistoryPage === historyTotalPages}
+                  onClick={() => setHistoryPage(current => Math.min(historyTotalPages, current + 1))}
+                >
+                  ›
+                </button>
+              </div>
+            </footer>
+          )}
+        </section>
+      )}
 
       {(personDraft && selectedPlot || isAddingMap || isRenamingMap) && (
         <div
@@ -2185,36 +2304,74 @@ export default function GraveMappingPage() {
                 </div>
               </form>
             ) : isRenamingMap ? (
-              <form onSubmit={renameMap}>
+              <form className={styles.editMapForm} onSubmit={renameMap}>
                 <div className={styles.modalHeader}>
                   <div>
                     <span className={styles.modalEyebrow}>CEMETERY MAPS</span>
-                    <h2 id="map-modal-title">Rename map</h2>
+                    <h2 id="map-modal-title">Edit map details</h2>
                   </div>
                   <button
                     type="button"
                     className={styles.closeButton}
                     onClick={() => {
                       setIsRenamingMap(false);
+                      setRenamedPublicationStatus('published');
                       setFormError('');
                     }}
-                    aria-label="Close"
+                    aria-label="Close edit map details"
                   >
-                    ×
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="m5 5 10 10M15 5 5 15" />
+                    </svg>
                   </button>
                 </div>
-                <label className={styles.fieldLabel} htmlFor="renamed-map-name">
-                  Cemetery name
-                </label>
-                <input
-                  id="renamed-map-name"
-                  className={styles.textInput}
-                  value={renamedMapName}
-                  onChange={event => setRenamedMapName(event.target.value)}
-                  maxLength={80}
-                  required
-                  autoFocus
-                />
+                <div className={styles.editMapFields}>
+                  <div>
+                    <label className={styles.fieldLabel} htmlFor="renamed-map-name">
+                      Cemetery name
+                    </label>
+                    <input
+                      id="renamed-map-name"
+                      className={styles.textInput}
+                      value={renamedMapName}
+                      onChange={event => setRenamedMapName(event.target.value)}
+                      maxLength={80}
+                      required
+                      autoFocus
+                    />
+                  </div>
+                  <fieldset className={styles.statusRadioGroup}>
+                    <legend>Public status</legend>
+                    <label className={renamedPublicationStatus === 'published' ? styles.statusRadioSelected : ''}>
+                      <input
+                        type="radio"
+                        name="renamed-map-status"
+                        value="published"
+                        checked={renamedPublicationStatus === 'published'}
+                        onChange={() => setRenamedPublicationStatus('published')}
+                      />
+                      <span className={styles.statusRadioMark} aria-hidden="true" />
+                      <span>
+                        <strong>Published</strong>
+                        <small>Visible to the public</small>
+                      </span>
+                    </label>
+                    <label className={renamedPublicationStatus === 'creating' ? styles.statusRadioSelected : ''}>
+                      <input
+                        type="radio"
+                        name="renamed-map-status"
+                        value="creating"
+                        checked={renamedPublicationStatus === 'creating'}
+                        onChange={() => setRenamedPublicationStatus('creating')}
+                      />
+                      <span className={styles.statusRadioMark} aria-hidden="true" />
+                      <span>
+                        <strong>Creating</strong>
+                        <small>Keep this map private</small>
+                      </span>
+                    </label>
+                  </fieldset>
+                </div>
                 {formError && <p className={styles.formError}>{formError}</p>}
                 <div className={styles.modalActions}>
                   <button
@@ -2223,12 +2380,13 @@ export default function GraveMappingPage() {
                     onClick={() => {
                       setIsRenamingMap(false);
                       setRenamedMapName('');
+                      setRenamedPublicationStatus('published');
                       setFormError('');
                     }}
                   >
                     Cancel
                   </button>
-                  <button type="submit" className={styles.primaryButton}>Save name</button>
+                  <button type="submit" className={styles.primaryButton}>Save changes</button>
                 </div>
               </form>
             ) : (
@@ -2397,6 +2555,17 @@ export default function GraveMappingPage() {
               })}
             </div>
           </section>
+        </div>
+      )}
+      {isSwitchingMap && (
+        <div className={styles.mapSwitchLoader} role="status" aria-live="polite" aria-label="Loading selected cemetery map">
+          <div className={styles.mapSwitchLoaderCard}>
+            <span className={styles.mapSwitchSpinner} aria-hidden="true" />
+            <div>
+              <strong>Loading cemetery map</strong>
+              <span>Preparing the selected layout…</span>
+            </div>
+          </div>
         </div>
       )}
       {photoPreview && (

@@ -106,6 +106,8 @@ export default function MappingPage() {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isMapFullscreen, setIsMapFullscreen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
+  const [isSwitchingMap, setIsSwitchingMap] = useState(false);
+  const mapSwitchTimerRef = useRef<number | null>(null);
   const [shareFeedback, setShareFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -213,6 +215,10 @@ export default function MappingPage() {
       setIsLoading(false);
     }
   }, [applyMapData]);
+
+  useEffect(() => () => {
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setIsOnline(navigator.onLine);
@@ -372,17 +378,28 @@ export default function MappingPage() {
   );
   const selectMap = (map: PublicCemeteryMap) => {
     if (!isMapPublished(map)) return;
-    setIsMapFullscreen(false);
-    setSelectedMapId(map.id);
-    setSelectedPlotId(getDefaultPlotId(map) || null);
-    setSelectedLayerIndex(0);
-    setSharedLocationPlotId(null);
-    setShareFeedback(null);
-    setSearchError('');
-    setZoom(1);
-    setIsDetailsOpen(false);
+    if (map.id === selectedMapId) {
+      setIsMapPickerOpen(false);
+      mapPickerTriggerRef.current?.focus();
+      return;
+    }
     setIsMapPickerOpen(false);
-    mapPickerTriggerRef.current?.focus();
+    setIsSwitchingMap(true);
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+    mapSwitchTimerRef.current = window.setTimeout(() => {
+      setIsMapFullscreen(false);
+      setSelectedMapId(map.id);
+      setSelectedPlotId(getDefaultPlotId(map) || null);
+      setSelectedLayerIndex(0);
+      setSharedLocationPlotId(null);
+      setShareFeedback(null);
+      setSearchError('');
+      setZoom(1);
+      setIsDetailsOpen(false);
+      setIsSwitchingMap(false);
+      mapSwitchTimerRef.current = null;
+      mapPickerTriggerRef.current?.focus();
+    }, 420);
   };
 
   const toggleMapFullscreen = () => {
@@ -1110,6 +1127,17 @@ export default function MappingPage() {
               })}
             </div>
           </section>
+        </div>
+      )}
+      {isSwitchingMap && (
+        <div className={styles.mapSwitchLoader} role="status" aria-live="polite" aria-label="Loading selected cemetery map">
+          <div className={styles.mapSwitchLoaderCard}>
+            <span className={styles.mapSwitchSpinner} aria-hidden="true" />
+            <div>
+              <strong>Loading cemetery map</strong>
+              <span>Preparing the selected layout…</span>
+            </div>
+          </div>
         </div>
       )}
       {photoPreview && (

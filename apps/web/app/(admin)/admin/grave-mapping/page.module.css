@@ -23,7 +23,7 @@
   min-width: 0;
   gap: 16px;
   overflow: hidden;
-  border: 1px solid var(--admin-border);
+  border: 0;
   border-radius: 18px;
   background:
     radial-gradient(ellipse at 0% 0%, rgba(52, 123, 88, 0.08), transparent 54%),
@@ -234,31 +234,56 @@
 
 .storageStatus {
   display: flex;
+  width: fit-content;
+  min-height: 32px;
   align-items: center;
   gap: 9px;
   margin: 0;
+  border: 1px solid var(--status-ok-border);
+  border-radius: 999px;
+  background: var(--status-ok-bg);
+  padding: 0 10px 0 7px;
   color: var(--admin-text-muted);
   font-size: 0.72rem;
 }
 
-.storageStatusDot {
-  display: inline-block;
+.storageStatusIcon {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
   background: var(--primary-secondary);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .storageStatusSaved {
-  background: var(--primary-secondary);
-  box-shadow: 0 0 0 3px rgba(118, 196, 147, 0.11);
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
 }
 
 .storageStatusPending {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+}
+
+.storageStatusPending .storageStatusIcon {
   background: var(--brass);
-  box-shadow: 0 0 0 3px rgba(215, 184, 91, 0.11);
 }
 
 .storageStatusError {
+  border-color: var(--status-err-border);
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+}
+
+.storageStatusError .storageStatusIcon {
   background: #B91C1C;
-  box-shadow: 0 0 0 3px rgba(226, 127, 120, 0.12);
 }
 
 .historyPanel {
@@ -315,49 +340,97 @@
 
 .historyList {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   margin: 0;
-  border-top: 1px solid var(--admin-border);
   list-style: none;
-  padding: 12px;
+  padding: 14px;
 }
 
 .historyItem {
   display: flex;
+  position: relative;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
+  min-width: 0;
+  min-height: 78px;
   border: 1px solid var(--admin-border);
-  border-radius: 9px;
-  background: var(--admin-card-bg);
-  padding: 11px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--admin-card-bg), var(--bg-page));
+  padding: 12px 14px;
+  overflow: hidden;
 }
 
-.historyItem>div {
+.historyItem::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--admin-gold-border);
+  content: '';
+}
+
+.historyItemCurrent::before {
+  background: var(--primary-secondary);
+}
+
+.historySequence {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 50%;
+  background: var(--admin-input-bg);
+  color: var(--admin-text-muted);
+  font: 600 0.68rem 'DM Mono', monospace;
+}
+
+.historyItemCurrent .historySequence {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+}
+
+.historyItemDetails {
   display: grid;
   gap: 3px;
   min-width: 0;
+  flex: 1;
 }
 
-.historyItem strong {
+.historyStatus {
+  color: var(--admin-text-muted);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+}
+
+.historyItemCurrent .historyStatus {
+  color: var(--primary-text);
+}
+
+.historyItemDetails strong {
   color: var(--admin-text-main);
-  font-size: 0.76rem;
+  font-size: 0.82rem;
 }
 
-.historyItem time,
-.historyItem>div>span,
+.historyItemDetails time,
+.historyItemDetails>span:last-child,
 .historyEmpty,
 .historyError {
   color: var(--admin-text-muted);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
 }
 
-.historyItem .secondaryButton {
+.historyRestoreButton {
   min-height: 34px;
   padding-inline: 12px;
 }
 
-.historyItem .secondaryButton:disabled {
+.historyRestoreButton:disabled {
   cursor: default;
   opacity: 0.58;
 }
@@ -366,6 +439,227 @@
 .historyError {
   margin: 0;
   padding: 10px 12px;
+}
+
+.historyPagination {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--admin-border);
+  padding: 10px 18px;
+}
+
+.historyPagination p {
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
+}
+
+.historyPagination p strong {
+  color: var(--admin-text-main);
+  font-family: 'DM Mono', monospace;
+  font-weight: 500;
+}
+
+.historyPaginationControls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.historyPaginationControls span {
+  display: grid;
+  min-width: 20px;
+  height: 32px;
+  place-items: center;
+  color: var(--admin-text-muted);
+  font-size: 0.72rem;
+}
+
+.historyPaginationControls button {
+  display: grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  background: var(--admin-input-bg);
+  color: var(--admin-text-main);
+  cursor: pointer;
+  font: 600 0.72rem 'Jost', sans-serif;
+}
+
+.historyPaginationControls button:hover:not(:disabled) {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.historyPaginationControls button:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.historyPaginationControls button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+
+.historyPaginationControls .historyPageActive {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.viewTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--admin-border);
+}
+
+.viewAddMapButton {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-left: auto;
+  margin-bottom: 6px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  padding: 0 12px;
+  color: #fff;
+  cursor: pointer;
+  font: 700 0.72rem 'Jost', sans-serif;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.viewAddMapButton span {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.viewAddMapButton:hover:not(:disabled) {
+  border-color: var(--primary-secondary);
+  background: var(--primary-secondary);
+  transform: translateY(-1px);
+}
+
+.viewAddMapButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.viewAddMapButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.viewTab {
+  position: relative;
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 0 14px;
+  color: var(--admin-text-muted);
+  cursor: pointer;
+  font: 600 0.78rem 'Jost', sans-serif;
+}
+
+.viewTab svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.viewTab::after {
+  position: absolute;
+  right: 10px;
+  bottom: -1px;
+  left: 10px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  content: '';
+}
+
+.viewTab:hover {
+  color: var(--admin-text-main);
+  background: var(--admin-gold-hover);
+}
+
+.viewTab:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: -4px;
+}
+
+.viewTabActive {
+  color: var(--admin-header-text);
+}
+
+.viewTabActive::after {
+  background: var(--primary-secondary);
+}
+
+.viewTabCount {
+  display: grid;
+  min-width: 21px;
+  height: 21px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 999px;
+  background: var(--admin-card-bg);
+  font-size: 0.62rem;
+}
+
+.historyTabPanel {
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+  border-radius: 14px;
+  background: var(--admin-card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.historyTabHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--admin-border);
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(52, 123, 88, 0.09), transparent 42%),
+    var(--admin-card-bg);
+  padding: 16px 18px;
+}
+
+.historyTabHeader span {
+  color: var(--admin-text-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.historyTabHeader h2 {
+  margin: 3px 0 2px;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1.12rem;
+}
+
+.historyTabHeader p {
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
 }
 
 .historyError {
@@ -379,7 +673,7 @@
   gap: 10px;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--admin-border);
+  border: 0;
   border-radius: 18px;
   background:
     radial-gradient(ellipse at 100% 0%, rgba(52, 123, 88, 0.08), transparent 48%),
@@ -1450,6 +1744,45 @@
   padding: 16px;
 }
 
+.mapEmptyActions {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--admin-gold-hover), transparent 45%),
+    var(--admin-card-bg);
+  padding: 18px;
+}
+
+.mapEmptyEyebrow {
+  color: var(--admin-text-muted);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.mapEmptyActions h3 {
+  margin: 2px 0 0;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.mapEmptyActions p {
+  margin: 0 0 4px;
+  color: var(--admin-text-muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.mapEmptyActions .primaryButton {
+  width: 100%;
+  margin-top: 2px;
+}
+
 .emptyLayerCard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1878,7 +2211,9 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
-  margin-bottom: 22px;
+  margin: -2px -2px 18px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 2px 2px 16px;
 }
 
 .modalHeader h2 {
@@ -1890,14 +2225,35 @@
 }
 
 .closeButton {
+  display: grid;
   width: 32px;
   height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
   border: 1px solid var(--admin-border);
   border-radius: 7px;
   background: transparent;
   color: var(--admin-text-muted);
   cursor: pointer;
-  font-size: 1.25rem;
+}
+
+.closeButton svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.7;
+}
+
+.closeButton:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  color: var(--admin-text-main);
+}
+
+.closeButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
 }
 
 .fieldLabel {
@@ -1986,6 +2342,159 @@
   min-width: 100px;
 }
 
+.mapSwitchLoader {
+  position: fixed;
+  z-index: 1400;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 32, 23, 0.54);
+  backdrop-filter: blur(4px);
+  animation: mapSwitchFadeIn 0.14s ease-out;
+}
+
+.mapSwitchLoaderCard {
+  display: flex;
+  min-width: 280px;
+  align-items: center;
+  gap: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 14px;
+  background: var(--admin-modal-bg);
+  padding: 14px 16px;
+  box-shadow: 0 18px 48px rgba(13, 28, 18, 0.28);
+  color: var(--admin-text-main);
+}
+
+.mapSwitchLoaderCard > div {
+  display: grid;
+  gap: 3px;
+}
+
+.mapSwitchLoaderCard strong {
+  font-size: 0.82rem;
+}
+
+.mapSwitchLoaderCard div span {
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
+}
+
+.mapSwitchSpinner {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 3px solid var(--admin-border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: mapSwitchSpin 0.72s linear infinite;
+}
+
+@keyframes mapSwitchSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mapSwitchFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.editMapForm {
+  min-width: 420px;
+}
+
+.editMapFields {
+  display: grid;
+  gap: 18px;
+}
+
+.editMapFields .fieldLabel {
+  margin-top: 0;
+}
+
+.statusRadioGroup {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.statusRadioGroup legend {
+  grid-column: 1 / -1;
+  margin-bottom: 8px;
+  color: var(--admin-text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.statusRadioGroup label {
+  display: flex;
+  min-height: 68px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--admin-input-border);
+  border-radius: 10px;
+  background: var(--admin-input-bg);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.statusRadioGroup label:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.statusRadioGroup label.statusRadioSelected {
+  border-color: var(--primary);
+  background: var(--status-ok-bg);
+  box-shadow: inset 3px 0 var(--primary);
+}
+
+.statusRadioGroup input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.statusRadioMark {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 1.5px solid var(--admin-text-muted);
+  border-radius: 50%;
+  background: var(--admin-card-bg);
+}
+
+.statusRadioSelected .statusRadioMark {
+  border: 5px solid var(--primary);
+  background: #fff;
+}
+
+.statusRadioGroup label > span:last-child {
+  display: grid;
+  gap: 2px;
+}
+
+.statusRadioGroup strong {
+  color: var(--admin-text-main);
+  font-size: 0.78rem;
+}
+
+.statusRadioGroup small {
+  color: var(--admin-text-muted);
+  font-size: 0.64rem;
+}
+
+.statusRadioGroup label:focus-within {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
 @media (max-width: 1080px) {
   .workspace {
     grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
@@ -2020,6 +2529,10 @@
     grid-template-columns: 1fr;
   }
 
+  .historyList {
+    grid-template-columns: 1fr;
+  }
+
   .plotPanel {
     max-height: none;
   }
@@ -2029,6 +2542,66 @@
 @media (max-width: 560px) {
   .page {
     padding: 20px 12px 28px;
+  }
+
+  .editMapForm {
+    min-width: 0;
+  }
+
+  .statusRadioGroup {
+    grid-template-columns: 1fr;
+  }
+
+  .historyList {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .historyItem {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px;
+  }
+
+  .historySequence {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+
+  .historyRestoreButton {
+    min-width: 68px;
+  }
+
+  .historyPagination {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 10px 12px;
+  }
+
+  .historyPaginationControls {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .viewTabs {
+    width: 100%;
+  }
+
+  .viewTab {
+    min-height: 44px;
+    flex: 1;
+    justify-content: center;
+    padding-inline: 8px;
+  }
+
+  .viewAddMapButton {
+    width: 100%;
+    margin: 8px 0 10px;
+  }
+
+  .historyTabHeader {
+    padding: 14px;
   }
 
   .residentModal {
