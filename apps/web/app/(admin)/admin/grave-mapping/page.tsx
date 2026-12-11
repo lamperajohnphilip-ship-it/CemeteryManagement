@@ -318,6 +318,7 @@ export default function GraveMappingPage() {
   const [maps, setMaps] = useState<CemeteryMap[]>(DEFAULT_MAPS);
   const [activeMapId, setActiveMapId] = useState(LOWER_CEMETERY_ID);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 180);
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMapEditing, setIsMapEditing] = useState(false);
@@ -822,7 +823,7 @@ export default function GraveMappingPage() {
         );
       },
     );
-  }, [activeMap, search]);
+  }, [activeMap, debouncedSearch]);
   const visiblePlotIds = useMemo(
     () => new Set(visiblePlots.map(plot => plot.id)),
     [visiblePlots],
