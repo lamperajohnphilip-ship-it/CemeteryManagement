@@ -6,13 +6,24 @@ import {
   normalizePhilippineNumber,
   isValidPhilippineNumber,
   calculateSmsSegments,
+  classifySmsCreditBalance,
+  SMS_STATUS_SKIPPED_DISABLED,
+  SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
 } from '../../lib/sms-utils';
 import {
   sendSemaphoreMessage,
   fetchSemaphoreMessageStatus,
+  fetchSemaphoreCreditBalance,
+  isInsufficientCreditError,
 } from '../../lib/semaphore-client';
+import {
+  getSmsRuntimeConfig,
+  updateSmsRuntimeConfig,
+  type SmsRuntimeConfig,
+} from '../../lib/sms-control';
 import { buildDeceasedRentalTimeline } from '../../lib/rental-timeline';
 import { requireAdmin, requireRole } from '../../lib/auth';
+import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 
 // Re-export so existing imports from actions/sms keep working on the server side
 export { normalizePhilippineNumber, isValidPhilippineNumber, calculateSmsSegments };
@@ -93,7 +104,7 @@ export interface SmsPayorDeceasedDetail {
     amountPaid: number;
     datePaid: string;
   } | null;
-  lastSmsStatus: 'Sent' | 'Pending' | 'Failed' | 'Not Sent';
+  lastSmsStatus: 'Sent' | 'Pending' | 'Failed' | 'Skipped' | 'Not Sent';
   lastSmsSentAt: string | null;
 }
 
@@ -112,7 +123,7 @@ export interface SmsPayorTableRow {
   totalOutstandingBalance: number;
   totalPaid: number;
   totalUnpaidYears: number;
-  smsStatus: 'Sent' | 'Pending' | 'Failed' | 'Not Sent';
+  smsStatus: 'Sent' | 'Pending' | 'Failed' | 'Skipped' | 'Not Sent';
   lastSmsSentAt: string | null;
   lastSmsType: string | null;
   lastSmsMessage: string | null;
@@ -142,6 +153,7 @@ export interface SmsPayorTableRow {
 }
 
 function safeRevalidateSms(includeInquiries: boolean = false) {
+  invalidateServerCache('sms', 'notifications', ...(includeInquiries ? (['inquiries'] as const) : []));
   try {
     revalidatePath('/admin/sms');
     if (includeInquiries) {
@@ -322,46 +334,55 @@ export async function sendSmsNotification(
       };
     }
 
-    // Check System Settings for SMS toggle & preferred sender name (non-blocking if table empty)
-    let preferredSenderName: string | undefined;
-    try {
-      const sysSettings = await prisma.systemSetting.findUnique({ where: { id: 'default' } });
-      if (sysSettings && sysSettings.smsEnabled === false) {
-        const disabledMsg = 'SMS notifications are currently disabled in Admin Settings.';
-        try {
-          await prisma.smsNotification.create({
-            data: {
-              recipient: normalizedPhone,
-              recipientName: recipientName || null,
-              message: message.trim(),
-              status: 'Failed',
-              type,
-              senderName: sysSettings.smsSenderName || 'EternalRest',
-              sentBy,
-              errorMessage: disabledMsg,
-              deceasedRecordId: resolved.deceasedRecordId,
-              payorId: resolved.payorId,
-              paymentRecordId: resolved.paymentRecordId,
-              inquiryId: resolved.inquiryId,
-            },
-          });
-        } catch (_) { }
-        safeRevalidateSms(Boolean(resolved.inquiryId));
-        return { success: false, disabled: true, error: disabledMsg };
+    // 1. Strict Backend Global SMS ON/OFF Enforcement — checked BEFORE any Semaphore API call
+    const smsConfig = await getSmsRuntimeConfig();
+    const envSender = process.env.SEMAPHORE_SENDER_NAME?.trim();
+    const dbSender = smsConfig.smsSenderName?.trim();
+    const preferredSenderName = envSender
+      ? envSender
+      : dbSender && dbSender.toUpperCase() !== 'SEMAPHORE'
+        ? dbSender
+        : undefined;
+
+    if (!smsConfig.smsEnabled) {
+      const disabledMsg =
+        'SMS sending is currently disabled by the administrator. Notification was skipped and no Semaphore credits were used.';
+      let skippedRecord = null;
+      try {
+        skippedRecord = await prisma.smsNotification.create({
+          data: {
+            recipient: normalizedPhone,
+            recipientName: recipientName || null,
+            message: message.trim(),
+            semaphoreId: null,
+            status: SMS_STATUS_SKIPPED_DISABLED,
+            type,
+            senderName: preferredSenderName || dbSender || 'EternalRest',
+            sentBy,
+            errorMessage: disabledMsg,
+            deceasedRecordId: resolved.deceasedRecordId,
+            payorId: resolved.payorId,
+            paymentRecordId: resolved.paymentRecordId,
+            inquiryId: resolved.inquiryId,
+          },
+        });
+      } catch (dbErr) {
+        console.warn('Could not log skipped-disabled SMS to DB:', dbErr);
       }
-      // Only override env SEMAPHORE_SENDER_NAME if admin explicitly configured a non-default custom name
-      const dbSender = sysSettings?.smsSenderName?.trim();
-      const envSender = process.env.SEMAPHORE_SENDER_NAME?.trim();
-      if (envSender) {
-        preferredSenderName = envSender;
-      } else if (dbSender && dbSender.toUpperCase() !== 'SEMAPHORE') {
-        preferredSenderName = dbSender;
-      }
-    } catch (_) {
-      // Proceed using server environment configuration
+      safeRevalidateSms(Boolean(resolved.inquiryId));
+      return {
+        success: false,
+        disabled: true,
+        skipped: true,
+        status: SMS_STATUS_SKIPPED_DISABLED,
+        recipient: normalizedPhone,
+        smsLogId: skippedRecord?.id || null,
+        error: disabledMsg,
+      };
     }
 
-    // Prevent accidental duplicate SMS dispatch within a 2-minute window
+    // 2. Prevent accidental duplicate SMS dispatch within a 2-minute window
+    //    (Never treat Failed, Refunded, or Skipped records as already sent so retries work cleanly)
     if (!allowDuplicate) {
       const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
       const recentDuplicate = await prisma.smsNotification.findFirst({
@@ -369,7 +390,14 @@ export async function sendSmsNotification(
           recipient: normalizedPhone,
           type,
           message: message.trim(),
-          status: { notIn: ['Failed', 'Refunded'] },
+          status: {
+            notIn: [
+              'Failed',
+              'Refunded',
+              SMS_STATUS_SKIPPED_DISABLED,
+              SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+            ],
+          },
           createdAt: { gte: twoMinutesAgo },
         },
         orderBy: { createdAt: 'desc' },
@@ -382,6 +410,93 @@ export async function sendSmsNotification(
           error: `Duplicate SMS prevented: an identical "${type}" notification was already submitted to ${normalizedPhone} less than 2 minutes ago.`,
         };
       }
+    }
+
+    // 3. Pre-flight Semaphore Credit Balance Check — never send when account has insufficient credits
+    const requiredCredits = Math.max(1, calculateSmsSegments(message.trim()).segments);
+    const balanceCheck = await fetchSemaphoreCreditBalance({ forceRefresh: false });
+
+    if (!balanceCheck.configured) {
+      let unconfiguredRecord = null;
+      try {
+        unconfiguredRecord = await prisma.smsNotification.create({
+          data: {
+            recipient: normalizedPhone,
+            recipientName: recipientName || null,
+            message: message.trim(),
+            semaphoreId: null,
+            status: 'Failed',
+            type,
+            senderName: preferredSenderName || 'EternalRest',
+            sentBy,
+            errorMessage: 'API_KEY / SEMAPHORE_API_KEY not configured.',
+            deceasedRecordId: resolved.deceasedRecordId,
+            payorId: resolved.payorId,
+            paymentRecordId: resolved.paymentRecordId,
+            inquiryId: resolved.inquiryId,
+          },
+        });
+      } catch (dbErr) {
+        console.warn('Could not log unconfigured SMS to DB:', dbErr);
+      }
+
+      safeRevalidateSms(Boolean(resolved.inquiryId));
+      return {
+        success: false,
+        unconfigured: true,
+        status: 'Failed',
+        recipient: normalizedPhone,
+        smsLogId: unconfiguredRecord?.id || null,
+        error:
+          balanceCheck.error ||
+          'API_KEY / SEMAPHORE_API_KEY is not configured in environment variables.',
+      };
+    }
+
+    if (
+      balanceCheck.success &&
+      balanceCheck.creditBalance !== null &&
+      (balanceCheck.creditBalance <= 0 || balanceCheck.creditBalance < requiredCredits)
+    ) {
+      const insufficientMsg =
+        balanceCheck.creditBalance <= 0
+          ? 'Insufficient Semaphore SMS credits (0 available). SMS was not sent. Top up credits and refresh balance.'
+          : `Insufficient Semaphore SMS credits (${balanceCheck.creditBalance} available, ${requiredCredits} required for this ${requiredCredits}-segment SMS). SMS was not sent.`;
+      let skippedCreditRecord = null;
+      try {
+        skippedCreditRecord = await prisma.smsNotification.create({
+          data: {
+            recipient: normalizedPhone,
+            recipientName: recipientName || null,
+            message: message.trim(),
+            semaphoreId: null,
+            status: SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+            type,
+            senderName: preferredSenderName || dbSender || 'EternalRest',
+            sentBy,
+            errorMessage: insufficientMsg,
+            deceasedRecordId: resolved.deceasedRecordId,
+            payorId: resolved.payorId,
+            paymentRecordId: resolved.paymentRecordId,
+            inquiryId: resolved.inquiryId,
+          },
+        });
+      } catch (dbErr) {
+        console.warn('Could not log insufficient-credit skipped SMS to DB:', dbErr);
+      }
+
+      safeRevalidateSms(Boolean(resolved.inquiryId));
+      return {
+        success: false,
+        insufficientCredits: true,
+        skipped: true,
+        status: SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+        availableCredits: balanceCheck.creditBalance,
+        requiredCredits,
+        recipient: normalizedPhone,
+        smsLogId: skippedCreditRecord?.id || null,
+        error: insufficientMsg,
+      };
     }
 
     const gatewayRes = await sendSemaphoreMessage({
@@ -464,7 +579,12 @@ export async function sendSmsNotification(
     }
 
     const errorMsg = gatewayRes.error || 'Failed to send SMS via Semaphore.';
-    const failedStatus = gatewayRes.status === 'Refunded' ? 'Refunded' : 'Failed';
+    const isInsufficient = isInsufficientCreditError(errorMsg);
+    const failedStatus = isInsufficient
+      ? SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS
+      : gatewayRes.status === 'Refunded'
+        ? 'Refunded'
+        : 'Failed';
     let failedRecord = null;
     try {
       failedRecord = await prisma.smsNotification.create({
@@ -491,6 +611,8 @@ export async function sendSmsNotification(
     safeRevalidateSms(Boolean(resolved.inquiryId));
     return {
       success: false,
+      insufficientCredits: isInsufficient || undefined,
+      skipped: isInsufficient || undefined,
       status: failedStatus,
       messageId: gatewayRes.messageId || null,
       senderName: gatewayRes.senderName || preferredSenderName || 'EternalRest',
@@ -531,21 +653,83 @@ export async function sendBulkSmsNotification(params: {
     return { success: false, error: 'Please provide at least one recipient.' };
   }
 
+  // Upfront global SMS toggle check so bulk sends never touch Semaphore when disabled
+  const smsConfig = await getSmsRuntimeConfig();
+  if (!smsConfig.smsEnabled) {
+    const disabledMsg =
+      'SMS sending is currently disabled by the administrator. Bulk SMS dispatch was blocked and no Semaphore credits were used.';
+    for (const item of recipients) {
+      const msgToSend = item.message || defaultMessage;
+      if (!msgToSend.trim()) continue;
+      const norm = normalizePhilippineNumber(item.number || '');
+      if (!norm) continue;
+      try {
+        await prisma.smsNotification.create({
+          data: {
+            recipient: norm,
+            recipientName: item.name || null,
+            message: msgToSend.trim(),
+            semaphoreId: null,
+            status: SMS_STATUS_SKIPPED_DISABLED,
+            type,
+            senderName: smsConfig.smsSenderName || 'EternalRest',
+            sentBy,
+            errorMessage: disabledMsg,
+            deceasedRecordId: item.deceasedRecordId || null,
+            payorId: item.payorId || null,
+            paymentRecordId: item.paymentRecordId || null,
+            inquiryId: item.inquiryId ?? null,
+          },
+        });
+      } catch {
+        // Non-blocking audit log
+      }
+    }
+    safeRevalidateSms();
+    return {
+      success: false,
+      disabled: true,
+      skipped: true,
+      total: recipients.length,
+      successCount: 0,
+      failCount: 0,
+      skippedCount: recipients.length,
+      results: [],
+      error: disabledMsg,
+    };
+  }
+
   const results: Array<{
     recipient: string;
     name?: string;
     success: boolean;
     messageId?: string;
     status?: string;
+    skipped?: boolean;
     error?: string;
   }> = [];
 
   let successCount = 0;
   let failCount = 0;
+  let skippedCount = 0;
+  let haltedForInsufficientCredits = false;
 
   for (const item of recipients) {
     const msgToSend = item.message || defaultMessage;
     if (!msgToSend.trim()) continue;
+
+    if (haltedForInsufficientCredits) {
+      skippedCount++;
+      results.push({
+        recipient: item.number || '',
+        name: item.name,
+        success: false,
+        skipped: true,
+        status: SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+        error: 'Skipped because Semaphore account has insufficient credits.',
+      });
+      continue;
+    }
 
     const res = await sendSmsNotification({
       recipient: item.number,
@@ -568,12 +752,26 @@ export async function sendBulkSmsNotification(params: {
         messageId: res.messageId || undefined,
         status: res.status,
       });
+    } else if ((res as any).skipped) {
+      skippedCount++;
+      if ((res as any).insufficientCredits) {
+        haltedForInsufficientCredits = true;
+      }
+      results.push({
+        recipient: res.recipient || item.number || '',
+        name: item.name,
+        success: false,
+        skipped: true,
+        status: (res as any).status,
+        error: res.error,
+      });
     } else {
       failCount++;
       results.push({
         recipient: item.number || '',
         name: item.name,
         success: false,
+        status: (res as any).status || 'Failed',
         error: res.error,
       });
     }
@@ -583,10 +781,15 @@ export async function sendBulkSmsNotification(params: {
 
   return {
     success: successCount > 0,
+    insufficientCredits: haltedForInsufficientCredits || undefined,
     total: recipients.length,
     successCount,
     failCount,
+    skippedCount,
     results,
+    error: haltedForInsufficientCredits
+      ? 'Bulk SMS stopped early because Semaphore reported insufficient credits.'
+      : undefined,
   };
 }
 
@@ -709,11 +912,14 @@ export async function getSmsContextRecords(): Promise<{
   }
 }
 
-function normalizeSmsStatusLabel(rawStatus?: string | null): 'Sent' | 'Pending' | 'Failed' | 'Not Sent' {
+function normalizeSmsStatusLabel(
+  rawStatus?: string | null
+): 'Sent' | 'Pending' | 'Failed' | 'Skipped' | 'Not Sent' {
   if (!rawStatus) return 'Not Sent';
   const s = rawStatus.toLowerCase();
   if (s === 'sent' || s === 'delivered') return 'Sent';
   if (s === 'queued' || s === 'pending') return 'Pending';
+  if (s.includes('skipped')) return 'Skipped';
   if (s === 'failed' || s === 'refunded') return 'Failed';
   return 'Pending';
 }
@@ -732,50 +938,131 @@ export async function getSmsPayorTableData(): Promise<{
 }> {
   try {
     await requireAdmin();
-    const currentYear = new Date().getFullYear();
-    const defaultRate = 500;
+    const cachedResult = await getOrSetServerCache(
+      'sms:payor-table-data',
+      25_000,
+      ['sms', 'payors', 'deceased', 'payments', 'inquiries'],
+      async () => {
+        const currentYear = new Date().getFullYear();
 
-    const [payors, unassignedCount, inquiryRows, recentSmsAll] = await Promise.all([
-      prisma.payor.findMany({
-        include: {
-          deceasedRecords: {
-            where: { NOT: { isArchived: true } },
-            include: {
-              payments: {
-                where: { NOT: { isArchived: true }, isPlaceholder: false },
-                orderBy: { createdAt: 'desc' },
+        const [payors, unassignedCount, inquiryRows, recentSmsAll] = await Promise.all([
+          prisma.payor.findMany({
+            select: {
+              id: true,
+              name: true,
+              contactNo: true,
+              address: true,
+              email: true,
+              notes: true,
+              deceasedRecords: {
+                where: { NOT: { isArchived: true } },
+                select: {
+                  id: true,
+                  REF_NO: true,
+                  NAME_OF_DECEASED: true,
+                  CONTACT_NO: true,
+                  DATE_OF_DEATH: true,
+                  burialDate: true,
+                  YEAR: true,
+                  PAID: true,
+                  annualRentalRate: true,
+                  lastPaymentYear: true,
+                  graveLocation: true,
+                  sectionBlock: true,
+                  lotNumber: true,
+                  relationship: true,
+                  payments: {
+                    where: { NOT: { isArchived: true }, isPlaceholder: false },
+                    select: {
+                      id: true,
+                      REF_NO: true,
+                      OR_NO: true,
+                      PAID: true,
+                      DATE_PAID: true,
+                      METHOD: true,
+                      REMARKS: true,
+                      YEAR: true,
+                      yearCoveredStart: true,
+                      yearCoveredEnd: true,
+                      paymentType: true,
+                      isPlaceholder: true,
+                      createdAt: true,
+                    },
+                    orderBy: { createdAt: 'desc' },
+                  },
+                  smsNotifications: {
+                    select: {
+                      id: true,
+                      status: true,
+                      type: true,
+                      message: true,
+                      recipient: true,
+                      errorMessage: true,
+                      createdAt: true,
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    take: 5,
+                  },
+                },
+                orderBy: { NAME_OF_DECEASED: 'asc' },
               },
               smsNotifications: {
+                select: {
+                  id: true,
+                  status: true,
+                  type: true,
+                  message: true,
+                  recipient: true,
+                  createdAt: true,
+                  errorMessage: true,
+                  deceasedRecord: { select: { NAME_OF_DECEASED: true } },
+                },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
               },
             },
-            orderBy: { NAME_OF_DECEASED: 'asc' },
-          },
-          smsNotifications: {
-            include: {
-              deceasedRecord: { select: { NAME_OF_DECEASED: true } },
+            orderBy: { name: 'asc' },
+          }),
+          prisma.deceasedRecord.count({
+            where: { NOT: { isArchived: true }, payorId: null },
+          }),
+          prisma.inquiries.findMany({
+            select: {
+              id: true,
+              APP_ID: true,
+              FAMILY_NAME: true,
+              CONTACT: true,
+              DECEASED: true,
+              REQUESTED_PLOT: true,
+              BURIAL_DATE: true,
+              TIME: true,
+              STATUS: true,
+              remarks: true,
             },
             orderBy: { createdAt: 'desc' },
-            take: 15,
-          },
-        },
-        orderBy: { name: 'asc' },
-      }),
-      prisma.deceasedRecord.count({
-        where: { NOT: { isArchived: true }, payorId: null },
-      }),
-      prisma.inquiries.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 100,
-      }),
-      // Fetch recent legacy SMS logs (those without payorId/deceasedRecordId) for phone-based historical fallback
-      prisma.smsNotification.findMany({
-        where: { payorId: null, deceasedRecordId: null },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
-      }),
-    ]);
+            take: 100,
+          }),
+          prisma.smsNotification.findMany({
+            where: { payorId: null, deceasedRecordId: null },
+            select: {
+              id: true,
+              status: true,
+              type: true,
+              message: true,
+              recipient: true,
+              createdAt: true,
+              errorMessage: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 150,
+          }),
+        ]);
+
+        return { payors, unassignedCount, inquiryRows, recentSmsAll, currentYear };
+      }
+    );
+
+    const { payors, unassignedCount, inquiryRows, recentSmsAll, currentYear } = cachedResult;
 
     const legacySmsByPhone = new Map<string, typeof recentSmsAll>();
     for (const log of recentSmsAll) {
@@ -1117,33 +1404,219 @@ export async function getSmsHistory(options?: {
 export async function getSmsStats() {
   try {
     await requireAdmin();
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const stats = await getOrSetServerCache(
+      'sms:stats',
+      25_000,
+      ['sms'],
+      async () => {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
 
-    const [total, delivered, queued, failed, todayCount] = await Promise.all([
-      prisma.smsNotification.count(),
-      prisma.smsNotification.count({ where: { status: { in: ['Sent', 'Delivered'] } } }),
-      prisma.smsNotification.count({ where: { status: { in: ['Queued', 'Pending'] } } }),
-      prisma.smsNotification.count({ where: { status: { in: ['Failed', 'Refunded'] } } }),
-      prisma.smsNotification.count({ where: { createdAt: { gte: today } } }),
-    ]);
+        // Single SQL aggregation round-trip instead of 7 separate COUNT(*) queries
+        const rows = await prisma.$queryRaw<
+          Array<{
+            total: bigint;
+            delivered: bigint;
+            queued: bigint;
+            failed: bigint;
+            skippedDisabled: bigint;
+            skippedInsufficient: bigint;
+            todayCount: bigint;
+          }>
+        >`
+          SELECT
+            COUNT(*) AS "total",
+            COUNT(*) FILTER (WHERE "status" IN ('Sent', 'Delivered')) AS "delivered",
+            COUNT(*) FILTER (WHERE "status" IN ('Queued', 'Pending')) AS "queued",
+            COUNT(*) FILTER (WHERE "status" IN ('Failed', 'Refunded')) AS "failed",
+            COUNT(*) FILTER (WHERE "status" = ${SMS_STATUS_SKIPPED_DISABLED}) AS "skippedDisabled",
+            COUNT(*) FILTER (WHERE "status" = ${SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS}) AS "skippedInsufficient",
+            COUNT(*) FILTER (WHERE "createdAt" >= ${today}) AS "todayCount"
+          FROM "sms_notifications"
+        `;
+
+        const row = rows[0];
+        const skippedDisabled = Number(row?.skippedDisabled ?? 0);
+        const skippedInsufficient = Number(row?.skippedInsufficient ?? 0);
+        return {
+          total: Number(row?.total ?? 0),
+          delivered: Number(row?.delivered ?? 0),
+          queued: Number(row?.queued ?? 0),
+          failed: Number(row?.failed ?? 0),
+          skippedDisabled,
+          skippedInsufficient,
+          skipped: skippedDisabled + skippedInsufficient,
+          todayCount: Number(row?.todayCount ?? 0),
+        };
+      }
+    );
 
     return {
       success: true,
-      stats: {
-        total,
-        delivered,
-        queued,
-        failed,
-        todayCount,
-      },
+      stats,
     };
   } catch (error: any) {
     console.error('Error fetching SMS stats:', error);
     return {
       success: false,
-      stats: { total: 0, delivered: 0, queued: 0, failed: 0, todayCount: 0 },
+      stats: {
+        total: 0,
+        delivered: 0,
+        queued: 0,
+        failed: 0,
+        skippedDisabled: 0,
+        skippedInsufficient: 0,
+        skipped: 0,
+        todayCount: 0,
+      },
       error: error?.message,
+    };
+  }
+}
+
+/**
+ * Retrieves the persisted global SMS ON/OFF status and low-credit warning threshold.
+ */
+export async function getSmsControlSettings(): Promise<{
+  success: boolean;
+  config?: SmsRuntimeConfig;
+  error?: string;
+}> {
+  try {
+    await requireAdmin();
+    const config = await getSmsRuntimeConfig();
+    return { success: true, config };
+  } catch (error: any) {
+    console.error('Error loading SMS control settings:', error);
+    return { success: false, error: error?.message || 'Failed to load SMS control settings.' };
+  }
+}
+
+/**
+ * Updates persisted global SMS ON/OFF switch and/or low-credit warning threshold.
+ */
+export async function updateSmsControlSettings(updates: {
+  smsEnabled?: boolean;
+  lowCreditThreshold?: number;
+}): Promise<{
+  success: boolean;
+  config?: SmsRuntimeConfig;
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const admin = await requireAdmin();
+
+    if (
+      updates.lowCreditThreshold !== undefined &&
+      (!Number.isFinite(Number(updates.lowCreditThreshold)) ||
+        Number(updates.lowCreditThreshold) < 1 ||
+        Number(updates.lowCreditThreshold) > 100000)
+    ) {
+      return {
+        success: false,
+        error: 'Low-credit warning threshold must be between 1 and 100,000 credits.',
+      };
+    }
+
+    const config = await updateSmsRuntimeConfig(updates, {
+      name: admin.name,
+      email: admin.email,
+    });
+
+    safeRevalidateSms(true);
+    try {
+      revalidatePath('/admin/settings');
+    } catch {
+      // Ignore outside request lifecycle
+    }
+
+    return {
+      success: true,
+      config,
+      message:
+        typeof updates.smsEnabled === 'boolean'
+          ? updates.smsEnabled
+            ? 'SMS notifications are now enabled across the system.'
+            : 'SMS sending is now disabled. All outgoing SMS notifications are paused.'
+          : `Low-credit warning threshold updated to ${config.lowCreditThreshold} credits.`,
+    };
+  } catch (error: any) {
+    console.error('Error updating SMS control settings:', error);
+    return { success: false, error: error?.message || 'Failed to update SMS settings.' };
+  }
+}
+
+/**
+ * Retrieves the live Semaphore credit balance directly from Semaphore API v4
+ * along with its status classification against the configured threshold.
+ */
+export async function getSemaphoreCreditBalanceAction(forceRefresh: boolean = true) {
+  try {
+    await requireAdmin();
+    const [balanceRes, config] = await Promise.all([
+      fetchSemaphoreCreditBalance({ forceRefresh }),
+      getSmsRuntimeConfig(),
+    ]);
+
+    if (!balanceRes.configured) {
+      return {
+        success: false,
+        configured: false,
+        creditBalance: null as number | null,
+        creditStatus: classifySmsCreditBalance(null, config.lowCreditThreshold),
+        lowCreditThreshold: config.lowCreditThreshold,
+        smsEnabled: config.smsEnabled,
+        retrievedAt: null as string | null,
+        error:
+          balanceRes.error ||
+          'Semaphore API key is not configured in server environment variables.',
+      };
+    }
+
+    if (!balanceRes.success || balanceRes.creditBalance === null) {
+      return {
+        success: false,
+        configured: true,
+        creditBalance: null as number | null,
+        creditStatus: classifySmsCreditBalance(null, config.lowCreditThreshold),
+        lowCreditThreshold: config.lowCreditThreshold,
+        smsEnabled: config.smsEnabled,
+        retrievedAt: null as string | null,
+        httpStatus: balanceRes.httpStatus,
+        error: balanceRes.error || 'Unable to retrieve credit balance from Semaphore.',
+      };
+    }
+
+    return {
+      success: true,
+      configured: true,
+      creditBalance: balanceRes.creditBalance,
+      creditStatus: classifySmsCreditBalance(
+        balanceRes.creditBalance,
+        config.lowCreditThreshold
+      ),
+      lowCreditThreshold: config.lowCreditThreshold,
+      smsEnabled: config.smsEnabled,
+      accountId: balanceRes.accountId,
+      accountName: balanceRes.accountName,
+      accountStatus: balanceRes.accountStatus,
+      senderName: balanceRes.senderName,
+      activeSenderNames: balanceRes.activeSenderNames || [],
+      senderNameWarning: balanceRes.senderNameWarning || null,
+      retrievedAt: balanceRes.retrievedAt || new Date().toISOString(),
+    };
+  } catch (error: any) {
+    console.error('Error fetching Semaphore credit balance:', error);
+    return {
+      success: false,
+      configured: true,
+      creditBalance: null as number | null,
+      creditStatus: classifySmsCreditBalance(null),
+      lowCreditThreshold: 50,
+      smsEnabled: true,
+      retrievedAt: null as string | null,
+      error: error?.message || 'Failed to retrieve Semaphore credit balance.',
     };
   }
 }

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../../lib/prisma';
 import { revalidatePath } from 'next/cache';
+import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 
 // Helper to seed from legacy JSON if DB is empty
 async function seedFromLegacy() {
@@ -39,35 +40,45 @@ async function seedFromLegacy() {
 
 export async function getAnnouncements(incrementViews = false) {
   try {
-    const count = await prisma.announcement.count();
-    if (count === 0) {
-      await seedFromLegacy();
-    }
-
     if (incrementViews) {
       await prisma.announcement.updateMany({
         where: { status: 'active', visibility: 'Public (Visible to all)' },
         data: { views: { increment: 1 } }
       });
+      invalidateServerCache('announcements');
     }
 
-    const records = await prisma.announcement.findMany({
-      orderBy: { date: 'desc' }
-    });
+    const formatted = await getOrSetServerCache(
+      'announcements:all',
+      30_000,
+      ['announcements'],
+      async () => {
+        let records = await prisma.announcement.findMany({
+          orderBy: { date: 'desc' }
+        });
 
-    const formatted = records.map(record => ({
-      id: record.id,
-      title: record.title,
-      content: record.content,
-      category: record.category,
-      badge: record.badge,
-      visibility: record.visibility,
-      status: record.status,
-      date: record.date.toISOString(),
-      validFrom: record.validFrom,
-      validUntil: record.validUntil,
-      views: record.views,
-    }));
+        if (records.length === 0) {
+          await seedFromLegacy();
+          records = await prisma.announcement.findMany({
+            orderBy: { date: 'desc' }
+          });
+        }
+
+        return records.map(record => ({
+          id: record.id,
+          title: record.title,
+          content: record.content,
+          category: record.category,
+          badge: record.badge,
+          visibility: record.visibility,
+          status: record.status,
+          date: record.date.toISOString(),
+          validFrom: record.validFrom,
+          validUntil: record.validUntil,
+          views: record.views,
+        }));
+      }
+    );
 
     return { success: true, announcements: formatted };
   } catch (error: any) {
@@ -121,6 +132,7 @@ export async function saveAnnouncement(ann: any) {
       });
     }
 
+    invalidateServerCache('announcements');
     revalidatePath('/admin/announcements');
     revalidatePath('/announcements');
     return { success: true };
@@ -134,6 +146,7 @@ export async function saveAnnouncement(ann: any) {
 export async function deleteAnnouncement(id: number) {
   try {
     await prisma.announcement.delete({ where: { id } });
+    invalidateServerCache('announcements');
     revalidatePath('/admin/announcements');
     revalidatePath('/announcements');
     return { success: true };
@@ -151,6 +164,7 @@ export async function toggleAnnouncementStatus(id: number) {
       where: { id },
       data: { status: ann.status === 'active' ? 'archived' : 'active' }
     });
+    invalidateServerCache('announcements');
     revalidatePath('/admin/announcements');
     revalidatePath('/announcements');
     return { success: true };

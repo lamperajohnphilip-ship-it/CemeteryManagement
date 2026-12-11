@@ -1,7 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import styles from './page.module.css';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 import { 
   getAnnouncements, 
   saveAnnouncement, 
@@ -24,11 +30,12 @@ interface Announcement {
 }
 
 export default function AnnouncementsPage() {
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [filteredAnnouncements, setFilteredAnnouncements] = useState<Announcement[]>([]);
+  const cachedAnnouncements = getAdminClientCache<Announcement[]>('announcements:list', 45_000);
+  const [announcements, setAnnouncements] = useState<Announcement[]>(cachedAnnouncements?.data ?? []);
 
   // States for filter
   const [filterSearch, setFilterSearch] = useState('');
+  const debouncedFilterSearch = useDebouncedValue(filterSearch, 180);
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterDate, setFilterDate] = useState('all');
 
@@ -45,11 +52,21 @@ export default function AnnouncementsPage() {
   const [formValidFrom, setFormValidFrom] = useState(new Date().toISOString().split('T')[0]);
   const [formValidUntil, setFormValidUntil] = useState('');
 
-  const fetchAnnouncements = async () => {
+  const fetchAnnouncements = async (force = false) => {
+    const cached = !force ? getAdminClientCache<Announcement[]>('announcements:list', 45_000) : null;
+    if (cached) {
+      setAnnouncements(cached.data);
+      if (!cached.isStale) return;
+    }
+    if (force) {
+      invalidateAdminClientCache('announcements:list');
+    }
     try {
       const res = await getAnnouncements(false);
       if (res.success && res.announcements) {
-        setAnnouncements(res.announcements as any);
+        const list = res.announcements as any as Announcement[];
+        setAnnouncements(list);
+        setAdminClientCache('announcements:list', list);
       }
     } catch (e) {
       console.error("Error loading announcements:", e);
@@ -60,11 +77,11 @@ export default function AnnouncementsPage() {
     fetchAnnouncements();
   }, []);
 
-  useEffect(() => {
-    let result = [...announcements];
+  const filteredAnnouncements = useMemo(() => {
+    let result = announcements;
 
-    if (filterSearch) {
-      const term = filterSearch.toLowerCase();
+    if (debouncedFilterSearch) {
+      const term = debouncedFilterSearch.toLowerCase();
       result = result.filter(a => a.title.toLowerCase().includes(term) || a.content.toLowerCase().includes(term));
     }
 
@@ -79,8 +96,12 @@ export default function AnnouncementsPage() {
       result = result.filter(a => new Date(a.date) >= cutoff);
     }
 
-    setFilteredAnnouncements(result);
-  }, [announcements, filterSearch, filterStatus, filterDate]);
+    return result;
+  }, [announcements, debouncedFilterSearch, filterStatus, filterDate]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedFilterSearch, filterStatus, filterDate]);
 
   const activeCount = announcements.filter(a => a.status === 'active').length;
   const archivedCount = announcements.filter(a => a.status === 'archived').length;
@@ -120,7 +141,7 @@ export default function AnnouncementsPage() {
 
     const res = await saveAnnouncement(payload);
     if (res.success) {
-      await fetchAnnouncements();
+      await fetchAnnouncements(true);
       setShowCompose(false);
       resetForm();
     } else {
@@ -148,7 +169,7 @@ export default function AnnouncementsPage() {
   const toggleStatus = async (id: number) => {
     const res = await toggleAnnouncementStatus(id);
     if (res.success) {
-      await fetchAnnouncements();
+      await fetchAnnouncements(true);
     } else {
       alert("Error toggling status: " + res.error);
     }
@@ -158,7 +179,7 @@ export default function AnnouncementsPage() {
     if (confirm('Are you sure you want to delete this announcement?')) {
       const res = await deleteAnnouncement(id);
       if (res.success) {
-        await fetchAnnouncements();
+        await fetchAnnouncements(true);
       } else {
         alert("Error deleting announcement: " + res.error);
       }

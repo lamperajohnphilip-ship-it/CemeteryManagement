@@ -1,8 +1,30 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import CemeteryVectorMap from './CemeteryVectorMap';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
+
+const CemeteryVectorMap = dynamic(() => import('./CemeteryVectorMap'), {
+  ssr: false,
+  loading: () => (
+    <div
+      style={{
+        minHeight: '520px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: 'var(--text-secondary)',
+        fontSize: '0.9rem',
+        background: 'var(--bg-surface)',
+        borderRadius: '14px',
+        border: '1px solid var(--border-color)',
+      }}
+    >
+      Loading interactive cemetery map…
+    </div>
+  ),
+});
 import { LOWER_CEMETERY_MARKER_POSITIONS } from './lowerCemeteryMarkerPositions';
 import { getDefaultPlotPosition, isDefaultBluePlot, MAP_HEIGHT, MAP_WIDTH } from './mapGeometry';
 import {
@@ -26,6 +48,13 @@ import {
   type GravePlotStatus,
 } from '../../../../lib/cemetery-map';
 import type { PlotPosition } from './mapGeometry';
+import {
+  HistoryClockIcon,
+  MapPlotsGridIcon,
+  MapPlusIcon,
+  PlotAvailableIcon,
+  PlotOccupiedIcon,
+} from '../../../../components/AdminIcons';
 import styles from './page.module.css';
 
 const STORAGE_KEY = 'cemeteryAdminMaps';
@@ -777,7 +806,7 @@ export default function GraveMappingPage() {
 
   const visiblePlots = useMemo(() => {
     if (!activeMap) return [];
-    const normalizedSearch = search.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
+    const normalizedSearch = debouncedSearch.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
     return activeMap.plots.filter(
       plot => {
         const layerLabelMatches = Array.from(
@@ -1551,7 +1580,9 @@ export default function GraveMappingPage() {
             <span style={{ width: `${occupiedRate}%` }} />
           </div>
           <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">▦</span>
+            <span className={styles.statIcon} aria-hidden="true">
+              <MapPlotsGridIcon size={19} />
+            </span>
             <div>
               <p>Total plots</p>
               <strong>{mapStats.total}</strong>
@@ -1559,7 +1590,9 @@ export default function GraveMappingPage() {
             </div>
           </article>
           <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">●</span>
+            <span className={styles.statIcon} aria-hidden="true">
+              <PlotOccupiedIcon size={19} />
+            </span>
             <div>
               <p>Occupied</p>
               <strong>{mapStats.occupied}</strong>
@@ -1567,7 +1600,9 @@ export default function GraveMappingPage() {
             </div>
           </article>
           <article className={styles.statCard}>
-            <span className={styles.statIcon} aria-hidden="true">○</span>
+            <span className={styles.statIcon} aria-hidden="true">
+              <PlotAvailableIcon size={19} />
+            </span>
             <div>
               <p>Available</p>
               <strong>{mapStats.available}</strong>

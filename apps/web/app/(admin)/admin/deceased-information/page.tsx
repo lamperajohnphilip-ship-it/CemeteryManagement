@@ -2,8 +2,13 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
-import * as XLSX from 'xlsx';
 import styles from './page.module.css';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 import { STANDARD_CAUSES_OF_DEATH } from '../../../../lib/mortality-analytics';
 import {
   addDeceasedRecord,
@@ -102,14 +107,16 @@ function extractYear(isoDate: string): string | null {
 }
 
 export default function DeceasedInformationPage() {
-  const [inventory, setInventory] = useState<DeceasedInventoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedDeceased = getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 45_000);
+  const [inventory, setInventory] = useState<DeceasedInventoryItem[]>(cachedDeceased?.data ?? []);
+  const [loading, setLoading] = useState(!cachedDeceased);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
 
   // Search, Filters & Sorting
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 180);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [filterSection, setFilterSection] = useState('all');
   const [filterGraveStatus, setFilterGraveStatus] = useState('all');
@@ -238,17 +245,34 @@ export default function DeceasedInformationPage() {
     loadInventory();
   }, []);
 
-  const loadInventory = async () => {
-    setLoading(true);
+  const loadPayorsIfNeeded = async (force = false) => {
+    if (!force && existingPayors.length > 0) return;
     try {
-      const [res, pRes] = await Promise.all([
-        getDeceasedRecords(),
-        getExistingPayorsForSelect(),
-      ]);
-
+      const pRes = await getExistingPayorsForSelect();
       if (pRes.success && pRes.payors) {
         setExistingPayors(pRes.payors);
       }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const loadInventory = async (force = false) => {
+    const cached = !force ? getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 45_000) : null;
+    if (cached) {
+      setInventory(cached.data);
+      setLoading(false);
+      if (!cached.isStale) return;
+    } else if (inventory.length === 0) {
+      setLoading(true);
+    }
+
+    if (force) {
+      invalidateAdminClientCache('deceased:list', 'overview:*', 'payments:*', 'sms:*', 'archive:list');
+    }
+
+    try {
+      const res = await getDeceasedRecords();
 
       if (res.success && res.records) {
         const mapped: DeceasedInventoryItem[] = res.records.map((r: any) => {
@@ -331,6 +355,7 @@ export default function DeceasedInformationPage() {
         });
 
         setInventory(mapped);
+        setAdminClientCache('deceased:list', mapped);
         setDetailRecord((prev) => (prev ? mapped.find((m) => m.id === prev.id) || null : null));
       }
     } catch (e) {
@@ -363,7 +388,7 @@ export default function DeceasedInformationPage() {
 
   // Filtered & sorted rows
   const displayData = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
+    const q = debouncedSearchQuery.toLowerCase().trim();
     const dirMultiplier = sortDir === 'asc' ? 1 : -1;
 
     return inventory
@@ -430,7 +455,7 @@ export default function DeceasedInformationPage() {
       });
   }, [
     inventory,
-    searchQuery,
+    debouncedSearchQuery,
     quickFilter,
     filterSection,
     filterGraveStatus,
@@ -441,7 +466,7 @@ export default function DeceasedInformationPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, quickFilter, filterSection, filterGraveStatus, filterYear, sortField, sortDir]);
+  }, [debouncedSearchQuery, quickFilter, filterSection, filterGraveStatus, filterYear, sortField, sortDir]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -512,7 +537,7 @@ export default function DeceasedInformationPage() {
       const res = await runDataIntegrityAudit();
       if (res.success && res.summary) {
         setAuditResult(res.summary);
-        await loadInventory();
+        await loadInventory(true);
       } else {
         showToast(res.error || 'Data integrity audit failed.', true);
       }
@@ -528,7 +553,7 @@ export default function DeceasedInformationPage() {
     try {
       const res = await markDeceasedRecordVerified(id);
       if (res.success) {
-        await loadInventory();
+        await loadInventory(true);
         showToast('Record marked as verified.');
       } else {
         showToast(res.error || 'Failed to mark record verified.', true);
@@ -560,7 +585,7 @@ export default function DeceasedInformationPage() {
       });
       setShowArchiveModal(false);
       setShowDetailModal(false);
-      await loadInventory();
+      await loadInventory(true);
       showToast(
         archiveTargetIds.length === 1
           ? 'Deceased record archived. Payment and SMS history preserved.'
@@ -607,9 +632,11 @@ export default function DeceasedInformationPage() {
       additionalInfo: '',
     });
     setShowRecordModal(true);
+    loadPayorsIfNeeded();
   };
 
   const openEditModal = (r: DeceasedInventoryItem) => {
+    loadPayorsIfNeeded();
     setErrors({});
     setModalError('');
     setFormStep(1);
@@ -623,7 +650,7 @@ export default function DeceasedInformationPage() {
 
     if (isUnassigned) {
       setPayorSelectMode('unassigned');
-    } else if (matchPayor) {
+    } else if (matchPayor || r.payorId) {
       setPayorSelectMode('existing');
     } else {
       setPayorSelectMode('new');
@@ -865,7 +892,7 @@ export default function DeceasedInformationPage() {
         resetAllFilters();
         setCurrentPage(1);
       }
-      await loadInventory();
+      await loadInventory(true);
       showToast(
         wasEdit
           ? `Updated "${formState.deceased.trim()}" and synced linked Payment Records & SMS.`
@@ -927,7 +954,7 @@ export default function DeceasedInformationPage() {
         r.amountPaid,
         r.balance,
         r.paymentStatus.toUpperCase(),
-        r.needsReview ? `Needs Review (${r.reviewFlags.join('; ')})` : 'Verified',
+        r.needsReview ? `Alert (${r.reviewFlags.join('; ')})` : 'Verified',
         r.additionalInfo || r.remarks,
       ]
         .map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`)
@@ -948,6 +975,7 @@ export default function DeceasedInformationPage() {
     reader.onload = async (ev) => {
       setIsImporting(true);
       try {
+        const XLSX = await import('xlsx');
         const wb = XLSX.read(ev.target?.result, { type: 'array' });
         const sheetName = wb.SheetNames[0];
         if (!sheetName) {
@@ -1030,7 +1058,7 @@ export default function DeceasedInformationPage() {
 
         const res = await bulkImportDeceasedRecords(structuredRows);
         if (res.success) {
-          await loadInventory();
+          await loadInventory(true);
           showToast(
             `Import complete: ${res.imported} imported, ${res.skippedDuplicates} duplicates skipped` +
             (res.errors && res.errors.length > 0 ? `, ${res.errors.length} warnings.` : '.')
@@ -1105,7 +1133,7 @@ export default function DeceasedInformationPage() {
             <strong>Data Validation &amp; Sync Complete:</strong> Scanned{' '}
             <strong>{auditResult.totalScanned}</strong> records ·{' '}
             <strong>{auditResult.verifiedCount}</strong> verified ·{' '}
-            <strong>{auditResult.flaggedCount}</strong> flagged for review ·{' '}
+            <strong>{auditResult.flaggedCount}</strong> with alerts ·{' '}
             <strong>{auditResult.syncedLinks}</strong> payment records synchronized.
           </div>
           <button
@@ -1131,7 +1159,7 @@ export default function DeceasedInformationPage() {
           <div className={styles.kpiSub}>Complete &amp; validated profiles</div>
         </div>
         <div className={`${styles.kpiCard} ${styles.kpiAmber}`}>
-          <div className={styles.kpiLabel}>Needs Review</div>
+          <div className={styles.kpiLabel}>Alert</div>
           <div className={styles.kpiValue}>{reviewRecs}</div>
           <div className={styles.kpiSub}>{verifyGraveRecs} plots awaiting verification</div>
         </div>
@@ -1244,7 +1272,7 @@ export default function DeceasedInformationPage() {
               <option value="deathDate:desc">Date of Death (Latest)</option>
               <option value="lotNumber:asc">Grave / Lot Number</option>
               <option value="ref:asc">Deceased ID</option>
-              <option value="review:desc">Needs Review First</option>
+              <option value="review:desc">Alert First</option>
             </select>
           </div>
 
@@ -1290,7 +1318,7 @@ export default function DeceasedInformationPage() {
               className={`${styles.filterPill} ${quickFilter === 'review' ? styles.filterPillActive : ''}`}
               onClick={() => setQuickFilter('review')}
             >
-              Needs Review <span className={styles.pillCount}>({reviewRecs})</span>
+              Alert <span className={styles.pillCount}>({reviewRecs})</span>
             </button>
             {unassignedPayorRecs > 0 && (
               <button
@@ -1562,8 +1590,8 @@ export default function DeceasedInformationPage() {
                               className={styles.reviewTag}
                               title={r.reviewFlags.join(' • ')}
                             >
-                              ⚠ {r.reviewFlags.length} review{' '}
-                              {r.reviewFlags.length === 1 ? 'flag' : 'flags'}
+                              ⚠ {r.reviewFlags.length}{' '}
+                              {r.reviewFlags.length === 1 ? 'alert' : 'alerts'}
                             </span>
                           ) : (
                             <span className={styles.verifiedTag}>✓ Verified</span>
@@ -1756,7 +1784,7 @@ export default function DeceasedInformationPage() {
                   </span>
                   {detailRecord.needsReview ? (
                     <span className={styles.reviewTag}>
-                      ⚠ Needs Review ({detailRecord.reviewFlags.length})
+                      ⚠ Alert ({detailRecord.reviewFlags.length})
                     </span>
                   ) : (
                     <span className={styles.verifiedTag}>✓ Verified Record</span>
@@ -1779,7 +1807,7 @@ export default function DeceasedInformationPage() {
                 <div className={styles.reviewBanner}>
                   <div className={styles.reviewBannerHead}>
                     <span className={styles.reviewBannerTitle}>
-                      Data Quality Review ({detailRecord.reviewFlags.length}{' '}
+                      Data Quality Alerts ({detailRecord.reviewFlags.length}{' '}
                       {detailRecord.reviewFlags.length === 1 ? 'item' : 'items'})
                     </span>
                     <div className={styles.reviewBannerActions}>
@@ -1914,8 +1942,8 @@ export default function DeceasedInformationPage() {
                     <div className={styles.detailLabel}>Additional Information / Notes</div>
                     <div
                       className={`${styles.detailValue} ${!detailRecord.additionalInfo && !detailRecord.remarks
-                          ? styles.detailValueMuted
-                          : ''
+                        ? styles.detailValueMuted
+                        : ''
                         }`}
                     >
                       {detailRecord.additionalInfo ||
@@ -2022,10 +2050,10 @@ export default function DeceasedInformationPage() {
                   </div>
                   <span
                     className={`${styles.payStatusBadge} ${detailRecord.paymentStatus === 'paid'
-                        ? styles.payBadgePaid
-                        : detailRecord.paymentStatus === 'partial'
-                          ? styles.payBadgePartial
-                          : styles.payBadgeUnpaid
+                      ? styles.payBadgePaid
+                      : detailRecord.paymentStatus === 'partial'
+                        ? styles.payBadgePartial
+                        : styles.payBadgeUnpaid
                       }`}
                   >
                     {detailRecord.paymentStatus === 'paid'
@@ -2063,20 +2091,20 @@ export default function DeceasedInformationPage() {
                 <div className={styles.progressTrack}>
                   <div
                     className={`${styles.progressFill} ${detailRecord.paymentStatus === 'paid'
-                        ? styles.fillPaid
-                        : detailRecord.paymentStatus === 'partial'
-                          ? styles.fillPartial
-                          : styles.fillUnpaid
+                      ? styles.fillPaid
+                      : detailRecord.paymentStatus === 'partial'
+                        ? styles.fillPartial
+                        : styles.fillUnpaid
                       }`}
                     style={{
                       width: `${detailRecord.totalAmount > 0
-                          ? Math.min(
-                            100,
-                            (detailRecord.amountPaid / detailRecord.totalAmount) * 100
-                          )
-                          : detailRecord.paymentStatus === 'paid'
-                            ? 100
-                            : 0
+                        ? Math.min(
+                          100,
+                          (detailRecord.amountPaid / detailRecord.totalAmount) * 100
+                        )
+                        : detailRecord.paymentStatus === 'paid'
+                          ? 100
+                          : 0
                         }%`,
                     }}
                   />
@@ -2227,9 +2255,8 @@ export default function DeceasedInformationPage() {
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    className={`${styles.wizardStepBtn} ${
-                      isActive ? styles.wizardStepActive : isDone ? styles.wizardStepDone : ''
-                    }`}
+                    className={`${styles.wizardStepBtn} ${isActive ? styles.wizardStepActive : isDone ? styles.wizardStepDone : ''
+                      }`}
                     onClick={() => handleGoToStep(item.step)}
                     disabled={isSaving}
                   >
@@ -2265,10 +2292,10 @@ export default function DeceasedInformationPage() {
                   </div>
                   <span
                     className={`${styles.payStatusBadge} ${editingOriginal.paymentStatus === 'paid'
-                        ? styles.payBadgePaid
-                        : editingOriginal.paymentStatus === 'partial'
-                          ? styles.payBadgePartial
-                          : styles.payBadgeUnpaid
+                      ? styles.payBadgePaid
+                      : editingOriginal.paymentStatus === 'partial'
+                        ? styles.payBadgePartial
+                        : styles.payBadgeUnpaid
                       }`}
                   >
                     {editingOriginal.payments.length} payment
@@ -2279,589 +2306,589 @@ export default function DeceasedInformationPage() {
 
               {/* Step 1: Personal Information */}
               {formStep === 1 && (
-              <div className={styles.formSectionCard}>
-                <div className={styles.sectionHeader}>
-                  <div className={styles.sectionHeaderLeft}>
-                    <span className={styles.sectionNum}>1</span>
-                    <div>
-                      <h4 className={styles.sectionTitle}>Personal Information</h4>
-                      <p className={styles.sectionDesc}>
-                        Deceased person&apos;s legal name, vital dates, age, and demographics
-                      </p>
+                <div className={styles.formSectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>1</span>
+                      <div>
+                        <h4 className={styles.sectionTitle}>Personal Information</h4>
+                        <p className={styles.sectionDesc}>
+                          Deceased person&apos;s legal name, vital dates, age, and demographics
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className={styles.formGrid2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-deceased-name">
-                      <span>
-                        Full Name<span className={styles.reqStar}>*</span>
-                      </span>
-                    </label>
-                    <input
-                      id="field-deceased-name"
-                      type="text"
-                      className={`${styles.formControl} ${errors.deceased ? styles.inputInvalid : ''}`}
-                      value={formState.deceased}
-                      onChange={(e) => handleFieldChange('deceased', e.target.value)}
-                      placeholder="e.g. Dela Cruz, Juan Santos"
-                    />
-                    {errors.deceased && <span className={styles.fieldError}>{errors.deceased}</span>}
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-deceased-name">
+                        <span>
+                          Full Name<span className={styles.reqStar}>*</span>
+                        </span>
+                      </label>
+                      <input
+                        id="field-deceased-name"
+                        type="text"
+                        className={`${styles.formControl} ${errors.deceased ? styles.inputInvalid : ''}`}
+                        value={formState.deceased}
+                        onChange={(e) => handleFieldChange('deceased', e.target.value)}
+                        placeholder="e.g. Dela Cruz, Juan Santos"
+                      />
+                      {errors.deceased && <span className={styles.fieldError}>{errors.deceased}</span>}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-gender">
+                        <span>Gender</span>
+                      </label>
+                      <select
+                        id="field-gender"
+                        className={styles.formControl}
+                        value={formState.gender}
+                        onChange={(e) => handleFieldChange('gender', e.target.value)}
+                      >
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Unknown">Unknown</option>
+                      </select>
+                    </div>
                   </div>
 
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-gender">
-                      <span>Gender</span>
-                    </label>
-                    <select
-                      id="field-gender"
-                      className={styles.formControl}
-                      value={formState.gender}
-                      onChange={(e) => handleFieldChange('gender', e.target.value)}
-                    >
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Unknown">Unknown</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className={styles.formGrid3}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-dob">
-                      <span>Date of Birth</span>
-                    </label>
-                    <input
-                      id="field-dob"
-                      type="date"
-                      className={`${styles.formControl} ${errors.birthDate ? styles.inputInvalid : ''}`}
-                      value={formState.birthDate}
-                      onChange={(e) => handleFieldChange('birthDate', e.target.value)}
-                    />
-                    {errors.birthDate && (
-                      <span className={styles.fieldError}>{errors.birthDate}</span>
-                    )}
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-dod">
-                      <span>
-                        Date of Death
-                        {!formState.id && <span className={styles.reqStar}>*</span>}
-                      </span>
-                    </label>
-                    <input
-                      id="field-dod"
-                      type="date"
-                      className={`${styles.formControl} ${errors.deathDate ? styles.inputInvalid : ''}`}
-                      value={formState.deathDate}
-                      onChange={(e) => handleFieldChange('deathDate', e.target.value)}
-                    />
-                    {errors.deathDate && (
-                      <span className={styles.fieldError}>{errors.deathDate}</span>
-                    )}
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-age">
-                      <span>Age at Death</span>
-                      {autoAgeFromDates !== null && (
-                        <span className={styles.fieldHint}>Auto</span>
+                  <div className={styles.formGrid3}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-dob">
+                        <span>Date of Birth</span>
+                      </label>
+                      <input
+                        id="field-dob"
+                        type="date"
+                        className={`${styles.formControl} ${errors.birthDate ? styles.inputInvalid : ''}`}
+                        value={formState.birthDate}
+                        onChange={(e) => handleFieldChange('birthDate', e.target.value)}
+                      />
+                      {errors.birthDate && (
+                        <span className={styles.fieldError}>{errors.birthDate}</span>
                       )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-dod">
+                        <span>
+                          Date of Death
+                          {!formState.id && <span className={styles.reqStar}>*</span>}
+                        </span>
+                      </label>
+                      <input
+                        id="field-dod"
+                        type="date"
+                        className={`${styles.formControl} ${errors.deathDate ? styles.inputInvalid : ''}`}
+                        value={formState.deathDate}
+                        onChange={(e) => handleFieldChange('deathDate', e.target.value)}
+                      />
+                      {errors.deathDate && (
+                        <span className={styles.fieldError}>{errors.deathDate}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-age">
+                        <span>Age at Death</span>
+                        {autoAgeFromDates !== null && (
+                          <span className={styles.fieldHint}>Auto</span>
+                        )}
+                      </label>
+                      <input
+                        id="field-age"
+                        type="number"
+                        min={0}
+                        max={130}
+                        className={`${styles.formControl} ${errors.ageAtDeath ? styles.inputInvalid : ''}`}
+                        value={formState.ageAtDeath}
+                        onChange={(e) => handleFieldChange('ageAtDeath', e.target.value)}
+                        placeholder="Auto from DOB & DOD"
+                      />
+                      {errors.ageAtDeath && (
+                        <span className={styles.fieldError}>{errors.ageAtDeath}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-civil-status">
+                        <span>Civil Status</span>
+                      </label>
+                      <select
+                        id="field-civil-status"
+                        className={styles.formControl}
+                        value={formState.civilStatus}
+                        onChange={(e) => handleFieldChange('civilStatus', e.target.value)}
+                      >
+                        <option value="">Not Specified</option>
+                        <option value="Single">Single</option>
+                        <option value="Married">Married</option>
+                        <option value="Widowed">Widowed</option>
+                        <option value="Separated">Separated</option>
+                      </select>
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-nationality">
+                        <span>Nationality</span>
+                      </label>
+                      <input
+                        id="field-nationality"
+                        type="text"
+                        className={styles.formControl}
+                        value={formState.nationality}
+                        onChange={(e) => handleFieldChange('nationality', e.target.value)}
+                        placeholder="Filipino"
+                      />
+                    </div>
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-cause-of-death">
+                      <span>Cause of Death</span>
                     </label>
                     <input
-                      id="field-age"
-                      type="number"
-                      min={0}
-                      max={130}
-                      className={`${styles.formControl} ${errors.ageAtDeath ? styles.inputInvalid : ''}`}
-                      value={formState.ageAtDeath}
-                      onChange={(e) => handleFieldChange('ageAtDeath', e.target.value)}
-                      placeholder="Auto from DOB & DOD"
-                    />
-                    {errors.ageAtDeath && (
-                      <span className={styles.fieldError}>{errors.ageAtDeath}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className={styles.formGrid2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-civil-status">
-                      <span>Civil Status</span>
-                    </label>
-                    <select
-                      id="field-civil-status"
-                      className={styles.formControl}
-                      value={formState.civilStatus}
-                      onChange={(e) => handleFieldChange('civilStatus', e.target.value)}
-                    >
-                      <option value="">Not Specified</option>
-                      <option value="Single">Single</option>
-                      <option value="Married">Married</option>
-                      <option value="Widowed">Widowed</option>
-                      <option value="Separated">Separated</option>
-                    </select>
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-nationality">
-                      <span>Nationality</span>
-                    </label>
-                    <input
-                      id="field-nationality"
+                      id="field-cause-of-death"
                       type="text"
+                      list="standard-causes-of-death"
                       className={styles.formControl}
-                      value={formState.nationality}
-                      onChange={(e) => handleFieldChange('nationality', e.target.value)}
-                      placeholder="Filipino"
+                      value={formState.causeOfDeath}
+                      onChange={(e) => handleFieldChange('causeOfDeath', e.target.value)}
+                      placeholder="Select or type cause of death (e.g. Cardiovascular Disease, Pneumonia)"
                     />
+                    <datalist id="standard-causes-of-death">
+                      {STANDARD_CAUSES_OF_DEATH.map((cause) => (
+                        <option key={cause} value={cause} />
+                      ))}
+                    </datalist>
                   </div>
                 </div>
-
-                <div className={styles.formGroup}>
-                  <label className={styles.fieldLabel} htmlFor="field-cause-of-death">
-                    <span>Cause of Death</span>
-                  </label>
-                  <input
-                    id="field-cause-of-death"
-                    type="text"
-                    list="standard-causes-of-death"
-                    className={styles.formControl}
-                    value={formState.causeOfDeath}
-                    onChange={(e) => handleFieldChange('causeOfDeath', e.target.value)}
-                    placeholder="Select or type cause of death (e.g. Cardiovascular Disease, Pneumonia)"
-                  />
-                  <datalist id="standard-causes-of-death">
-                    {STANDARD_CAUSES_OF_DEATH.map((cause) => (
-                      <option key={cause} value={cause} />
-                    ))}
-                  </datalist>
-                </div>
-              </div>
               )}
 
               {/* Step 2: Burial Information */}
               {formStep === 2 && (
-              <div className={styles.formSectionCard}>
-                <div className={styles.sectionHeader}>
-                  <div className={styles.sectionHeaderLeft}>
-                    <span className={styles.sectionNum}>2</span>
-                    <div>
-                      <h4 className={styles.sectionTitle}>Burial Information</h4>
-                      <p className={styles.sectionDesc}>
-                        Interment date, cemetery section, grave/lot assignment, and plot status
-                      </p>
+                <div className={styles.formSectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>2</span>
+                      <div>
+                        <h4 className={styles.sectionTitle}>Burial Information</h4>
+                        <p className={styles.sectionDesc}>
+                          Interment date, cemetery section, grave/lot assignment, and plot status
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className={styles.formGrid2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-burial-date">
-                      <span>Burial Date</span>
-                    </label>
-                    <input
-                      id="field-burial-date"
-                      type="date"
-                      className={`${styles.formControl} ${errors.burialDate ? styles.inputInvalid : ''}`}
-                      value={formState.burialDate}
-                      onChange={(e) => handleFieldChange('burialDate', e.target.value)}
-                    />
-                    {errors.burialDate && (
-                      <span className={styles.fieldError}>{errors.burialDate}</span>
-                    )}
-                  </div>
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-burial-date">
+                        <span>Burial Date</span>
+                      </label>
+                      <input
+                        id="field-burial-date"
+                        type="date"
+                        className={`${styles.formControl} ${errors.burialDate ? styles.inputInvalid : ''}`}
+                        value={formState.burialDate}
+                        onChange={(e) => handleFieldChange('burialDate', e.target.value)}
+                      />
+                      {errors.burialDate && (
+                        <span className={styles.fieldError}>{errors.burialDate}</span>
+                      )}
+                    </div>
 
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-grave-status">
-                      <span>Grave Status</span>
-                    </label>
-                    <select
-                      id="field-grave-status"
-                      className={styles.formControl}
-                      value={formState.graveStatus}
-                      onChange={(e) => handleFieldChange('graveStatus', e.target.value)}
-                    >
-                      {GRAVE_STATUSES.map((gs) => (
-                        <option key={gs} value={gs}>
-                          {gs}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className={styles.formGrid2}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-section-block">
-                      <span>
-                        Section / Block<span className={styles.reqStar}>*</span>
-                      </span>
-                    </label>
-                    <input
-                      id="field-section-block"
-                      list="section-block-options"
-                      className={`${styles.formControl} ${errors.sectionBlock ? styles.inputInvalid : ''}`}
-                      value={formState.sectionBlock}
-                      onChange={(e) => handleFieldChange('sectionBlock', e.target.value)}
-                      placeholder="e.g. Section A, Lower Cemetery"
-                    />
-                    <datalist id="section-block-options">
-                      {sectionOptions.map((sec) => (
-                        <option key={sec} value={sec} />
-                      ))}
-                    </datalist>
-                    {errors.sectionBlock && (
-                      <span className={styles.fieldError}>{errors.sectionBlock}</span>
-                    )}
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-lot-number">
-                      <span>
-                        Grave / Lot Number<span className={styles.reqStar}>*</span>
-                      </span>
-                    </label>
-                    <input
-                      id="field-lot-number"
-                      type="text"
-                      className={`${styles.formControl} ${errors.lotNumber ? styles.inputInvalid : ''}`}
-                      value={formState.lotNumber}
-                      onChange={(e) => handleFieldChange('lotNumber', e.target.value)}
-                      placeholder="e.g. Plot 15, Lot 4"
-                    />
-                    {errors.lotNumber && (
-                      <span className={styles.fieldError}>{errors.lotNumber}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className={styles.formGroup}>
-                  <label className={styles.fieldLabel} htmlFor="field-ref-id">
-                    <span>
-                      Deceased ID{' '}
-                      <span className={styles.fieldHint}>
-                        ({formState.id ? 'Unique identifier' : 'Auto-generated if left blank'})
-                      </span>
-                    </span>
-                    {formState.id && (
-                      <button
-                        type="button"
-                        className={styles.fieldInlineAction}
-                        onClick={() => setUnlockRefId((prev) => !prev)}
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-grave-status">
+                        <span>Grave Status</span>
+                      </label>
+                      <select
+                        id="field-grave-status"
+                        className={styles.formControl}
+                        value={formState.graveStatus}
+                        onChange={(e) => handleFieldChange('graveStatus', e.target.value)}
                       >
-                        {unlockRefId ? 'Lock ID' : 'Unlock to edit ID'}
-                      </button>
-                    )}
-                  </label>
-                  <input
-                    id="field-ref-id"
-                    type="text"
-                    className={`${styles.formControl} ${errors.ref ? styles.inputInvalid : ''}`}
-                    value={formState.ref}
-                    onChange={(e) => handleFieldChange('ref', e.target.value)}
-                    disabled={Boolean(formState.id) && !unlockRefId}
-                    placeholder="e.g. DEC-20261127-1042"
-                  />
-                  {errors.ref && <span className={styles.fieldError}>{errors.ref}</span>}
+                        {GRAVE_STATUSES.map((gs) => (
+                          <option key={gs} value={gs}>
+                            {gs}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className={styles.formGrid2}>
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-section-block">
+                        <span>
+                          Section / Block<span className={styles.reqStar}>*</span>
+                        </span>
+                      </label>
+                      <input
+                        id="field-section-block"
+                        list="section-block-options"
+                        className={`${styles.formControl} ${errors.sectionBlock ? styles.inputInvalid : ''}`}
+                        value={formState.sectionBlock}
+                        onChange={(e) => handleFieldChange('sectionBlock', e.target.value)}
+                        placeholder="e.g. Section A, Lower Cemetery"
+                      />
+                      <datalist id="section-block-options">
+                        {sectionOptions.map((sec) => (
+                          <option key={sec} value={sec} />
+                        ))}
+                      </datalist>
+                      {errors.sectionBlock && (
+                        <span className={styles.fieldError}>{errors.sectionBlock}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.formGroup}>
+                      <label className={styles.fieldLabel} htmlFor="field-lot-number">
+                        <span>
+                          Grave / Lot Number<span className={styles.reqStar}>*</span>
+                        </span>
+                      </label>
+                      <input
+                        id="field-lot-number"
+                        type="text"
+                        className={`${styles.formControl} ${errors.lotNumber ? styles.inputInvalid : ''}`}
+                        value={formState.lotNumber}
+                        onChange={(e) => handleFieldChange('lotNumber', e.target.value)}
+                        placeholder="e.g. Plot 15, Lot 4"
+                      />
+                      {errors.lotNumber && (
+                        <span className={styles.fieldError}>{errors.lotNumber}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="field-ref-id">
+                      <span>
+                        Deceased ID{' '}
+                        <span className={styles.fieldHint}>
+                          ({formState.id ? 'Unique identifier' : 'Auto-generated if left blank'})
+                        </span>
+                      </span>
+                      {formState.id && (
+                        <button
+                          type="button"
+                          className={styles.fieldInlineAction}
+                          onClick={() => setUnlockRefId((prev) => !prev)}
+                        >
+                          {unlockRefId ? 'Lock ID' : 'Unlock to edit ID'}
+                        </button>
+                      )}
+                    </label>
+                    <input
+                      id="field-ref-id"
+                      type="text"
+                      className={`${styles.formControl} ${errors.ref ? styles.inputInvalid : ''}`}
+                      value={formState.ref}
+                      onChange={(e) => handleFieldChange('ref', e.target.value)}
+                      disabled={Boolean(formState.id) && !unlockRefId}
+                      placeholder="e.g. DEC-20261127-1042"
+                    />
+                    {errors.ref && <span className={styles.fieldError}>{errors.ref}</span>}
+                  </div>
                 </div>
-              </div>
               )}
 
               {/* Step 3: Additional Information & Connected Records */}
               {formStep === 3 && (
-              <div className={styles.formSectionCard}>
-                <div className={styles.sectionHeader}>
-                  <div className={styles.sectionHeaderLeft}>
-                    <span className={styles.sectionNum}>3</span>
-                    <div>
-                      <h4 className={styles.sectionTitle}>Additional Information</h4>
-                      <p className={styles.sectionDesc}>
-                        Responsible payor link, assessment fee setup, and burial remarks
-                      </p>
+                <div className={styles.formSectionCard}>
+                  <div className={styles.sectionHeader}>
+                    <div className={styles.sectionHeaderLeft}>
+                      <span className={styles.sectionNum}>3</span>
+                      <div>
+                        <h4 className={styles.sectionTitle}>Additional Information</h4>
+                        <p className={styles.sectionDesc}>
+                          Responsible payor link, assessment fee setup, and burial remarks
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Responsible Payor Assignment */}
-                <div className={styles.formGroup}>
-                  <span className={styles.subBlockTitle}>Responsible Payor</span>
-                  <div className={styles.modeSegment}>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${payorSelectMode === 'existing' ? styles.modeBtnActive : ''
-                        }`}
-                      onClick={() => {
-                        setPayorSelectMode('existing');
-                        if (errors.payor) {
-                          setErrors((prev) => {
-                            const next = { ...prev };
-                            delete next.payor;
-                            return next;
-                          });
-                        }
-                      }}
-                    >
-                      Select Existing Payor
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${payorSelectMode === 'new' ? styles.modeBtnActive : ''
-                        }`}
-                      onClick={() => {
-                        setPayorSelectMode('new');
-                        setFormState((p) => ({
-                          ...p,
-                          payor: '',
-                          payorId: '',
-                          contact: '',
-                          address: 'Jasaan, Misamis Oriental',
-                        }));
-                      }}
-                    >
-                      New Payor Account
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${payorSelectMode === 'unassigned' ? styles.modeBtnWarnActive : ''
-                        }`}
-                      onClick={() => {
-                        setPayorSelectMode('unassigned');
-                        setFormState((p) => ({
-                          ...p,
-                          payor: 'Unassigned',
-                          payorId: '',
-                          contact: 'N/A',
-                          address: 'Jasaan, Misamis Oriental',
-                        }));
-                      }}
-                    >
-                      Unassigned
-                    </button>
-                  </div>
-                </div>
-
-                {payorSelectMode === 'existing' && (
-                  <div className={styles.formGrid2}>
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel} htmlFor="field-existing-payor">
-                        <span>
-                          Registered Payor<span className={styles.reqStar}>*</span>
-                        </span>
-                      </label>
-                      <select
-                        id="field-existing-payor"
-                        className={`${styles.formControl} ${errors.payor ? styles.inputInvalid : ''}`}
-                        value={formState.payorId}
-                        onChange={(e) => {
-                          const selId = e.target.value;
-                          const found = existingPayors.find((p) => p.id === selId);
-                          if (found) {
-                            setFormState((prev) => ({
-                              ...prev,
-                              payorId: found.id,
-                              payor: found.name,
-                              contact: found.contactNo || prev.contact,
-                              address: found.address || prev.address,
-                            }));
-                            if (errors.payor) {
-                              setErrors((prev) => {
-                                const next = { ...prev };
-                                delete next.payor;
-                                return next;
-                              });
-                            }
-                          } else {
-                            setFormState((prev) => ({ ...prev, payorId: '', payor: '' }));
+                  {/* Responsible Payor Assignment */}
+                  <div className={styles.formGroup}>
+                    <span className={styles.subBlockTitle}>Responsible Payor</span>
+                    <div className={styles.modeSegment}>
+                      <button
+                        type="button"
+                        className={`${styles.modeBtn} ${payorSelectMode === 'existing' ? styles.modeBtnActive : ''
+                          }`}
+                        onClick={() => {
+                          setPayorSelectMode('existing');
+                          if (errors.payor) {
+                            setErrors((prev) => {
+                              const next = { ...prev };
+                              delete next.payor;
+                              return next;
+                            });
                           }
                         }}
                       >
-                        <option value="">
-                          -- Select from {existingPayors.length} registered payors --
-                        </option>
-                        {existingPayors.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} ({p.deceasedCount} linked · {p.contactNo || 'No contact'})
-                          </option>
-                        ))}
-                      </select>
-                      {errors.payor && <span className={styles.fieldError}>{errors.payor}</span>}
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel} htmlFor="field-relationship-existing">
-                        <span>Relationship to Deceased</span>
-                      </label>
-                      <input
-                        id="field-relationship-existing"
-                        type="text"
-                        className={styles.formControl}
-                        value={formState.relationship}
-                        onChange={(e) => handleFieldChange('relationship', e.target.value)}
-                        placeholder="e.g. Spouse, Child, Parent, Sibling"
-                      />
+                        Select Existing Payor
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.modeBtn} ${payorSelectMode === 'new' ? styles.modeBtnActive : ''
+                          }`}
+                        onClick={() => {
+                          setPayorSelectMode('new');
+                          setFormState((p) => ({
+                            ...p,
+                            payor: '',
+                            payorId: '',
+                            contact: '',
+                            address: 'Jasaan, Misamis Oriental',
+                          }));
+                        }}
+                      >
+                        New Payor Account
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.modeBtn} ${payorSelectMode === 'unassigned' ? styles.modeBtnWarnActive : ''
+                          }`}
+                        onClick={() => {
+                          setPayorSelectMode('unassigned');
+                          setFormState((p) => ({
+                            ...p,
+                            payor: 'Unassigned',
+                            payorId: '',
+                            contact: 'N/A',
+                            address: 'Jasaan, Misamis Oriental',
+                          }));
+                        }}
+                      >
+                        Unassigned
+                      </button>
                     </div>
                   </div>
-                )}
 
-                {payorSelectMode === 'new' && (
-                  <>
+                  {payorSelectMode === 'existing' && (
                     <div className={styles.formGrid2}>
                       <div className={styles.formGroup}>
-                        <label className={styles.fieldLabel} htmlFor="field-new-payor-name">
+                        <label className={styles.fieldLabel} htmlFor="field-existing-payor">
                           <span>
-                            New Payor Full Name<span className={styles.reqStar}>*</span>
+                            Registered Payor<span className={styles.reqStar}>*</span>
                           </span>
                         </label>
-                        <input
-                          id="field-new-payor-name"
-                          type="text"
+                        <select
+                          id="field-existing-payor"
                           className={`${styles.formControl} ${errors.payor ? styles.inputInvalid : ''}`}
-                          value={formState.payor}
-                          onChange={(e) => handleFieldChange('payor', e.target.value)}
-                          placeholder="e.g. Dela Cruz, Maria"
-                        />
+                          value={formState.payorId}
+                          onChange={(e) => {
+                            const selId = e.target.value;
+                            const found = existingPayors.find((p) => p.id === selId);
+                            if (found) {
+                              setFormState((prev) => ({
+                                ...prev,
+                                payorId: found.id,
+                                payor: found.name,
+                                contact: found.contactNo || prev.contact,
+                                address: found.address || prev.address,
+                              }));
+                              if (errors.payor) {
+                                setErrors((prev) => {
+                                  const next = { ...prev };
+                                  delete next.payor;
+                                  return next;
+                                });
+                              }
+                            } else {
+                              setFormState((prev) => ({ ...prev, payorId: '', payor: '' }));
+                            }
+                          }}
+                        >
+                          <option value="">
+                            -- Select from {existingPayors.length} registered payors --
+                          </option>
+                          {existingPayors.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.deceasedCount} linked · {p.contactNo || 'No contact'})
+                            </option>
+                          ))}
+                        </select>
                         {errors.payor && <span className={styles.fieldError}>{errors.payor}</span>}
                       </div>
 
                       <div className={styles.formGroup}>
-                        <label className={styles.fieldLabel} htmlFor="field-relationship-new">
+                        <label className={styles.fieldLabel} htmlFor="field-relationship-existing">
                           <span>Relationship to Deceased</span>
                         </label>
                         <input
-                          id="field-relationship-new"
+                          id="field-relationship-existing"
                           type="text"
                           className={styles.formControl}
                           value={formState.relationship}
                           onChange={(e) => handleFieldChange('relationship', e.target.value)}
-                          placeholder="e.g. Spouse, Child, Relative"
+                          placeholder="e.g. Spouse, Child, Parent, Sibling"
                         />
                       </div>
                     </div>
+                  )}
 
-                    <div className={styles.formGrid2}>
+                  {payorSelectMode === 'new' && (
+                    <>
+                      <div className={styles.formGrid2}>
+                        <div className={styles.formGroup}>
+                          <label className={styles.fieldLabel} htmlFor="field-new-payor-name">
+                            <span>
+                              New Payor Full Name<span className={styles.reqStar}>*</span>
+                            </span>
+                          </label>
+                          <input
+                            id="field-new-payor-name"
+                            type="text"
+                            className={`${styles.formControl} ${errors.payor ? styles.inputInvalid : ''}`}
+                            value={formState.payor}
+                            onChange={(e) => handleFieldChange('payor', e.target.value)}
+                            placeholder="e.g. Dela Cruz, Maria"
+                          />
+                          {errors.payor && <span className={styles.fieldError}>{errors.payor}</span>}
+                        </div>
+
+                        <div className={styles.formGroup}>
+                          <label className={styles.fieldLabel} htmlFor="field-relationship-new">
+                            <span>Relationship to Deceased</span>
+                          </label>
+                          <input
+                            id="field-relationship-new"
+                            type="text"
+                            className={styles.formControl}
+                            value={formState.relationship}
+                            onChange={(e) => handleFieldChange('relationship', e.target.value)}
+                            placeholder="e.g. Spouse, Child, Relative"
+                          />
+                        </div>
+                      </div>
+
+                      <div className={styles.formGrid2}>
+                        <div className={styles.formGroup}>
+                          <label className={styles.fieldLabel} htmlFor="field-payor-contact">
+                            <span>Contact Number</span>
+                          </label>
+                          <input
+                            id="field-payor-contact"
+                            type="tel"
+                            className={`${styles.formControl} ${errors.contact ? styles.inputInvalid : ''}`}
+                            value={formState.contact}
+                            onChange={(e) => handleFieldChange('contact', e.target.value)}
+                            placeholder="09XX XXX XXXX"
+                          />
+                          {errors.contact && (
+                            <span className={styles.fieldError}>{errors.contact}</span>
+                          )}
+                        </div>
+
+                        <div className={styles.formGroup}>
+                          <label className={styles.fieldLabel} htmlFor="field-payor-address">
+                            <span>Address</span>
+                          </label>
+                          <input
+                            id="field-payor-address"
+                            type="text"
+                            className={styles.formControl}
+                            value={formState.address}
+                            onChange={(e) => handleFieldChange('address', e.target.value)}
+                            placeholder="Barangay, Jasaan, Misamis Oriental"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Assessment & Payment Setup */}
+                  <div className={styles.subBlock}>
+                    <span className={styles.subBlockTitle}>Assessment &amp; Rental Fee Setup</span>
+                    <div className={styles.formGrid3}>
                       <div className={styles.formGroup}>
-                        <label className={styles.fieldLabel} htmlFor="field-payor-contact">
-                          <span>Contact Number</span>
+                        <label className={styles.fieldLabel} htmlFor="field-annual-rate">
+                          <span>Annual Rental Rate (₱/yr)</span>
                         </label>
                         <input
-                          id="field-payor-contact"
-                          type="tel"
-                          className={`${styles.formControl} ${errors.contact ? styles.inputInvalid : ''}`}
-                          value={formState.contact}
-                          onChange={(e) => handleFieldChange('contact', e.target.value)}
-                          placeholder="09XX XXX XXXX"
+                          id="field-annual-rate"
+                          type="number"
+                          min={0}
+                          step="1"
+                          className={`${styles.formControl} ${errors.annualRentalRate ? styles.inputInvalid : ''}`}
+                          value={formState.annualRentalRate}
+                          onChange={(e) => handleFieldChange('annualRentalRate', e.target.value)}
+                          placeholder="500"
                         />
-                        {errors.contact && (
-                          <span className={styles.fieldError}>{errors.contact}</span>
+                        {errors.annualRentalRate && (
+                          <span className={styles.fieldError}>{errors.annualRentalRate}</span>
                         )}
                       </div>
 
                       <div className={styles.formGroup}>
-                        <label className={styles.fieldLabel} htmlFor="field-payor-address">
-                          <span>Address</span>
+                        <label className={styles.fieldLabel} htmlFor="field-total-due">
+                          <span>Total Assessment Due (₱)</span>
                         </label>
                         <input
-                          id="field-payor-address"
-                          type="text"
-                          className={styles.formControl}
-                          value={formState.address}
-                          onChange={(e) => handleFieldChange('address', e.target.value)}
-                          placeholder="Barangay, Jasaan, Misamis Oriental"
+                          id="field-total-due"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          className={`${styles.formControl} ${errors.totalAmount ? styles.inputInvalid : ''}`}
+                          value={formState.totalAmount}
+                          onChange={(e) => handleFieldChange('totalAmount', e.target.value)}
+                          placeholder="550"
                         />
+                        {errors.totalAmount && (
+                          <span className={styles.fieldError}>{errors.totalAmount}</span>
+                        )}
+                      </div>
+
+                      <div className={styles.formGroup}>
+                        <label className={styles.fieldLabel} htmlFor="field-initial-paid">
+                          <span>{formState.id ? 'Recorded Paid Amount (₱)' : 'Initial Payment (₱)'}</span>
+                        </label>
+                        <input
+                          id="field-initial-paid"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          className={`${styles.formControl} ${errors.amountPaid ? styles.inputInvalid : ''}`}
+                          value={formState.amountPaid}
+                          onChange={(e) => handleFieldChange('amountPaid', e.target.value)}
+                          disabled={Boolean(formState.id)}
+                        />
+                        {errors.amountPaid && (
+                          <span className={styles.fieldError}>{errors.amountPaid}</span>
+                        )}
                       </div>
                     </div>
-                  </>
-                )}
+                    {formState.id && (
+                      <div className={styles.infoNotice}>
+                        Paid amounts are locked here to protect transaction integrity. Record new
+                        payments or adjustments in the <strong>Payment Records</strong> module.
+                      </div>
+                    )}
+                  </div>
 
-                {/* Assessment & Payment Setup */}
-                <div className={styles.subBlock}>
-                  <span className={styles.subBlockTitle}>Assessment &amp; Rental Fee Setup</span>
-                  <div className={styles.formGrid3}>
+                  {/* Notes / Remarks */}
+                  <div className={styles.subBlock}>
                     <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel} htmlFor="field-annual-rate">
-                        <span>Annual Rental Rate (₱/yr)</span>
+                      <label className={styles.fieldLabel} htmlFor="field-additional-info">
+                        <span>Burial Notes / Additional Information</span>
                       </label>
-                      <input
-                        id="field-annual-rate"
-                        type="number"
-                        min={0}
-                        step="1"
-                        className={`${styles.formControl} ${errors.annualRentalRate ? styles.inputInvalid : ''}`}
-                        value={formState.annualRentalRate}
-                        onChange={(e) => handleFieldChange('annualRentalRate', e.target.value)}
-                        placeholder="500"
+                      <textarea
+                        id="field-additional-info"
+                        rows={2}
+                        className={styles.formControl}
+                        value={formState.additionalInfo}
+                        onChange={(e) => handleFieldChange('additionalInfo', e.target.value)}
+                        placeholder="Optional plot landmarks, permit numbers, transfer notes, or burial remarks..."
                       />
-                      {errors.annualRentalRate && (
-                        <span className={styles.fieldError}>{errors.annualRentalRate}</span>
-                      )}
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel} htmlFor="field-total-due">
-                        <span>Total Assessment Due (₱)</span>
-                      </label>
-                      <input
-                        id="field-total-due"
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        className={`${styles.formControl} ${errors.totalAmount ? styles.inputInvalid : ''}`}
-                        value={formState.totalAmount}
-                        onChange={(e) => handleFieldChange('totalAmount', e.target.value)}
-                        placeholder="550"
-                      />
-                      {errors.totalAmount && (
-                        <span className={styles.fieldError}>{errors.totalAmount}</span>
-                      )}
-                    </div>
-
-                    <div className={styles.formGroup}>
-                      <label className={styles.fieldLabel} htmlFor="field-initial-paid">
-                        <span>{formState.id ? 'Recorded Paid Amount (₱)' : 'Initial Payment (₱)'}</span>
-                      </label>
-                      <input
-                        id="field-initial-paid"
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        className={`${styles.formControl} ${errors.amountPaid ? styles.inputInvalid : ''}`}
-                        value={formState.amountPaid}
-                        onChange={(e) => handleFieldChange('amountPaid', e.target.value)}
-                        disabled={Boolean(formState.id)}
-                      />
-                      {errors.amountPaid && (
-                        <span className={styles.fieldError}>{errors.amountPaid}</span>
-                      )}
                     </div>
                   </div>
-                  {formState.id && (
-                    <div className={styles.infoNotice}>
-                      Paid amounts are locked here to protect transaction integrity. Record new
-                      payments or adjustments in the <strong>Payment Records</strong> module.
-                    </div>
-                  )}
                 </div>
-
-                {/* Notes / Remarks */}
-                <div className={styles.subBlock}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.fieldLabel} htmlFor="field-additional-info">
-                      <span>Burial Notes / Additional Information</span>
-                    </label>
-                    <textarea
-                      id="field-additional-info"
-                      rows={2}
-                      className={styles.formControl}
-                      value={formState.additionalInfo}
-                      onChange={(e) => handleFieldChange('additionalInfo', e.target.value)}
-                      placeholder="Optional plot landmarks, permit numbers, transfer notes, or burial remarks..."
-                    />
-                  </div>
-                </div>
-              </div>
               )}
             </div>
 
@@ -3020,12 +3047,12 @@ export default function DeceasedInformationPage() {
         const q = editPickerQuery.trim().toLowerCase();
         const matches = q
           ? inventory.filter(
-              (r) =>
-                r.deceased.toLowerCase().includes(q) ||
-                r.ref.toLowerCase().includes(q) ||
-                r.graveLocation.toLowerCase().includes(q) ||
-                r.payor.toLowerCase().includes(q)
-            )
+            (r) =>
+              r.deceased.toLowerCase().includes(q) ||
+              r.ref.toLowerCase().includes(q) ||
+              r.graveLocation.toLowerCase().includes(q) ||
+              r.payor.toLowerCase().includes(q)
+          )
           : inventory;
         const visibleMatches = matches.slice(0, 10);
 

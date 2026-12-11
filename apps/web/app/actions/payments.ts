@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '../../lib/auth';
 import { calculateFinancialStatus, normalizePersonName } from '../../lib/records-normalizer';
 import { buildDeceasedRentalTimeline } from '../../lib/rental-timeline';
+import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 
 async function generatePaymentRefNo(txClient: any = prisma) {
   const date = new Date();
@@ -30,41 +31,104 @@ export async function getPaymentRecords() {
   try {
     await requireAdmin();
 
-    const records = await prisma.paymentRecord.findMany({
-      where: { NOT: { isArchived: true } },
-      include: {
-        deceasedRecord: {
-          include: { payor: true },
-        },
-        payor: true,
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const projected = await getOrSetServerCache(
+      'payments:active:list',
+      30_000,
+      ['payments', 'deceased', 'payors'],
+      async () => {
+        const records = await prisma.paymentRecord.findMany({
+          where: {
+            NOT: { isArchived: true },
+            isPlaceholder: false,
+            PAID: { gt: 0 },
+          },
+          select: {
+            id: true,
+            REF_NO: true,
+            OR_NO: true,
+            PAYORS_NAME: true,
+            CONTACT_NO: true,
+            NAME_OF_DECEASED: true,
+            ADDRESS: true,
+            DATE_OF_BIRTH: true,
+            DATE_OF_DEATH: true,
+            YEAR: true,
+            yearCoveredStart: true,
+            yearCoveredEnd: true,
+            TOTAL_DUE: true,
+            PAID: true,
+            BALANCE: true,
+            STATUS: true,
+            REMARKS: true,
+            DATE_PAID: true,
+            METHOD: true,
+            DUE_DATE: true,
+            deceasedRecordId: true,
+            payorId: true,
+            graveLocation: true,
+            sectionBlock: true,
+            lotNumber: true,
+            relationship: true,
+            paymentType: true,
+            isPlaceholder: true,
+            reviewNotes: true,
+            createdAt: true,
+            deceasedRecord: {
+              select: {
+                REF_NO: true,
+                NAME_OF_DECEASED: true,
+                PAYORS_NAME: true,
+                CONTACT_NO: true,
+                ADDRESS: true,
+                DATE_OF_BIRTH: true,
+                DATE_OF_DEATH: true,
+                graveLocation: true,
+                sectionBlock: true,
+                lotNumber: true,
+                graveStatus: true,
+                burialDate: true,
+                ageAtDeath: true,
+                gender: true,
+                relationship: true,
+                isArchived: true,
+                payor: {
+                  select: { id: true, name: true, contactNo: true, address: true },
+                },
+              },
+            },
+            payor: {
+              select: { id: true, name: true, contactNo: true, address: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
 
-    // Project canonical fields from linked DeceasedRecord / Payor so any edit reflects immediately
-    const projected = records.map((r) => {
-      const dec = r.deceasedRecord;
-      const resolvedPayor = r.payor || dec?.payor || null;
-      return {
-        ...r,
-        deceasedRef: dec?.REF_NO || null,
-        NAME_OF_DECEASED: dec?.NAME_OF_DECEASED || r.NAME_OF_DECEASED,
-        PAYORS_NAME: resolvedPayor?.name || dec?.PAYORS_NAME || r.PAYORS_NAME,
-        CONTACT_NO: resolvedPayor?.contactNo || dec?.CONTACT_NO || r.CONTACT_NO,
-        ADDRESS: resolvedPayor?.address || dec?.ADDRESS || r.ADDRESS,
-        DATE_OF_BIRTH: dec?.DATE_OF_BIRTH || r.DATE_OF_BIRTH,
-        DATE_OF_DEATH: dec?.DATE_OF_DEATH || r.DATE_OF_DEATH,
-        graveLocation: dec?.graveLocation || r.graveLocation,
-        sectionBlock: dec?.sectionBlock || r.sectionBlock,
-        lotNumber: dec?.lotNumber || r.lotNumber,
-        graveStatus: dec?.graveStatus || 'Occupied',
-        burialDate: dec?.burialDate || null,
-        ageAtDeath: dec?.ageAtDeath || null,
-        gender: dec?.gender || null,
-        relationship: dec?.relationship || r.relationship,
-        deceasedArchived: dec?.isArchived || false,
-      };
-    });
+        // Project canonical fields from linked DeceasedRecord / Payor so any edit reflects immediately
+        return records.map((r) => {
+          const dec = r.deceasedRecord;
+          const resolvedPayor = r.payor || dec?.payor || null;
+          return {
+            ...r,
+            deceasedRef: dec?.REF_NO || null,
+            NAME_OF_DECEASED: dec?.NAME_OF_DECEASED || r.NAME_OF_DECEASED,
+            PAYORS_NAME: resolvedPayor?.name || dec?.PAYORS_NAME || r.PAYORS_NAME,
+            CONTACT_NO: resolvedPayor?.contactNo || dec?.CONTACT_NO || r.CONTACT_NO,
+            ADDRESS: resolvedPayor?.address || dec?.ADDRESS || r.ADDRESS,
+            DATE_OF_BIRTH: dec?.DATE_OF_BIRTH || r.DATE_OF_BIRTH,
+            DATE_OF_DEATH: dec?.DATE_OF_DEATH || r.DATE_OF_DEATH,
+            graveLocation: dec?.graveLocation || r.graveLocation,
+            sectionBlock: dec?.sectionBlock || r.sectionBlock,
+            lotNumber: dec?.lotNumber || r.lotNumber,
+            graveStatus: dec?.graveStatus || 'Occupied',
+            burialDate: dec?.burialDate || null,
+            ageAtDeath: dec?.ageAtDeath || null,
+            gender: dec?.gender || null,
+            relationship: dec?.relationship || r.relationship,
+            deceasedArchived: dec?.isArchived || false,
+          };
+        });
+      }
+    );
 
     return { success: true, records: projected };
   } catch (error: any) {
@@ -294,6 +358,7 @@ export async function addPaymentRecord(data: {
       }
     }
 
+    invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/cemetery-overview');
@@ -367,6 +432,7 @@ export async function updatePaymentRecord(
       return updated;
     });
 
+    invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/cemetery-overview');
@@ -400,6 +466,7 @@ export async function archivePaymentRecord(id: string, reason?: string) {
       }
     });
 
+    invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/cemetery-overview');
@@ -425,6 +492,7 @@ export async function deletePaymentRecord(id: string) {
       }
     });
 
+    invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
     return { success: true };

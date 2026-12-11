@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getFeedback, saveFeedback, deleteFeedback } from '../../actions/feedback';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   try {
     const result = await getFeedback();
-    return NextResponse.json(result);
+    return NextResponse.json(result, {
+      headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+    });
   } catch (error: any) {
     console.error('API Error fetching feedback:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

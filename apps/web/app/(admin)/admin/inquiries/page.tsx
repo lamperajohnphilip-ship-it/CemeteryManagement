@@ -15,7 +15,13 @@ import {
   retryInquiryApprovalSms,
   refreshInquirySmsStatuses,
 } from '../../../actions/inquiry';
-import { getDeceasedRecords } from '../../../actions/deceased';
+import { getDeceasedOptionsForSelect } from '../../../actions/deceased';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 import {
   buildInquiryStatusSms,
   calculateSmsSegments,
@@ -140,12 +146,14 @@ function isImageDoc(url?: string, mime?: string): boolean {
 }
 
 export default function InquiriesPage() {
-  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const cachedInquiries = getAdminClientCache<Inquiry[]>('inquiries:list', 45_000);
+  const [inquiries, setInquiries] = useState<Inquiry[]>(cachedInquiries?.data ?? []);
   const [deceasedOptions, setDeceasedOptions] = useState<Array<{ id: string; name: string; plot: string }>>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!cachedInquiries);
 
   // Filters & Pagination
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 180);
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'completed' | 'rejected' | 'inprogress'>('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [docFilter, setDocFilter] = useState('all');
@@ -248,10 +256,11 @@ export default function InquiriesPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadInquiries = async () => {
-    setIsLoading(true);
+  // Lazy-load lightweight deceased options ONLY when the New Inquiry modal opens
+  const loadDeceasedOptionsIfNeeded = async () => {
+    if (deceasedOptions.length > 0) return;
     try {
-      const [res, decRes] = await Promise.all([getInquiries(), getDeceasedRecords()]);
+      const decRes = await getDeceasedOptionsForSelect();
       if (decRes.success && decRes.records) {
         setDeceasedOptions(
           decRes.records.map((d: any) => ({
@@ -261,6 +270,27 @@ export default function InquiriesPage() {
           }))
         );
       }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const loadInquiries = async (force = false) => {
+    const cached = !force ? getAdminClientCache<Inquiry[]>('inquiries:list', 45_000) : null;
+    if (cached) {
+      setInquiries(cached.data);
+      setIsLoading(false);
+      if (!cached.isStale) return;
+    } else if (inquiries.length === 0) {
+      setIsLoading(true);
+    }
+
+    if (force) {
+      invalidateAdminClientCache('inquiries:list', 'overview:*', 'sms:*');
+    }
+
+    try {
+      const res = await getInquiries();
 
       if (res.success && res.records) {
         const mapped: Inquiry[] = res.records.map((r: any) => ({
@@ -321,6 +351,7 @@ export default function InquiriesPage() {
             : [],
         }));
         setInquiries(mapped);
+        setAdminClientCache('inquiries:list', mapped);
       } else if (res.message) {
         showToast(res.message, 'warning');
       }
@@ -358,7 +389,7 @@ export default function InquiriesPage() {
 
   // Filtering
   const filteredInquiries = useMemo(() => {
-    const q = searchTerm.toLowerCase().trim();
+    const q = debouncedSearchTerm.toLowerCase().trim();
     return inquiries.filter((a) => {
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (typeFilter !== 'all' && a.reason !== typeFilter) return false;
@@ -383,11 +414,11 @@ export default function InquiriesPage() {
       }
       return true;
     });
-  }, [inquiries, statusFilter, typeFilter, docFilter, searchTerm]);
+  }, [inquiries, statusFilter, typeFilter, docFilter, debouncedSearchTerm]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, typeFilter, docFilter]);
+  }, [debouncedSearchTerm, statusFilter, typeFilter, docFilter]);
 
   const hasActiveFilters =
     searchTerm.trim() !== '' ||
@@ -595,7 +626,7 @@ export default function InquiriesPage() {
         allowDuplicate,
       });
 
-      await loadInquiries();
+      await loadInquiries(true);
 
       if (res.success) {
         const statusInfo = getSmsDeliveryStatusInfo(res.status);
@@ -624,14 +655,23 @@ export default function InquiriesPage() {
           ...prev,
           sending: false,
           feedback: {
-            type: res.duplicatePrevented || res.unconfigured || res.disabled ? 'warning' : 'error',
+            type:
+              res.duplicatePrevented ||
+              res.unconfigured ||
+              res.disabled ||
+              res.insufficientCredits ||
+              res.skipped
+                ? 'warning'
+                : 'error',
             title: res.duplicatePrevented
               ? 'Duplicate SMS Prevented'
               : res.unconfigured
                 ? 'SMS Gateway Not Configured'
                 : res.disabled
-                  ? 'SMS Disabled in Settings'
-                  : 'SMS Sending Failed',
+                  ? 'SMS Sending Disabled'
+                  : res.insufficientCredits
+                    ? 'Insufficient Semaphore Credits'
+                    : 'SMS Sending Failed',
             detail: res.error || 'Semaphore rejected or failed to accept this SMS.',
             status: res.status || 'Failed',
             messageId: res.messageId || null,
@@ -656,7 +696,7 @@ export default function InquiriesPage() {
     setProcessingId(id);
     try {
       const res: any = await retryInquiryApprovalSms(id);
-      await loadInquiries();
+      await loadInquiries(true);
       if (res.success) {
         const st = getSmsDeliveryStatusInfo(res.status);
         showToast(
@@ -690,7 +730,7 @@ export default function InquiriesPage() {
     try {
       const res: any = await acceptInquiry(id);
       if (res.success) {
-        await loadInquiries();
+        await loadInquiries(true);
         const parts: string[] = [`Inquiry ${target.ref} approved.`];
         if (res.emailSent) parts.push(`Email sent to ${target.email}.`);
         else if (res.emailError) parts.push(`Email failed: ${res.emailError}`);
@@ -705,6 +745,10 @@ export default function InquiriesPage() {
             if (res.smsStatus === 'Pending' || res.smsStatus === 'Queued') {
               setTimeout(() => handleRefreshInquirySms(id, true), 3500);
             }
+          } else if (res.smsDisabled) {
+            parts.push('Approval SMS skipped (SMS sending is disabled).');
+          } else if (res.smsInsufficientCredits) {
+            parts.push('Approval SMS skipped (insufficient Semaphore credits).');
           } else {
             parts.push(`Approval SMS NOT SENT: ${res.smsError || 'Provider rejected SMS.'}`);
           }
@@ -736,7 +780,7 @@ export default function InquiriesPage() {
       const res: any = await rejectInquiry(rejectModal.id, rejectModal.reason);
       if (res.success) {
         setRejectModal({ open: false, id: null, reason: '' });
-        await loadInquiries();
+        await loadInquiries(true);
         const parts: string[] = [`Inquiry ${target.ref} rejected.`];
         if (res.emailSent) parts.push(`Email sent to ${target.email}.`);
         else if (res.emailError) parts.push(`Email failed: ${res.emailError}`);
@@ -748,6 +792,10 @@ export default function InquiriesPage() {
             if (res.smsStatus === 'Pending' || res.smsStatus === 'Queued') {
               setTimeout(() => handleRefreshInquirySms(target.id, true), 3500);
             }
+          } else if (res.smsDisabled) {
+            parts.push('SMS skipped (SMS sending is disabled).');
+          } else if (res.smsInsufficientCredits) {
+            parts.push('SMS skipped (insufficient Semaphore credits).');
           } else {
             parts.push(`SMS NOT SENT: ${res.smsError || 'Provider rejected SMS.'}`);
           }
@@ -777,7 +825,7 @@ export default function InquiriesPage() {
     try {
       const res = await updateInquiryStatus(id, 'Completed');
       if (res.success) {
-        await loadInquiries();
+        await loadInquiries(true);
         showToast(`Inquiry ${target.ref} marked as Completed.`);
       } else {
         showToast(res.message || 'Failed to update status.', 'warning');
@@ -798,7 +846,7 @@ export default function InquiriesPage() {
       const res: any = await updateInquiryStatus(statusModal.id, statusModal.selected);
       if (res.success) {
         setStatusModal({ open: false, id: null, selected: 'pending' });
-        await loadInquiries();
+        await loadInquiries(true);
         const smsFailed = Boolean(res.smsError);
         const emailFailed = Boolean(res.emailError);
         showToast(
@@ -826,7 +874,7 @@ export default function InquiriesPage() {
     try {
       const res = await verifyDocument(id, status, notes);
       if (res.success) {
-        await loadInquiries();
+        await loadInquiries(true);
         showToast(`Death Certificate status updated to "${status}".`);
       } else {
         showToast(res.message || 'Failed to update requirement status.', 'warning');
@@ -843,7 +891,7 @@ export default function InquiriesPage() {
     try {
       const res = await resendInquiryEmail(id, type);
       showToast(res.message || 'Email processed.', res.success ? 'success' : 'warning');
-      if (res.success) await loadInquiries();
+      if (res.success) await loadInquiries(true);
     } catch (e: any) {
       showToast(e?.message || 'Failed to resend email.', 'warning');
     } finally {
@@ -913,6 +961,7 @@ export default function InquiriesPage() {
     setNewFormErrors({});
     setNewFormErrorBanner('');
     setShowNewModal(true);
+    loadDeceasedOptionsIfNeeded();
   };
 
   const handleCreateAdminInquiry = async () => {
@@ -961,7 +1010,7 @@ export default function InquiriesPage() {
       }
 
       setShowNewModal(false);
-      await loadInquiries();
+      await loadInquiries(true);
       showToast(res.message || 'Inquiry logged successfully.');
     } catch (e: any) {
       setNewFormErrorBanner(e?.message || 'Unexpected error creating inquiry.');
@@ -1071,7 +1120,7 @@ export default function InquiriesPage() {
           <button type="button" className={styles.btnGhost} onClick={exportCSV}>
             Export CSV
           </button>
-          <button type="button" className={styles.btnOutline} onClick={loadInquiries}>
+          <button type="button" className={styles.btnOutline} onClick={() => loadInquiries(true)}>
             Refresh
           </button>
           <button type="button" className={styles.btnGold} onClick={openNewInquiryModal}>

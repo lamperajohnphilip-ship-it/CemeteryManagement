@@ -12,6 +12,7 @@ import {
   parseSafeDate,
 } from '../../lib/records-normalizer';
 import { normalizeCauseOfDeath } from '../../lib/mortality-analytics';
+import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 
 // Generate unique Deceased ID (REF_NO)
 async function generateUniqueDeceasedId(txClient: any = prisma) {
@@ -371,6 +372,7 @@ export async function addDeceasedRecord(data: AddDeceasedInput) {
       }
     }
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/payors');
@@ -386,40 +388,155 @@ export async function addDeceasedRecord(data: AddDeceasedInput) {
 
 export async function getDeceasedRecords() {
   try {
-    const records = await prisma.deceasedRecord.findMany({
-      where: { NOT: { isArchived: true } },
-      include: {
-        payor: true,
-        payments: {
+    const records = await getOrSetServerCache(
+      'deceased:active:list',
+      30_000,
+      ['deceased', 'payments', 'payors'],
+      () =>
+        prisma.deceasedRecord.findMany({
           where: { NOT: { isArchived: true } },
+          select: {
+            id: true,
+            REF_NO: true,
+            PAYORS_NAME: true,
+            CONTACT_NO: true,
+            NAME_OF_DECEASED: true,
+            ADDRESS: true,
+            DATE_OF_BIRTH: true,
+            DATE_OF_DEATH: true,
+            YEAR: true,
+            TOTAL_DUE: true,
+            PAID: true,
+            BALANCE: true,
+            STATUS: true,
+            REMARKS: true,
+            gender: true,
+            ageAtDeath: true,
+            burialDate: true,
+            sectionBlock: true,
+            lotNumber: true,
+            graveLocation: true,
+            graveStatus: true,
+            civilStatus: true,
+            nationality: true,
+            causeOfDeath: true,
+            additionalInfo: true,
+            needsReview: true,
+            reviewFlags: true,
+            dataVerified: true,
+            payorId: true,
+            relationship: true,
+            annualRentalRate: true,
+            lastPaymentYear: true,
+            lastPaymentDate: true,
+            createdAt: true,
+            payor: {
+              select: { id: true, name: true, contactNo: true, address: true },
+            },
+            payments: {
+              where: { NOT: { isArchived: true } },
+              select: {
+                id: true,
+                REF_NO: true,
+                DATE_PAID: true,
+                PAID: true,
+                OR_NO: true,
+                METHOD: true,
+                REMARKS: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            },
+            _count: {
+              select: { smsNotifications: true },
+            },
+          },
           orderBy: { createdAt: 'desc' },
-        },
-        _count: {
-          select: { smsNotifications: true },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    const causeRows = await prisma.$queryRaw<Array<{ id: string; causeOfDeath: string | null }>>`
-      SELECT id, "causeOfDeath" FROM deceased_records WHERE "isArchived" IS NOT TRUE
-    `;
-    const causeMap = new Map(causeRows.map((c) => [c.id, c.causeOfDeath ?? null]));
-    const enriched = records.map((r) => ({ ...r, causeOfDeath: causeMap.get(r.id) ?? null }));
-    return { success: true, records: enriched };
+        })
+    );
+    return { success: true, records };
   } catch (error: any) {
     console.error('Error fetching deceased records:', error);
     return { success: false, error: error.message };
   }
 }
 
+/**
+ * Lightweight projection of active deceased records for dropdown pickers & modals
+ * (Payment Records, Inquiries). Avoids joining payments or SMS counts.
+ */
+export async function getDeceasedOptionsForSelect() {
+  try {
+    await requireAdmin();
+    const records = await getOrSetServerCache(
+      'deceased:options:select',
+      30_000,
+      ['deceased', 'payors'],
+      () =>
+        prisma.deceasedRecord.findMany({
+          where: { NOT: { isArchived: true } },
+          select: {
+            id: true,
+            REF_NO: true,
+            NAME_OF_DECEASED: true,
+            DATE_OF_BIRTH: true,
+            DATE_OF_DEATH: true,
+            burialDate: true,
+            sectionBlock: true,
+            lotNumber: true,
+            graveLocation: true,
+            graveStatus: true,
+            payorId: true,
+            PAYORS_NAME: true,
+            CONTACT_NO: true,
+            ADDRESS: true,
+            annualRentalRate: true,
+            payor: {
+              select: { id: true, name: true, contactNo: true, address: true },
+            },
+          },
+          orderBy: { NAME_OF_DECEASED: 'asc' },
+        })
+    );
+    return { success: true, records };
+  } catch (error: any) {
+    console.error('Error fetching deceased options:', error);
+    return { success: false, records: [], error: error.message };
+  }
+}
+
 export async function getArchivedRecords() {
   try {
     await requireAdmin();
-    const records = await prisma.deceasedRecord.findMany({
-      where: { isArchived: true },
-      include: { payor: true },
-      orderBy: { archivedAt: 'desc' },
-    });
+    const records = await getOrSetServerCache(
+      'deceased:archived:list',
+      30_000,
+      ['deceased'],
+      () =>
+        prisma.deceasedRecord.findMany({
+          where: { isArchived: true },
+          select: {
+            id: true,
+            REF_NO: true,
+            PAYORS_NAME: true,
+            CONTACT_NO: true,
+            NAME_OF_DECEASED: true,
+            ADDRESS: true,
+            DATE_OF_BIRTH: true,
+            DATE_OF_DEATH: true,
+            graveLocation: true,
+            TOTAL_DUE: true,
+            PAID: true,
+            BALANCE: true,
+            STATUS: true,
+            REMARKS: true,
+            archivedAt: true,
+            archiveReason: true,
+            payor: { select: { id: true, name: true } },
+          },
+          orderBy: { archivedAt: 'desc' },
+        })
+    );
     return { success: true, records };
   } catch (error: any) {
     console.error('Error fetching archived records:', error);
@@ -659,6 +776,7 @@ export async function updateDeceasedRecord(
       return updated;
     });
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/payors');
@@ -686,6 +804,7 @@ export async function markDeceasedRecordVerified(id: string) {
         reviewFlags: [],
       },
     });
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/sms');
@@ -799,6 +918,7 @@ export async function runDataIntegrityAudit() {
       syncedLinks += syncRes.count;
     }
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/cemetery-overview');
@@ -884,18 +1004,24 @@ export async function bulkImportDeceasedRecords(rows: Array<Record<string, any>>
  */
 export async function getExistingPayorsForSelect() {
   try {
-    const payors = await prisma.payor.findMany({
-      select: {
-        id: true,
-        name: true,
-        contactNo: true,
-        address: true,
-        _count: {
-          select: { deceasedRecords: { where: { NOT: { isArchived: true } } } },
-        },
-      },
-      orderBy: { name: 'asc' },
-    });
+    const payors = await getOrSetServerCache(
+      'payors:options:select',
+      30_000,
+      ['payors', 'deceased'],
+      () =>
+        prisma.payor.findMany({
+          select: {
+            id: true,
+            name: true,
+            contactNo: true,
+            address: true,
+            _count: {
+              select: { deceasedRecords: { where: { NOT: { isArchived: true } } } },
+            },
+          },
+          orderBy: { name: 'asc' },
+        })
+    );
 
     return {
       success: true,
@@ -926,6 +1052,7 @@ export async function archiveDeceasedRecord(id: string, reason?: string) {
       },
     });
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/archive');
     revalidatePath('/admin/payment-records');
@@ -952,6 +1079,7 @@ export async function unarchiveDeceasedRecord(id: string) {
       },
     });
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/archive');
     revalidatePath('/admin/payment-records');
@@ -973,6 +1101,7 @@ export async function deleteDeceasedRecord(id: string) {
       where: { id },
     });
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/archive');
     revalidatePath('/admin/payment-records');
@@ -991,6 +1120,7 @@ export async function deleteMultipleDeceasedRecords(ids: string[]) {
       where: { id: { in: ids } },
     });
 
+    invalidateServerCache('deceased', 'overview', 'payments', 'payors', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/archive');
     revalidatePath('/admin/payment-records');

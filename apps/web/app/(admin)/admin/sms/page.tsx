@@ -19,13 +19,24 @@ import {
   normalizePhilippineNumber,
   isValidPhilippineNumber,
   calculateSmsSegments,
+  classifySmsCreditBalance,
   getSmsDeliveryStatusInfo,
   buildRentalReminderSms,
   buildCombinedRentalReminderSms,
   buildPaymentConfirmationSms,
   buildInquiryStatusSms,
   buildGeneralApprovedSms,
+  DEFAULT_SMS_LOW_CREDIT_THRESHOLD,
+  SMS_STATUS_SKIPPED_DISABLED,
+  SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+  type SmsCreditLevel,
 } from '../../../../lib/sms-utils';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 
 type ActiveView = 'payors' | 'compose' | 'history';
 type FilterMode = 'all' | 'paid' | 'partial' | 'unpaid' | 'sms_sent' | 'sms_not_sent';
@@ -87,36 +98,138 @@ function fmtDateTime(iso: string | Date | null | undefined) {
   }
 }
 
+function fmtDateTimeWithSeconds(iso: string | Date | null | undefined) {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString('en-PH', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return '—';
+  }
+}
+
+function fmtSmsTypeLabel(type?: string | null) {
+  if (!type) return 'Custom';
+  switch (type.toUpperCase()) {
+    case 'PAYMENT_REMINDER':
+      return 'Rental Reminder';
+    case 'PAYMENT_RECEIVED':
+      return 'Payment Confirmation';
+    case 'INQUIRY_APPROVED':
+      return 'Inquiry Approved';
+    case 'INQUIRY_REJECTED':
+      return 'Inquiry Rejected';
+    case 'INQUIRY_UPDATE':
+      return 'Inquiry Update';
+    case 'GENERAL_APPROVED':
+      return 'General Approved';
+    case 'BURIAL_RECORDED':
+      return 'Burial Recorded';
+    case 'BULK':
+      return 'Bulk SMS';
+    default:
+      return type.replace(/_/g, ' ');
+  }
+}
+
 export default function SMSNotificationsPage() {
   const [activeView, setActiveView] = useState<ActiveView>('payors');
 
-  // Connected Database Records
-  const [payorRows, setPayorRows] = useState<SmsPayorTableRow[]>([]);
-  const [inquiryContexts, setInquiryContexts] = useState<SmsInquiryContext[]>([]);
-  const [unassignedCount, setUnassignedCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  // Connected Database Records (with instant client SWR cache)
+  const cachedSmsTable = getAdminClientCache<{
+    payorRows: SmsPayorTableRow[];
+    inquiryContexts: SmsInquiryContext[];
+    unassignedDeceasedCount: number;
+  }>('sms:payors', 45_000);
+  const [payorRows, setPayorRows] = useState<SmsPayorTableRow[]>(cachedSmsTable?.data.payorRows ?? []);
+  const [inquiryContexts, setInquiryContexts] = useState<SmsInquiryContext[]>(
+    cachedSmsTable?.data.inquiryContexts ?? []
+  );
+  const [unassignedCount, setUnassignedCount] = useState(
+    cachedSmsTable?.data.unassignedDeceasedCount ?? 0
+  );
+  const [loading, setLoading] = useState(!cachedSmsTable);
 
-  // Stats & Gateway
-  const [stats, setStats] = useState({
-    total: 0,
-    delivered: 0,
-    queued: 0,
-    failed: 0,
-    todayCount: 0,
+  // Stats & Global SMS Control + Semaphore Credit Balance
+  const cachedStats = getAdminClientCache<{
+    total: number;
+    delivered: number;
+    queued: number;
+    failed: number;
+    skippedDisabled: number;
+    skippedInsufficient: number;
+    skipped: number;
+    todayCount: number;
+  }>('sms:stats', 45_000);
+  const [stats, setStats] = useState(
+    cachedStats?.data ?? {
+      total: 0,
+      delivered: 0,
+      queued: 0,
+      failed: 0,
+      skippedDisabled: 0,
+      skippedInsufficient: 0,
+      skipped: 0,
+      todayCount: 0,
+    }
+  );
+
+  const [smsConfig, setSmsConfig] = useState<{
+    loading: boolean;
+    saving: boolean;
+    smsEnabled: boolean;
+    lowCreditThreshold: number;
+    updatedAt: string | null;
+    error?: string | null;
+  }>({
+    loading: true,
+    saving: false,
+    smsEnabled: true,
+    lowCreditThreshold: DEFAULT_SMS_LOW_CREDIT_THRESHOLD,
+    updatedAt: null,
+    error: null,
   });
 
-  const [gatewayStatus, setGatewayStatus] = useState<{
+  const [thresholdDraft, setThresholdDraft] = useState<string>(
+    String(DEFAULT_SMS_LOW_CREDIT_THRESHOLD)
+  );
+  const [savingThreshold, setSavingThreshold] = useState(false);
+  const [toggleConfirmTarget, setToggleConfirmTarget] = useState<boolean | null>(null);
+
+  const [creditInfo, setCreditInfo] = useState<{
     loading: boolean;
     configured: boolean;
-    status?: string;
-    creditBalance?: number;
+    creditBalance: number | null;
+    creditLevel: SmsCreditLevel;
+    creditLabel: string;
+    creditDescription: string;
+    accountName?: string | null;
+    accountStatus?: string | null;
     senderName?: string;
-    senderNameWarning?: string;
-    error?: string;
-  }>({ loading: false, configured: true });
+    senderNameWarning?: string | null;
+    retrievedAt: string | null;
+    error?: string | null;
+  }>({
+    loading: true,
+    configured: true,
+    creditBalance: null,
+    creditLevel: 'unavailable',
+    creditLabel: 'Checking…',
+    creditDescription: 'Retrieving live account balance from Semaphore…',
+    retrievedAt: null,
+    error: null,
+  });
 
   // Payor Table Controls
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 180);
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [sortField, setSortField] = useState<SortField>('payorName');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -135,6 +248,7 @@ export default function SMSNotificationsPage() {
   // ── Manual / Connected SMS Form State ──
   const [composeMode, setComposeMode] = useState<ComposeMode>('payor');
   const [payorPickerSearch, setPayorPickerSearch] = useState('');
+  const debouncedPayorPickerSearch = useDebouncedValue(payorPickerSearch, 150);
   const [selectedPayorId, setSelectedPayorId] = useState<string>('');
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>('combined');
   const [selectedInquiryId, setSelectedInquiryId] = useState<string>('');
@@ -186,52 +300,279 @@ export default function SMSNotificationsPage() {
   }, [activeView, historyPage, historyStatusFilter, historyTypeFilter]);
 
   const loadInitialData = async () => {
-    await Promise.all([fetchPayorTable(), fetchStats(), checkGateway()]);
+    await Promise.all([
+      fetchSmsConfig(),
+      fetchCreditBalance(),
+      fetchPayorTable(),
+      fetchStats(),
+    ]);
   };
 
-  const fetchStats = async () => {
+  const fetchStats = async (force = false) => {
+    const cached = !force ? getAdminClientCache<typeof stats>('sms:stats', 45_000) : null;
+    if (cached && !cached.isStale) {
+      setStats(cached.data);
+      return;
+    }
     const res = await getSmsStats();
-    if (res.success && res.stats) setStats(res.stats);
+    if (res.success && res.stats) {
+      const nextStats = {
+        total: res.stats.total,
+        delivered: res.stats.delivered,
+        queued: res.stats.queued,
+        failed: res.stats.failed,
+        skippedDisabled: (res.stats as any).skippedDisabled ?? 0,
+        skippedInsufficient: (res.stats as any).skippedInsufficient ?? 0,
+        skipped: (res.stats as any).skipped ?? 0,
+        todayCount: res.stats.todayCount,
+      };
+      setStats(nextStats);
+      setAdminClientCache('sms:stats', nextStats);
+    }
   };
 
-  const checkGateway = async () => {
-    setGatewayStatus((prev) => ({ ...prev, loading: true }));
+  const fetchSmsConfig = async () => {
+    setSmsConfig((prev) => ({ ...prev, loading: true, error: null }));
     try {
-      const res = await fetch('/api/admin/sms/test');
+      const res = await fetch('/api/admin/sms/config', { cache: 'no-store' });
       const data = await res.json();
-      if (data.success && data.account) {
-        setGatewayStatus({
+      if (res.ok && data.success && data.config) {
+        setSmsConfig({
+          loading: false,
+          saving: false,
+          smsEnabled: Boolean(data.config.smsEnabled),
+          lowCreditThreshold: Number(data.config.lowCreditThreshold) || DEFAULT_SMS_LOW_CREDIT_THRESHOLD,
+          updatedAt: data.config.updatedAt || null,
+          error: null,
+        });
+        setThresholdDraft(
+          String(Number(data.config.lowCreditThreshold) || DEFAULT_SMS_LOW_CREDIT_THRESHOLD)
+        );
+      } else {
+        setSmsConfig((prev) => ({
+          ...prev,
+          loading: false,
+          error: data.error || 'Could not load SMS configuration.',
+        }));
+      }
+    } catch (e: any) {
+      setSmsConfig((prev) => ({
+        ...prev,
+        loading: false,
+        error: e?.message || 'Unable to load SMS configuration.',
+      }));
+    }
+  };
+
+  const fetchCreditBalance = async () => {
+    setCreditInfo((prev) => ({ ...prev, loading: true }));
+    try {
+      const res = await fetch('/api/admin/sms/balance', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data.success && typeof data.creditBalance === 'number') {
+        const threshold = Number(data.lowCreditThreshold) || smsConfig.lowCreditThreshold;
+        const classified =
+          data.creditStatus || classifySmsCreditBalance(data.creditBalance, threshold);
+        setCreditInfo({
           loading: false,
           configured: true,
-          status: data.account.status,
-          creditBalance: data.account.credit_balance,
-          senderName: data.senderName,
-          senderNameWarning: data.senderNameWarning || undefined,
+          creditBalance: data.creditBalance,
+          creditLevel: classified.level,
+          creditLabel: classified.label,
+          creditDescription: classified.description,
+          accountName: data.accountName || null,
+          accountStatus: data.accountStatus || null,
+          senderName: data.senderName || undefined,
+          senderNameWarning: data.senderNameWarning || null,
+          retrievedAt: data.retrievedAt || new Date().toISOString(),
+          error: null,
         });
       } else {
-        setGatewayStatus({
+        // Never keep an outdated balance displayed as if it were current
+        setCreditInfo({
           loading: false,
-          configured: data.configured ?? false,
-          error: data.message || data.error || 'Gateway check unavailable',
+          configured: data.configured ?? true,
+          creditBalance: null,
+          creditLevel: 'unavailable',
+          creditLabel: data.configured === false ? 'Not Configured' : 'Unavailable',
+          creditDescription:
+            data.error || 'Could not retrieve live credit balance from Semaphore.',
+          accountName: null,
+          accountStatus: null,
+          senderName: undefined,
+          senderNameWarning: null,
+          retrievedAt: null,
+          error: data.error || 'Unable to retrieve Semaphore credit balance.',
         });
       }
     } catch (e: any) {
-      setGatewayStatus({
+      setCreditInfo({
         loading: false,
         configured: true,
-        error: e?.message || 'Unable to verify gateway',
+        creditBalance: null,
+        creditLevel: 'unavailable',
+        creditLabel: 'Unavailable',
+        creditDescription: e?.message || 'Network error while checking Semaphore balance.',
+        accountName: null,
+        accountStatus: null,
+        senderName: undefined,
+        senderNameWarning: null,
+        retrievedAt: null,
+        error: e?.message || 'Network error reaching Semaphore API.',
       });
     }
   };
 
-  const fetchPayorTable = async () => {
-    setLoading(true);
+  const handleConfirmToggleSms = async () => {
+    if (toggleConfirmTarget === null || smsConfig.saving) return;
+    const nextEnabled = toggleConfirmTarget;
+    setSmsConfig((prev) => ({ ...prev, saving: true, error: null }));
+
+    try {
+      const res = await fetch('/api/admin/sms/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ smsEnabled: nextEnabled }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.config) {
+        setSmsConfig({
+          loading: false,
+          saving: false,
+          smsEnabled: Boolean(data.config.smsEnabled),
+          lowCreditThreshold:
+            Number(data.config.lowCreditThreshold) || smsConfig.lowCreditThreshold,
+          updatedAt: data.config.updatedAt || new Date().toISOString(),
+          error: null,
+        });
+        setToggleConfirmTarget(null);
+        setAlertFeedback({
+          type: nextEnabled ? 'success' : 'warning',
+          title: nextEnabled ? 'SMS Service Enabled' : 'SMS Service Disabled',
+          message:
+            data.message ||
+            (nextEnabled
+              ? 'Outgoing SMS notifications are now active across the system.'
+              : 'Outgoing SMS sending is temporarily stopped. Zero Semaphore credits will be consumed while disabled.'),
+        });
+      } else {
+        setSmsConfig((prev) => ({
+          ...prev,
+          saving: false,
+          error: data.error || 'Could not update SMS status.',
+        }));
+        setToggleConfirmTarget(null);
+        setAlertFeedback({
+          type: 'error',
+          title: 'Could Not Update SMS Status',
+          message: data.error || 'Failed to save SMS service toggle.',
+        });
+      }
+    } catch (e: any) {
+      setSmsConfig((prev) => ({ ...prev, saving: false }));
+      setToggleConfirmTarget(null);
+      setAlertFeedback({
+        type: 'error',
+        title: 'Network Error',
+        message: e?.message || 'Could not save SMS toggle setting.',
+      });
+    }
+  };
+
+  const handleSaveThreshold = async () => {
+    const parsed = Math.floor(Number(thresholdDraft));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100000) {
+      setAlertFeedback({
+        type: 'warning',
+        title: 'Invalid Threshold',
+        message: 'Enter a whole number between 1 and 100,000 credits.',
+      });
+      return;
+    }
+
+    setSavingThreshold(true);
+    try {
+      const res = await fetch('/api/admin/sms/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lowCreditThreshold: parsed }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.config) {
+        const nextThreshold = Number(data.config.lowCreditThreshold) || parsed;
+        setSmsConfig((prev) => ({
+          ...prev,
+          lowCreditThreshold: nextThreshold,
+          updatedAt: data.config.updatedAt || prev.updatedAt,
+        }));
+        setThresholdDraft(String(nextThreshold));
+        // Reclassify current live balance immediately against the new threshold
+        setCreditInfo((prev) => {
+          if (prev.creditBalance === null) return prev;
+          const reclassified = classifySmsCreditBalance(prev.creditBalance, nextThreshold);
+          return {
+            ...prev,
+            creditLevel: reclassified.level,
+            creditLabel: reclassified.label,
+            creditDescription: reclassified.description,
+          };
+        });
+        setAlertFeedback({
+          type: 'success',
+          title: 'Warning Threshold Saved',
+          message: `Low-credit warning will trigger when Semaphore balance reaches ${nextThreshold} credits or below.`,
+        });
+      } else {
+        setAlertFeedback({
+          type: 'error',
+          title: 'Threshold Save Failed',
+          message: data.error || 'Could not update low-credit threshold.',
+        });
+      }
+    } catch (e: any) {
+      setAlertFeedback({
+        type: 'error',
+        title: 'Network Error',
+        message: e?.message || 'Could not save threshold.',
+      });
+    } finally {
+      setSavingThreshold(false);
+    }
+  };
+
+  const fetchPayorTable = async (force = false) => {
+    const cached = !force
+      ? getAdminClientCache<{
+          payorRows: SmsPayorTableRow[];
+          inquiryContexts: SmsInquiryContext[];
+          unassignedDeceasedCount: number;
+        }>('sms:payors', 45_000)
+      : null;
+    if (cached) {
+      setPayorRows(cached.data.payorRows);
+      setInquiryContexts(cached.data.inquiryContexts);
+      setUnassignedCount(cached.data.unassignedDeceasedCount);
+      setLoading(false);
+      if (!cached.isStale) return;
+    } else if (payorRows.length === 0) {
+      setLoading(true);
+    }
+
+    if (force) {
+      invalidateAdminClientCache('sms:*');
+    }
+
     try {
       const res = await getSmsPayorTableData();
       if (res.success) {
         setPayorRows(res.payorRows);
         setInquiryContexts(res.inquiryContexts);
         setUnassignedCount(res.unassignedDeceasedCount);
+        setAdminClientCache('sms:payors', {
+          payorRows: res.payorRows,
+          inquiryContexts: res.inquiryContexts,
+          unassignedDeceasedCount: res.unassignedDeceasedCount,
+        });
 
         if (detailPayor) {
           const updated = res.payorRows.find((r) => r.payorId === detailPayor.payorId) || null;
@@ -568,6 +909,23 @@ export default function SMSNotificationsPage() {
   };
 
   const handleReviewBeforeSend = () => {
+    if (!smsConfig.smsEnabled) {
+      setAlertFeedback({
+        type: 'warning',
+        title: 'SMS Sending Disabled',
+        message:
+          'Outgoing SMS is currently turned OFF. Enable the Global SMS Service toggle above before sending.',
+      });
+      return;
+    }
+    if (hasInsufficientCredits) {
+      setAlertFeedback({
+        type: 'error',
+        title: 'Insufficient Semaphore Credits',
+        message: `Your Semaphore balance (${creditInfo.creditBalance ?? 0} credits) is insufficient for this ${Math.max(1, segmentInfo.segments)}-segment SMS. Add credits and click Refresh Balance.`,
+      });
+      return;
+    }
     if (!validateComposerForm()) return;
     setShowConfirmModal(true);
   };
@@ -608,7 +966,7 @@ export default function SMSNotificationsPage() {
           title: `SMS ${statusInfo.label}`,
           message:
             res.status === 'Sent' || res.status === 'Delivered'
-              ? `Sent to ${recipientName.trim() || normalized} (${fmtPhoneDisplay(normalized)}) via ${(res as any).senderName || gatewayStatus.senderName || 'EternalRest'}.`
+              ? `Sent to ${recipientName.trim() || normalized} (${fmtPhoneDisplay(normalized)}) via ${(res as any).senderName || creditInfo.senderName || 'EternalRest'}.`
               : `Accepted by Semaphore for ${recipientName.trim() || normalized} (${fmtPhoneDisplay(normalized)}) and queued for carrier delivery. Checking live carrier status…`,
           messageId: res.messageId || undefined,
         });
@@ -633,7 +991,7 @@ export default function SMSNotificationsPage() {
                     }
                     : prev
                 );
-                await Promise.all([fetchPayorTable(), fetchStats(), fetchHistory()]);
+                await Promise.all([fetchPayorTable(true), fetchStats(true), fetchHistory(), fetchCreditBalance()]);
               }
             } catch (_) { }
           }, 3500);
@@ -641,7 +999,11 @@ export default function SMSNotificationsPage() {
       } else {
         setAlertFeedback({
           type:
-            (res as any).duplicatePrevented || (res as any).unconfigured || (res as any).disabled
+            (res as any).duplicatePrevented ||
+            (res as any).unconfigured ||
+            (res as any).disabled ||
+            (res as any).insufficientCredits ||
+            (res as any).skipped
               ? 'warning'
               : 'error',
           title: (res as any).duplicatePrevented
@@ -649,13 +1011,15 @@ export default function SMSNotificationsPage() {
             : (res as any).unconfigured
               ? 'Gateway Not Configured'
               : (res as any).disabled
-                ? 'SMS Disabled in Settings'
-                : 'SMS Delivery Failed',
+                ? 'Skipped – SMS Disabled'
+                : (res as any).insufficientCredits
+                  ? 'Skipped – Insufficient Credits'
+                  : 'SMS Delivery Failed',
           message: res.error || 'Could not dispatch SMS.',
         });
       }
 
-      await Promise.all([fetchPayorTable(), fetchStats(), fetchHistory()]);
+      await Promise.all([fetchPayorTable(true), fetchStats(true), fetchHistory(), fetchCreditBalance()]);
     } catch (err: any) {
       setShowConfirmModal(false);
       setAlertFeedback({
@@ -689,7 +1053,7 @@ export default function SMSNotificationsPage() {
 
   // Filtered & Sorted Payor Rows
   const filteredRows = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
+    const q = debouncedSearchQuery.toLowerCase().trim();
     return payorRows
       .filter((row) => {
         if (filterMode === 'paid' && row.paymentStatus !== 'Paid') return false;
@@ -721,11 +1085,11 @@ export default function SMSNotificationsPage() {
         if (sortField === 'smsDate') return mult * (a.lastSmsSentAt || '').localeCompare(b.lastSmsSentAt || '');
         return 0;
       });
-  }, [payorRows, searchQuery, filterMode, sortField, sortDir]);
+  }, [payorRows, debouncedSearchQuery, filterMode, sortField, sortDir]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, filterMode, sortField, sortDir]);
+  }, [debouncedSearchQuery, filterMode, sortField, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / rowsPerPage));
   const startIdx = (currentPage - 1) * rowsPerPage;
@@ -749,7 +1113,7 @@ export default function SMSNotificationsPage() {
 
   // Filtered Payor Picker Options inside Manual SMS Form
   const filteredPickerPayors = useMemo(() => {
-    const q = payorPickerSearch.toLowerCase().trim();
+    const q = debouncedPayorPickerSearch.toLowerCase().trim();
     if (!q) return payorRows;
     return payorRows.filter(
       (p) =>
@@ -761,7 +1125,7 @@ export default function SMSNotificationsPage() {
             d.graveLocation.toLowerCase().includes(q)
         )
     );
-  }, [payorRows, payorPickerSearch]);
+  }, [payorRows, debouncedPayorPickerSearch]);
 
   const counts = useMemo(() => {
     const totalPayors = payorRows.length;
@@ -775,7 +1139,13 @@ export default function SMSNotificationsPage() {
 
   const segmentInfo = useMemo(() => calculateSmsSegments(messageText), [messageText]);
   const isPhoneValid = isValidPhilippineNumber(recipientPhone);
-  const canSubmitForm = !isSending && isPhoneValid && messageText.trim().length > 0;
+  const isSmsDisabled = !smsConfig.smsEnabled;
+  const requiredSegments = Math.max(1, segmentInfo.segments);
+  const hasInsufficientCredits =
+    creditInfo.creditBalance !== null &&
+    (creditInfo.creditBalance <= 0 || creditInfo.creditBalance < requiredSegments);
+  const canSubmitForm =
+    !isSending && !isSmsDisabled && !hasInsufficientCredits && isPhoneValid && messageText.trim().length > 0;
 
   const renderPaymentBadge = (status: 'Paid' | 'Partially Paid' | 'Unpaid') => {
     if (status === 'Paid') return <span className={`${styles.badge} ${styles.badgePaid}`}>Paid</span>;
@@ -796,6 +1166,13 @@ export default function SMSNotificationsPage() {
     if (info.tone === 'pending') {
       return (
         <span className={`${styles.badge} ${styles.badgePartial}`} title={info.description}>
+          {info.label}
+        </span>
+      );
+    }
+    if (info.tone === 'skipped') {
+      return (
+        <span className={`${styles.badge} ${styles.badgeSkipped}`} title={info.description}>
           {info.label}
         </span>
       );
@@ -837,52 +1214,302 @@ export default function SMSNotificationsPage() {
       {/* Page Header */}
       <div className={styles.pageHeader}>
         <div>
-          <h3 className={styles.pageTitle}>SMS Notifications</h3>
+          <h3 className={styles.pageTitle}>SMS Management</h3>
           <p className={styles.pageSubtitle}>
-            Manage payor rental reminders, payment confirmations, and manual SMS dispatches connected to Deceased Information and Payment Records.
+            Control global SMS sending, monitor live Semaphore credits, and manage payor reminders, inquiry approvals, and SMS logs.
           </p>
         </div>
 
         <div className={styles.headerActions}>
-          <div
-            className={styles.gatewayPill}
-            title={gatewayStatus.error || gatewayStatus.senderNameWarning || 'Semaphore API v4 Status'}
-          >
-            <span
-              className={`${styles.statusDot} ${gatewayStatus.loading || gatewayStatus.senderNameWarning
-                  ? styles.dotWarn
-                  : gatewayStatus.error
-                    ? styles.dotError
-                    : styles.dotOnline
-                }`}
-            />
-            <span>
-              {gatewayStatus.loading
-                ? 'Checking Gateway…'
-                : gatewayStatus.error
-                  ? 'Gateway Unavailable'
-                  : gatewayStatus.senderNameWarning
-                    ? `${gatewayStatus.senderName} (Check Sender) · ${gatewayStatus.creditBalance ?? 0} credits`
-                    : `${gatewayStatus.senderName || 'EternalRest'} · ${gatewayStatus.creditBalance ?? 0} credits`}
-            </span>
-          </div>
           <button
             type="button"
             className={styles.btnSecondary}
             onClick={() => loadInitialData()}
-            disabled={loading || gatewayStatus.loading}
+            disabled={loading || creditInfo.loading}
           >
-            Refresh
+            Refresh All
           </button>
           <button
             type="button"
             className={styles.btnPrimary}
             onClick={() => setActiveView('compose')}
+            disabled={isSmsDisabled}
+            title={
+              isSmsDisabled
+                ? 'Outgoing SMS is currently disabled. Turn ON the Global SMS switch to compose and send.'
+                : 'Compose a manual or payor SMS notification'
+            }
           >
             + Compose SMS
           </button>
         </div>
       </div>
+
+      {/* =====================================================================
+          SMS CONTROL & SEMAPHORE CREDIT BALANCE DECK
+         ===================================================================== */}
+      <div className={styles.controlDeckGrid}>
+        {/* Card 1: Global SMS ON/OFF Control */}
+        <section
+          className={`${styles.controlCard} ${
+            isSmsDisabled ? styles.controlCardOff : styles.controlCardOn
+          }`}
+          aria-label="Global SMS Service Control"
+        >
+          <div className={styles.controlCardTop}>
+            <div>
+              <span className={styles.controlEyebrow}>GLOBAL SMS CONTROL</span>
+              <h4 className={styles.controlTitle}>Outgoing SMS Service</h4>
+            </div>
+
+            <div className={styles.switchCluster}>
+              <span
+                className={`${styles.switchStateLabel} ${
+                  isSmsDisabled ? styles.switchStateOff : styles.switchStateOn
+                }`}
+              >
+                {smsConfig.loading ? '…' : isSmsDisabled ? 'OFF' : 'ON'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={smsConfig.smsEnabled}
+                aria-label={
+                  smsConfig.smsEnabled
+                    ? 'Disable outgoing SMS notifications'
+                    : 'Enable outgoing SMS notifications'
+                }
+                className={`${styles.toggleSwitch} ${
+                  smsConfig.smsEnabled ? styles.toggleSwitchOn : styles.toggleSwitchOff
+                }`}
+                disabled={smsConfig.loading || smsConfig.saving}
+                onClick={() => setToggleConfirmTarget(!smsConfig.smsEnabled)}
+              >
+                <span className={styles.toggleThumb} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`${styles.statusIndicatorBox} ${
+              isSmsDisabled ? styles.statusIndicatorOff : styles.statusIndicatorOn
+            }`}
+            role="status"
+          >
+            <span
+              className={`${styles.statusDot} ${
+                isSmsDisabled ? styles.dotError : styles.dotOnline
+              }`}
+            />
+            <div>
+              <div className={styles.statusIndicatorTitle}>
+                {isSmsDisabled
+                  ? 'Disabled – SMS sending is temporarily stopped.'
+                  : 'Enabled – SMS notifications are active.'}
+              </div>
+              <div className={styles.statusIndicatorSub}>
+                {isSmsDisabled
+                  ? 'No SMS will be sent via Semaphore (inquiry approvals, reminders, and manual sends are blocked and logged as Skipped). Other cemetery operations work normally.'
+                  : 'Automatic inquiry approval alerts, payment confirmations, rental reminders, and manual SMS sending are allowed.'}
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.controlFootRow}>
+            <span className={styles.controlMetaText}>
+              {smsConfig.updatedAt
+                ? `Setting updated: ${fmtDateTime(smsConfig.updatedAt)}`
+                : 'Persisted globally across all modules'}
+            </span>
+            <button
+              type="button"
+              className={isSmsDisabled ? styles.btnPrimary : styles.btnDangerOutline}
+              disabled={smsConfig.loading || smsConfig.saving}
+              onClick={() => setToggleConfirmTarget(!smsConfig.smsEnabled)}
+            >
+              {smsConfig.saving
+                ? 'Saving…'
+                : isSmsDisabled
+                  ? 'Enable SMS Service'
+                  : 'Disable SMS Service'}
+            </button>
+          </div>
+        </section>
+
+        {/* Card 2: Live Semaphore Credit Balance Display */}
+        <section
+          className={`${styles.controlCard} ${
+            creditInfo.creditLevel === 'insufficient'
+              ? styles.creditCardCritical
+              : creditInfo.creditLevel === 'low'
+                ? styles.creditCardLow
+                : creditInfo.creditLevel === 'unavailable' && !creditInfo.loading
+                  ? styles.creditCardError
+                  : styles.creditCardOk
+          }`}
+          aria-label="Semaphore SMS Credit Balance"
+        >
+          <div className={styles.controlCardTop}>
+            <div>
+              <span className={styles.controlEyebrow}>SEMAPHORE ACCOUNT BALANCE</span>
+              <h4 className={styles.controlTitle}>Available SMS Credits</h4>
+            </div>
+
+            <div className={styles.creditHeaderRight}>
+              <span
+                className={`${styles.creditStatusPill} ${
+                  creditInfo.loading
+                    ? styles.creditPillNeutral
+                    : creditInfo.creditLevel === 'sufficient'
+                      ? styles.creditPillOk
+                      : creditInfo.creditLevel === 'low'
+                        ? styles.creditPillWarn
+                        : styles.creditPillErr
+                }`}
+              >
+                {creditInfo.loading ? 'Checking…' : creditInfo.creditLabel}
+              </span>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => fetchCreditBalance()}
+                disabled={creditInfo.loading}
+              >
+                {creditInfo.loading ? 'Refreshing…' : '↻ Refresh Balance'}
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.creditMainRow}>
+            <div>
+              {creditInfo.loading ? (
+                <div className={styles.creditNumberMuted}>Loading…</div>
+              ) : creditInfo.creditBalance !== null ? (
+                <div className={styles.creditNumberWrap}>
+                  <span
+                    className={`${styles.creditNumber} ${
+                      creditInfo.creditLevel === 'insufficient'
+                        ? styles.kpiRose
+                        : creditInfo.creditLevel === 'low'
+                          ? styles.kpiAmber
+                          : styles.kpiGreen
+                    }`}
+                  >
+                    {creditInfo.creditBalance.toLocaleString('en-PH')}
+                  </span>
+                  <span className={styles.creditUnit}>credits</span>
+                </div>
+              ) : (
+                <div className={styles.creditNumberUnavailable}>Unavailable</div>
+              )}
+
+              <div className={styles.creditSubMeta}>
+                {creditInfo.creditBalance !== null ? (
+                  <>
+                    <span>
+                      Last Updated:{' '}
+                      <strong>{fmtDateTimeWithSeconds(creditInfo.retrievedAt)}</strong>
+                    </span>
+                    {creditInfo.senderName && (
+                      <span>
+                        {' '}
+                        · Sender: <strong>{creditInfo.senderName}</strong>
+                      </span>
+                    )}
+                    {creditInfo.accountName && (
+                      <span> · Account: {creditInfo.accountName}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className={styles.creditErrorText}>
+                    {creditInfo.error ||
+                      'Live balance could not be retrieved from Semaphore. Click Refresh Balance to retry.'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {creditInfo.senderNameWarning && (
+            <div className={styles.creditInlineNotice}>
+              <strong>Sender Notice:</strong> {creditInfo.senderNameWarning}
+            </div>
+          )}
+
+          {/* Configurable Low-Credit Threshold Row */}
+          <div className={styles.thresholdRow}>
+            <label htmlFor="sms-low-credit-threshold" className={styles.thresholdLabel}>
+              Low-credit warning threshold:
+            </label>
+            <div className={styles.thresholdControls}>
+              <input
+                id="sms-low-credit-threshold"
+                type="number"
+                min={1}
+                max={100000}
+                className={styles.thresholdInput}
+                value={thresholdDraft}
+                onChange={(e) => setThresholdDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveThreshold();
+                }}
+              />
+              <span className={styles.thresholdUnit}>credits</span>
+              <button
+                type="button"
+                className={styles.btnDetailSm}
+                disabled={
+                  savingThreshold ||
+                  Number(thresholdDraft) === smsConfig.lowCreditThreshold ||
+                  !thresholdDraft.trim()
+                }
+                onClick={handleSaveThreshold}
+              >
+                {savingThreshold ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Prominent Low-Credit / Insufficient-Credit Warning Banner */}
+      {!creditInfo.loading && creditInfo.creditLevel === 'insufficient' && (
+        <div className={`${styles.alertBanner} ${styles.alertError}`} role="alert">
+          <div>
+            <strong>Insufficient Semaphore Credits ({creditInfo.creditBalance ?? 0} available):</strong>{' '}
+            Outgoing SMS sending is automatically blocked to prevent failed requests. Top up credits in
+            your Semaphore account, then click <strong>Refresh Balance</strong>.
+          </div>
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            onClick={() => fetchCreditBalance()}
+            disabled={creditInfo.loading}
+          >
+            ↻ Refresh Balance
+          </button>
+        </div>
+      )}
+
+      {!creditInfo.loading && creditInfo.creditLevel === 'low' && (
+        <div className={`${styles.alertBanner} ${styles.alertWarning}`} role="status">
+          <div>
+            <strong>Low Semaphore Credit Warning:</strong> Only{' '}
+            <strong>{creditInfo.creditBalance}</strong> SMS credit
+            {creditInfo.creditBalance === 1 ? '' : 's'} remaining (threshold:{' '}
+            {smsConfig.lowCreditThreshold}). Consider topping up your Semaphore balance soon to avoid
+            interrupted citizen notifications.
+          </div>
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            onClick={() => fetchCreditBalance()}
+            disabled={creditInfo.loading}
+          >
+            ↻ Refresh Balance
+          </button>
+        </div>
+      )}
 
       {/* 4 Clean Summary KPI Cards */}
       <div className={styles.kpiGrid}>
@@ -901,14 +1528,21 @@ export default function SMSNotificationsPage() {
           </div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Payors Notified</div>
-          <div className={`${styles.kpiValue} ${styles.kpiGreen}`}>{counts.smsSent}</div>
-          <div className={styles.kpiSub}>{stats.total} total SMS logged</div>
+          <div className={styles.kpiLabel}>Sent / Delivered</div>
+          <div className={`${styles.kpiValue} ${styles.kpiGreen}`}>{stats.delivered}</div>
+          <div className={styles.kpiSub}>
+            {stats.queued > 0 ? `${stats.queued} queued · ` : ''}
+            {stats.total} total logs ({stats.todayCount} today)
+          </div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Not Yet Messaged</div>
-          <div className={`${styles.kpiValue} ${styles.kpiRose}`}>{counts.smsNotSent}</div>
-          <div className={styles.kpiSub}>Awaiting rental reminder</div>
+          <div className={styles.kpiLabel}>Skipped / Failed</div>
+          <div className={`${styles.kpiValue} ${styles.kpiRose}`}>
+            {stats.skipped + stats.failed}
+          </div>
+          <div className={styles.kpiSub}>
+            {stats.skipped} skipped · {stats.failed} failed
+          </div>
         </div>
       </div>
 
@@ -1278,6 +1912,12 @@ export default function SMSNotificationsPage() {
                                 <button
                                   type="button"
                                   className={styles.btnSendSm}
+                                  disabled={isSmsDisabled}
+                                  title={
+                                    isSmsDisabled
+                                      ? 'SMS sending is currently disabled'
+                                      : `Compose SMS for ${row.payorName}`
+                                  }
                                   onClick={() => loadPayorIntoComposer(row)}
                                 >
                                   Send SMS
@@ -1662,7 +2302,7 @@ export default function SMSNotificationsPage() {
                         ? `Single ${segmentInfo.encoding} SMS (${Math.max(0, segmentInfo.maxChars - segmentInfo.chars)} characters remaining)`
                         : `Multi-part ${segmentInfo.encoding} SMS across ${segmentInfo.segments} segments (${segmentInfo.encoding === 'UCS-2' ? 67 : 153} chars/segment)`}
                     </span>
-                    <span>Sender ID: {gatewayStatus.senderName || 'EternalRest'}</span>
+                    <span>Sender ID: {creditInfo.senderName || 'EternalRest'}</span>
                   </div>
                 </div>
               </div>
@@ -1677,9 +2317,44 @@ export default function SMSNotificationsPage() {
                 </div>
               </div>
               <div className={styles.formSectionBody}>
+                {isSmsDisabled && (
+                  <div className={styles.composeBlockBanner}>
+                    <span>
+                      <strong>SMS Sending Disabled:</strong> Turn ON the Global SMS Service toggle at the top of this page to send manual SMS messages.
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      onClick={() => setToggleConfirmTarget(true)}
+                    >
+                      Enable SMS
+                    </button>
+                  </div>
+                )}
+                {!isSmsDisabled && hasInsufficientCredits && (
+                  <div className={styles.composeBlockBannerError}>
+                    <span>
+                      <strong>Insufficient Credits:</strong> This message requires{' '}
+                      {requiredSegments} credit{requiredSegments === 1 ? '' : 's'}, but only{' '}
+                      {creditInfo.creditBalance ?? 0} available. Top up Semaphore credits and refresh.
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => fetchCreditBalance()}
+                      disabled={creditInfo.loading}
+                    >
+                      ↻ Refresh Balance
+                    </button>
+                  </div>
+                )}
                 <div className={styles.sendFooterRow}>
                   <span className={styles.fieldHint}>
-                    You will review the recipient and final text before dispatch.
+                    {isSmsDisabled
+                      ? 'Manual SMS sending is blocked while SMS service is OFF.'
+                      : hasInsufficientCredits
+                        ? 'Sending is blocked until sufficient Semaphore credits are available.'
+                        : 'You will review the recipient and final text before dispatch.'}
                   </span>
                   <div className={styles.sendFooterBtns}>
                     <button
@@ -1696,7 +2371,13 @@ export default function SMSNotificationsPage() {
                       disabled={!canSubmitForm}
                       onClick={handleReviewBeforeSend}
                     >
-                      {isSending ? 'Sending SMS…' : 'Review & Send SMS'}
+                      {isSending
+                        ? 'Sending SMS…'
+                        : isSmsDisabled
+                          ? 'SMS Disabled'
+                          : hasInsufficientCredits
+                            ? 'Insufficient Credits'
+                            : 'Review & Send SMS'}
                     </button>
                   </div>
                 </div>
@@ -1758,7 +2439,7 @@ export default function SMSNotificationsPage() {
 
               <div className={styles.previewPhoneArea}>
                 <div className={styles.previewSenderLine}>
-                  <span>From: {gatewayStatus.senderName || 'EternalRest'}</span>
+                  <span>From: {creditInfo.senderName || 'EternalRest'}</span>
                   <span>
                     {segmentInfo.chars} chars · {segmentInfo.segments} seg
                   </span>
@@ -1831,6 +2512,10 @@ export default function SMSNotificationsPage() {
                   <option value="Sent">Sent (Carrier)</option>
                   <option value="Queued">Queued (Accepted)</option>
                   <option value="Pending">Pending (Accepted)</option>
+                  <option value={SMS_STATUS_SKIPPED_DISABLED}>Skipped – SMS Disabled</option>
+                  <option value={SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS}>
+                    Skipped – Insufficient Credits
+                  </option>
                   <option value="Failed">Failed</option>
                   <option value="Refunded">Failed (Refunded)</option>
                 </select>
@@ -1894,25 +2579,26 @@ export default function SMSNotificationsPage() {
                     <th>Date &amp; Time</th>
                     <th>Recipient</th>
                     <th>Contact</th>
+                    <th>Type</th>
                     <th>Linked Record(s)</th>
                     <th>Message</th>
-                    <th>Status</th>
+                    <th>Status &amp; Response</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {historyLoading ? (
                     <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
                         Loading SMS history…
                       </td>
                     </tr>
                   ) : historyLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <div className={styles.emptyState}>
                           <h5>No SMS History Yet</h5>
-                          <p>Dispatched notifications will appear here automatically.</p>
+                          <p>Dispatched and skipped notifications will appear here automatically.</p>
                         </div>
                       </td>
                     </tr>
@@ -1928,6 +2614,9 @@ export default function SMSNotificationsPage() {
                           </td>
                           <td>
                             <span className={styles.phoneMono}>{fmtPhoneDisplay(log.recipient)}</span>
+                          </td>
+                          <td>
+                            <span className={styles.entityChip}>{fmtSmsTypeLabel(log.type)}</span>
                           </td>
                           <td>
                             {log.deceasedRecord && (
@@ -1950,7 +2639,14 @@ export default function SMSNotificationsPage() {
                               {log.message}
                             </div>
                           </td>
-                          <td>{renderSmsBadge(log.status)}</td>
+                          <td>
+                            <div>{renderSmsBadge(log.status)}</div>
+                            {log.errorMessage && (
+                              <div className={styles.historyReasonSub} title={log.errorMessage}>
+                                {log.errorMessage}
+                              </div>
+                            )}
+                          </td>
                           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                             <div className={styles.rowActions}>
                               <button
@@ -1967,8 +2663,8 @@ export default function SMSNotificationsPage() {
                                   if (confirm('Delete this SMS log entry?')) {
                                     await deleteSmsLog(log.id);
                                     fetchHistory();
-                                    fetchStats();
-                                    fetchPayorTable();
+                                    fetchStats(true);
+                                    fetchPayorTable(true);
                                   }
                                 }}
                                 title="Delete log entry"
@@ -2025,7 +2721,7 @@ export default function SMSNotificationsPage() {
               <div>
                 <h3>Confirm SMS Dispatch</h3>
                 <div className={styles.modalSub}>
-                  Verify recipient and message content before sending via Semaphore ({gatewayStatus.senderName || 'EternalRest'}).
+                  Verify recipient and message content before sending via Semaphore ({creditInfo.senderName || 'EternalRest'}).
                 </div>
               </div>
               <button
@@ -2074,7 +2770,7 @@ export default function SMSNotificationsPage() {
               <button
                 type="button"
                 className={styles.btnPrimary}
-                disabled={isSending}
+                disabled={isSending || isSmsDisabled || hasInsufficientCredits}
                 onClick={handleDispatchSms}
               >
                 {isSending ? 'Sending…' : 'Confirm & Send SMS'}
@@ -2297,6 +2993,12 @@ export default function SMSNotificationsPage() {
                                 <button
                                   type="button"
                                   className={styles.btnSendSm}
+                                  disabled={isSmsDisabled}
+                                  title={
+                                    isSmsDisabled
+                                      ? 'SMS sending is currently disabled'
+                                      : `Send SMS about ${d.deceasedName}`
+                                  }
                                   onClick={() => {
                                     const target = detailPayor;
                                     setDetailPayor(null);
@@ -2453,14 +3155,8 @@ export default function SMSNotificationsPage() {
                             }}
                           >
                             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                              {renderSmsBadge(
-                                log.status === 'Sent' || log.status === 'Delivered'
-                                  ? 'Sent'
-                                  : log.status === 'Failed'
-                                    ? 'Failed'
-                                    : 'Pending'
-                              )}
-                              <span className={styles.entityChip}>{log.type || 'CUSTOM'}</span>
+                              {renderSmsBadge(log.status)}
+                              <span className={styles.entityChip}>{fmtSmsTypeLabel(log.type)}</span>
                               {log.deceasedName && (
                                 <span className={styles.entityChip}>{log.deceasedName}</span>
                               )}
@@ -2488,13 +3184,19 @@ export default function SMSNotificationsPage() {
                   <button
                     type="button"
                     className={styles.payorFooterOutlineGold}
+                    disabled={isSmsDisabled}
+                    title={
+                      isSmsDisabled
+                        ? 'SMS sending is currently disabled'
+                        : `Compose SMS for ${detailPayor.payorName}`
+                    }
                     onClick={() => {
                       const target = detailPayor;
                       setDetailPayor(null);
                       loadPayorIntoComposer(target);
                     }}
                   >
-                    Send SMS →
+                    {isSmsDisabled ? 'SMS Disabled' : 'Send SMS →'}
                   </button>
                   <Link
                     href={`/admin/payment-records?search=${encodeURIComponent(detailPayor.payorName)}`}
@@ -2555,11 +3257,19 @@ export default function SMSNotificationsPage() {
                 </div>
                 <div className={styles.detailTile}>
                   <div className={styles.detailTileLabel}>Status</div>
-                  <div className={styles.detailTileValue}>{viewDetailsLog.status}</div>
+                  <div className={styles.detailTileValue}>{renderSmsBadge(viewDetailsLog.status)}</div>
+                </div>
+                <div className={styles.detailTile}>
+                  <div className={styles.detailTileLabel}>Notification Type</div>
+                  <div className={styles.detailTileValue}>{fmtSmsTypeLabel(viewDetailsLog.type)}</div>
                 </div>
                 <div className={styles.detailTile}>
                   <div className={styles.detailTileLabel}>Semaphore ID</div>
                   <div className={styles.detailTileValue}>{viewDetailsLog.semaphoreId || '—'}</div>
+                </div>
+                <div className={styles.detailTile}>
+                  <div className={styles.detailTileLabel}>Sent By</div>
+                  <div className={styles.detailTileValue}>{viewDetailsLog.sentBy || 'System'}</div>
                 </div>
                 <div className={styles.detailTile}>
                   <div className={styles.detailTileLabel}>Linked Deceased</div>
@@ -2582,7 +3292,7 @@ export default function SMSNotificationsPage() {
 
               {viewDetailsLog.errorMessage && (
                 <div className={styles.fieldError}>
-                  <strong>Gateway Error:</strong> {viewDetailsLog.errorMessage}
+                  <strong>Provider Response / Reason:</strong> {viewDetailsLog.errorMessage}
                 </div>
               )}
             </div>
@@ -2602,7 +3312,7 @@ export default function SMSNotificationsPage() {
                       const res = await syncSmsDeliveryStatus(viewDetailsLog.id);
                       if (res.success && res.status) {
                         setViewDetailsLog((prev) => (prev ? { ...prev, status: res.status! } : null));
-                        await Promise.all([fetchHistory(), fetchPayorTable(), fetchStats()]);
+                        await Promise.all([fetchHistory(), fetchPayorTable(true), fetchStats(true)]);
                       } else {
                         alert(res.error || 'Could not refresh delivery status.');
                       }
@@ -2620,6 +3330,109 @@ export default function SMSNotificationsPage() {
                 onClick={() => setViewDetailsLog(null)}
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 4: CONFIRM GLOBAL SMS ENABLE / DISABLE
+         ===================================================================== */}
+      {toggleConfirmTarget !== null && (
+        <div
+          className={styles.modalOverlay}
+          onClick={() => !smsConfig.saving && setToggleConfirmTarget(null)}
+        >
+          <div
+            className={styles.modalBox}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-sms-toggle-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <div>
+                <h3 id="confirm-sms-toggle-title">
+                  {toggleConfirmTarget
+                    ? 'Enable Global SMS Notifications?'
+                    : 'Disable Global SMS Notifications?'}
+                </h3>
+                <div className={styles.modalSub}>
+                  {toggleConfirmTarget
+                    ? 'Confirm resuming outgoing SMS notifications via Semaphore.'
+                    : 'Confirm temporarily stopping all outgoing SMS notifications across the system.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={smsConfig.saving}
+                onClick={() => setToggleConfirmTarget(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className={styles.modalBody}>
+              {toggleConfirmTarget ? (
+                <div className={styles.confirmListBox}>
+                  <p style={{ margin: '0 0 10px 0' }}>
+                    Turning <strong>SMS ON</strong> will immediately resume outgoing Semaphore SMS
+                    delivery for:
+                  </p>
+                  <ul className={styles.confirmBullets}>
+                    <li>Automatic SMS alerts when pending inquiries are approved or rejected</li>
+                    <li>Automatic payment confirmation and burial record SMS notifications</li>
+                    <li>Manual SMS messages and rental payment reminders</li>
+                  </ul>
+                  {creditInfo.creditBalance !== null && (
+                    <p className={styles.confirmCreditNote}>
+                      Current Semaphore balance:{' '}
+                      <strong>{creditInfo.creditBalance.toLocaleString('en-PH')} credits</strong> (
+                      {creditInfo.creditLabel}).
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className={styles.confirmListBoxWarn}>
+                  <p style={{ margin: '0 0 10px 0' }}>
+                    Turning <strong>SMS OFF</strong> will immediately block all outgoing SMS
+                    requests on the server:
+                  </p>
+                  <ul className={styles.confirmBullets}>
+                    <li>No SMS will be sent through Semaphore and zero credits will be consumed</li>
+                    <li>Automatic inquiry approval SMS and payment SMS will be paused</li>
+                    <li>Manual SMS sending will be disabled until turned back ON</li>
+                    <li>
+                      Blocked attempts are logged as <strong>Skipped – SMS Disabled</strong> while
+                      inquiry approvals and payments continue working normally
+                    </li>
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className={styles.modalFooter}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={smsConfig.saving}
+                onClick={() => setToggleConfirmTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={toggleConfirmTarget ? styles.btnPrimary : styles.btnDangerSolid}
+                disabled={smsConfig.saving}
+                onClick={handleConfirmToggleSms}
+              >
+                {smsConfig.saving
+                  ? 'Saving…'
+                  : toggleConfirmTarget
+                    ? 'Yes, Enable SMS'
+                    : 'Yes, Disable SMS'}
               </button>
             </div>
           </div>

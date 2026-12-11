@@ -1,11 +1,13 @@
 'use server';
 
 import { prisma } from '../../lib/prisma';
+import { revalidatePath } from 'next/cache';
 import { verifyPassword, hashPassword } from '../../lib/crypto';
 import { sendSmsNotification } from './sms';
 import { getSemaphoreConfig } from '../../lib/semaphore-client';
 import { sendTestSystemEmail } from '../../lib/email';
 import { requireAdmin, requireRole } from '../../lib/auth';
+import { invalidateServerCache } from '../../lib/server-cache';
 import crypto from 'crypto';
 
 /**
@@ -50,7 +52,7 @@ export async function getOrCreateSystemSettings() {
         systemLogo: null,
         contactNumber: '+63 88 888 0000',
         officialEmail: 'admin@jasaan.gov.ph',
-        officeAddress: 'MEEDO Office, Municipal Hall, Jasaan, Misamis Oriental',
+        officeAddress: 'MEEDO (Municipal Economic Enterprises Development Office), Municipal Hall, Jasaan, Misamis Oriental',
         timeZone: 'Asia/Manila',
         dateFormat: 'YYYY-MM-DD',
         timeFormat: '12-hour',
@@ -103,16 +105,8 @@ export async function getSettingsData(adminEmail?: string) {
       settings,
       admin,
       auditLogs,
-      auditCount,
       adminAccounts,
-      deceasedCount,
-      archivedDeceasedCount,
-      paymentCount,
-      payorCount,
-      inquiryCount,
-      pendingInquiriesCount,
-      announcementCount,
-      smsCount,
+      countsRow,
     ] = await Promise.all([
       getOrCreateSystemSettings(),
       prisma.admin.findUnique({
@@ -134,7 +128,6 @@ export async function getSettingsData(adminEmail?: string) {
         orderBy: { createdAt: 'desc' },
         take: 50,
       }),
-      prisma.adminAuditLog.count(),
       prisma.admin.findMany({
         orderBy: { createdAt: 'asc' },
         select: {
@@ -149,15 +142,43 @@ export async function getSettingsData(adminEmail?: string) {
           createdAt: true,
         },
       }),
-      prisma.deceasedRecord.count({ where: { isArchived: false } }),
-      prisma.deceasedRecord.count({ where: { isArchived: true } }),
-      prisma.paymentRecord.count(),
-      prisma.payor.count(),
-      prisma.inquiries.count(),
-      prisma.inquiries.count({ where: { STATUS: { in: ['Pending', 'PENDING'] } } }),
-      prisma.announcement.count(),
-      prisma.smsNotification.count(),
+      // Single SQL round-trip for all 9 scalar counts (replaces 9 separate COUNT(*) queries)
+      prisma.$queryRaw<
+        Array<{
+          auditCount: bigint;
+          deceasedCount: bigint;
+          archivedDeceasedCount: bigint;
+          paymentCount: bigint;
+          payorCount: bigint;
+          inquiryCount: bigint;
+          pendingInquiriesCount: bigint;
+          announcementCount: bigint;
+          smsCount: bigint;
+        }>
+      >`
+        SELECT
+          (SELECT COUNT(*) FROM "admin_audit_logs") AS "auditCount",
+          (SELECT COUNT(*) FROM "deceased_records" WHERE "isArchived" = false) AS "deceasedCount",
+          (SELECT COUNT(*) FROM "deceased_records" WHERE "isArchived" = true) AS "archivedDeceasedCount",
+          (SELECT COUNT(*) FROM "payment_records") AS "paymentCount",
+          (SELECT COUNT(*) FROM "payors") AS "payorCount",
+          (SELECT COUNT(*) FROM "inquiries") AS "inquiryCount",
+          (SELECT COUNT(*) FROM "inquiries" WHERE "STATUS" IN ('Pending', 'PENDING')) AS "pendingInquiriesCount",
+          (SELECT COUNT(*) FROM "announcements") AS "announcementCount",
+          (SELECT COUNT(*) FROM "sms_notifications") AS "smsCount"
+      `,
     ]);
+
+    const c = countsRow[0];
+    const auditCount = Number(c?.auditCount ?? 0);
+    const deceasedCount = Number(c?.deceasedCount ?? 0);
+    const archivedDeceasedCount = Number(c?.archivedDeceasedCount ?? 0);
+    const paymentCount = Number(c?.paymentCount ?? 0);
+    const payorCount = Number(c?.payorCount ?? 0);
+    const inquiryCount = Number(c?.inquiryCount ?? 0);
+    const pendingInquiriesCount = Number(c?.pendingInquiriesCount ?? 0);
+    const announcementCount = Number(c?.announcementCount ?? 0);
+    const smsCount = Number(c?.smsCount ?? 0);
 
     // Check backend status of SMS and Email gateways strictly from server environment variables
     const semaphoreCfg = getSemaphoreConfig();
@@ -178,7 +199,7 @@ export async function getSettingsData(adminEmail?: string) {
         username: 'superadmin',
         contactNumber: '+63 88 888 0000',
         role: session.role || 'Super Administrator',
-        department: session.department || 'MEEDO - Municipal Environment & Natural Resources Office',
+        department: session.department || 'MEEDO - Municipal Economic Enterprises Development Office',
         avatar: null,
         sessionTimeout: 60,
         createdAt: new Date(),
@@ -249,12 +270,14 @@ export async function updateAdminProfile(
       }
     }
 
+    const cleanContact = data.contactNumber?.trim() || null;
+
     const updated = await prisma.admin.update({
       where: { email: targetEmail },
       data: {
         name: data.name.trim(),
         username: data.username?.trim() || null,
-        contactNumber: data.contactNumber?.trim() || null,
+        contactNumber: cleanContact,
         department: data.department?.trim() || null,
         avatar: data.avatar || null,
         role: data.role?.trim() || undefined,
@@ -270,6 +293,21 @@ export async function updateAdminProfile(
         role: true,
       },
     });
+
+    // Keep public Contact Us hotline synchronized when Admin Contact Number is updated
+    if (cleanContact) {
+      await prisma.systemSetting.upsert({
+        where: { id: 'default' },
+        update: { contactNumber: cleanContact },
+        create: { id: 'default', contactNumber: cleanContact },
+      });
+    }
+
+    invalidateServerCache('settings', 'notifications');
+    try {
+      revalidatePath('/contact-us');
+      revalidatePath('/admin/settings');
+    } catch {}
 
     await recordAuditLog(
       `Updated Admin Profile: ${updated.name} (${targetEmail})`,
@@ -418,6 +456,13 @@ export async function updateSystemSettings(
       `Timezone: ${updated.timeZone}, DateFormat: ${updated.dateFormat}, TimeFormat: ${updated.timeFormat}`
     );
 
+    invalidateServerCache('settings', 'notifications');
+    try {
+      revalidatePath('/contact-us');
+      revalidatePath('/admin/settings');
+    } catch {}
+
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateSystemSettings error:', error);
@@ -464,6 +509,7 @@ export async function updateNotificationSettings(
       `Inquiries: ${updated.notifNewInquiry}, Payments: ${updated.notifPayment}, Announcements: ${updated.notifAnnouncement}`
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateNotificationSettings error:', error);
@@ -504,6 +550,13 @@ export async function updateSmsSettings(
       targetAdmin
     );
 
+    try {
+      revalidatePath('/admin/sms');
+      revalidatePath('/admin/inquiries');
+      revalidatePath('/admin/settings');
+    } catch {}
+
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateSmsSettings error:', error);
@@ -599,6 +652,7 @@ export async function updateEmailSettings(
       targetAdmin
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateEmailSettings error:', error);
@@ -692,6 +746,7 @@ export async function updateUserMobileSettings(
       `UserAccess: ${updated.userAccessEnabled}, MobileApp: ${updated.mobileAppEnabled}, Inquiries: ${updated.inquiriesEnabled}`
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateUserMobileSettings error:', error);
@@ -732,6 +787,7 @@ export async function updateAppearanceSettings(
       targetAdmin
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateAppearanceSettings error:', error);
@@ -775,6 +831,7 @@ export async function updateSystemPreferences(
       targetAdmin
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateSystemPreferences error:', error);
@@ -912,6 +969,7 @@ export async function updateBackupConfig(
       targetAdmin
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateBackupConfig error:', error);
@@ -1115,7 +1173,7 @@ export async function createAdminAccount(data: {
         username,
         password: hashPassword(data.password),
         role: data.role?.trim() || 'Staff Administrator',
-        department: data.department?.trim() || 'MEEDO - Municipal Environment & Natural Resources Office',
+        department: data.department?.trim() || 'MEEDO - Municipal Economic Enterprises Development Office',
         contactNumber: data.contactNumber?.trim() || null,
       },
       select: {
@@ -1204,7 +1262,7 @@ export async function resetSystemSettingsToDefaults() {
         systemDescription: 'Web and Mobile-based Cemetery Management System for the Municipality of Jasaan',
         contactNumber: '+63 88 888 0000',
         officialEmail: 'admin@jasaan.gov.ph',
-        officeAddress: 'MEEDO Office, Municipal Hall, Jasaan, Misamis Oriental',
+        officeAddress: 'MEEDO (Municipal Economic Enterprises Development Office), Municipal Hall, Jasaan, Misamis Oriental',
         timeZone: 'Asia/Manila',
         dateFormat: 'YYYY-MM-DD',
         timeFormat: '12-hour',
@@ -1224,6 +1282,7 @@ export async function resetSystemSettingsToDefaults() {
       session.name || session.email
     );
 
+    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('resetSystemSettingsToDefaults error:', error);

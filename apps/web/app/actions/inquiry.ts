@@ -12,11 +12,15 @@ import {
   buildInquiryStatusSms,
   normalizePhilippineNumber,
   isValidPhilippineNumber,
+  SMS_STATUS_SKIPPED_DISABLED,
 } from '../../lib/sms-utils';
+import { getSmsRuntimeConfig } from '../../lib/sms-control';
 import { isEmailVerifiedRecently, clearVerifiedEmailSession } from './otp';
 import { requireAdmin } from '../../lib/auth';
+import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 
 function safeRevalidate(path: string) {
+  invalidateServerCache('inquiries', 'overview', 'notifications', 'sms');
   try {
     revalidatePath(path);
   } catch (e) {
@@ -157,19 +161,44 @@ export async function submitInquiry(data: {
 export async function getInquiries() {
   try {
     await requireAdmin();
-    const records = await prisma.inquiries.findMany({
-      include: {
-        emailLogs: {
+    const records = await getOrSetServerCache(
+      'inquiries:all',
+      25_000,
+      ['inquiries', 'sms'],
+      () =>
+        prisma.inquiries.findMany({
+          include: {
+            emailLogs: {
+              select: {
+                id: true,
+                emailType: true,
+                status: true,
+                subject: true,
+                createdAt: true,
+                errorMessage: true,
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            },
+            smsNotifications: {
+              select: {
+                id: true,
+                recipient: true,
+                status: true,
+                type: true,
+                message: true,
+                semaphoreId: true,
+                senderName: true,
+                errorMessage: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            },
+          },
           orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-        smsNotifications: {
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+        })
+    );
     return { success: true, records };
   } catch (error: any) {
     console.error('Failed to fetch inquiries:', error);
@@ -414,6 +443,9 @@ export async function acceptInquiry(id: number, remarks?: string) {
     let smsTriggered = false;
     let smsSent = false;
     let smsAlreadySent = false;
+    let smsSkipped = false;
+    let smsDisabled = false;
+    let smsInsufficientCredits = false;
     let smsCanRetry = false;
     let smsStatus: string | undefined;
     let smsMessageId: string | null = null;
@@ -450,7 +482,37 @@ export async function acceptInquiry(id: number, remarks?: string) {
           scheduleTime: existing.TIME,
         });
 
-        if (!rawContact) {
+        // Check global SMS ON/OFF setting first so disabled SMS never touches Semaphore
+        const smsRuntimeConfig = await getSmsRuntimeConfig();
+        if (!smsRuntimeConfig.smsEnabled) {
+          smsSkipped = true;
+          smsDisabled = true;
+          smsStatus = SMS_STATUS_SKIPPED_DISABLED;
+          smsRecipient = rawContact ? normalizePhilippineNumber(rawContact) || rawContact : 'MISSING';
+          smsError =
+            'Automatic approval SMS skipped because global SMS sending is currently disabled.';
+          smsCanRetry = true;
+          try {
+            const skippedLog = await prisma.smsNotification.create({
+              data: {
+                recipient: smsRecipient,
+                recipientName: existing.FAMILY_NAME,
+                message: smsMessage,
+                semaphoreId: null,
+                status: SMS_STATUS_SKIPPED_DISABLED,
+                type: 'INQUIRY_APPROVED',
+                senderName:
+                  process.env.SEMAPHORE_SENDER_NAME?.trim() ||
+                  smsRuntimeConfig.smsSenderName ||
+                  'EternalRest',
+                sentBy: admin.name || admin.email || 'System Administrator',
+                errorMessage: smsError,
+                inquiryId: existing.id,
+              },
+            });
+            smsLogId = skippedLog.id;
+          } catch (_) {}
+        } else if (!rawContact) {
           smsStatus = 'Failed';
           smsError = `No mobile number registered on inquiry ${existing.APP_ID}.`;
           smsCanRetry = true;
@@ -504,6 +566,9 @@ export async function acceptInquiry(id: number, remarks?: string) {
                 inquiryId: existing.id,
               });
               smsSent = smsResult.success;
+              smsSkipped = Boolean((smsResult as any).skipped);
+              smsDisabled = Boolean((smsResult as any).disabled);
+              smsInsufficientCredits = Boolean((smsResult as any).insufficientCredits);
               smsStatus = smsResult.status || (smsResult.success ? 'Queued' : 'Failed');
               smsMessageId = smsResult.messageId || null;
               smsLogId = (smsResult as any).smsLogId || null;
@@ -527,13 +592,15 @@ export async function acceptInquiry(id: number, remarks?: string) {
             data: {
               activity: smsSent
                 ? `Automatic approval SMS accepted (${smsStatus || 'Pending'}) for inquiry ${existing.APP_ID}`
-                : `Automatic approval SMS failed for inquiry ${existing.APP_ID}`,
+                : smsSkipped
+                  ? `Automatic approval SMS skipped (${smsStatus || 'Skipped'}) for inquiry ${existing.APP_ID}`
+                  : `Automatic approval SMS failed for inquiry ${existing.APP_ID}`,
               category: 'INQUIRY_SMS',
               admin: admin.email,
-              status: smsSent ? 'Success' : 'Failed',
+              status: smsSent ? 'Success' : smsSkipped ? 'Warning' : 'Failed',
               details: smsSent
                 ? `Recipient: ${smsRecipient}, Message ID: ${smsMessageId || 'N/A'}`
-                : `Recipient: ${smsRecipient || 'Missing'}, Error: ${smsError}`,
+                : `Recipient: ${smsRecipient || 'Missing'}, Reason: ${smsError}`,
             },
           });
         } catch (_) {}
@@ -553,6 +620,10 @@ export async function acceptInquiry(id: number, remarks?: string) {
       notifSummary.push(
         `Approval SMS accepted by provider (${smsStatus || 'Pending'}) for ${smsRecipient || existing.CONTACT}`
       );
+    } else if (smsDisabled) {
+      notifSummary.push('Approval SMS skipped (SMS sending is disabled)');
+    } else if (smsInsufficientCredits) {
+      notifSummary.push('Approval SMS skipped (insufficient Semaphore credits)');
     } else if (smsError) {
       notifSummary.push(`Approval SMS failed: ${smsError}`);
     } else if (!isPendingToApproved) {
@@ -565,6 +636,9 @@ export async function acceptInquiry(id: number, remarks?: string) {
       smsTriggered,
       smsSent,
       smsAlreadySent,
+      smsSkipped,
+      smsDisabled,
+      smsInsufficientCredits,
       smsCanRetry,
       smsStatus,
       smsMessageId,
@@ -650,6 +724,9 @@ export async function rejectInquiry(id: number, reason?: string) {
     }
 
     let smsSent = false;
+    let smsSkipped = false;
+    let smsDisabled = false;
+    let smsInsufficientCredits = false;
     let smsStatus: string | undefined;
     let smsMessageId: string | null = null;
     let smsLogId: string | null = null;
@@ -674,6 +751,9 @@ export async function rejectInquiry(id: number, reason?: string) {
           inquiryId: existing.id,
         });
         smsSent = smsResult.success;
+        smsSkipped = Boolean((smsResult as any).skipped);
+        smsDisabled = Boolean((smsResult as any).disabled);
+        smsInsufficientCredits = Boolean((smsResult as any).insufficientCredits);
         smsStatus = smsResult.status || (smsResult.success ? 'Queued' : 'Failed');
         smsMessageId = smsResult.messageId || null;
         smsLogId = (smsResult as any).smsLogId || null;
@@ -692,12 +772,17 @@ export async function rejectInquiry(id: number, reason?: string) {
     if (emailSent) notifSummary.push(`Email sent to ${existing.email}`);
     else if (emailError) notifSummary.push(`Email failed: ${emailError}`);
     if (smsSent) notifSummary.push(`SMS accepted by provider (${smsStatus || 'Pending'}) for ${smsRecipient || existing.CONTACT}`);
+    else if (smsDisabled) notifSummary.push('SMS skipped (SMS sending is disabled)');
+    else if (smsInsufficientCredits) notifSummary.push('SMS skipped (insufficient Semaphore credits)');
     else if (smsError) notifSummary.push(`SMS failed: ${smsError}`);
 
     return {
       success: true,
       emailSent,
       smsSent,
+      smsSkipped,
+      smsDisabled,
+      smsInsufficientCredits,
       smsStatus,
       smsMessageId,
       smsLogId,
@@ -1000,18 +1085,21 @@ export async function sendInquirySms(params: {
       allowDuplicate: Boolean(params.allowDuplicate),
     });
 
+    const isSkipped = Boolean((res as any).skipped);
     try {
       await prisma.adminAuditLog.create({
         data: {
           activity: res.success
             ? `SMS accepted by Semaphore (${res.status || 'Pending'}) for inquiry ${inquiry.APP_ID}`
-            : `SMS failed for inquiry ${inquiry.APP_ID}`,
+            : isSkipped
+              ? `SMS skipped (${(res as any).status || 'Skipped'}) for inquiry ${inquiry.APP_ID}`
+              : `SMS failed for inquiry ${inquiry.APP_ID}`,
           category: 'INQUIRY_SMS',
           admin: admin.email,
-          status: res.success ? 'Success' : 'Failed',
+          status: res.success ? 'Success' : isSkipped ? 'Warning' : 'Failed',
           details: res.success
             ? `Recipient: ${normalizedPhone}, Message ID: ${res.messageId || 'N/A'}, Sender: ${(res as any).senderName || 'EternalRest'}`
-            : `Recipient: ${normalizedPhone}, Error: ${res.error || 'Unknown SMS error'}`,
+            : `Recipient: ${normalizedPhone}, Reason: ${res.error || 'Unknown SMS error'}`,
         },
       });
     } catch (_) {}
@@ -1029,6 +1117,8 @@ export async function sendInquirySms(params: {
         duplicatePrevented: Boolean((res as any).duplicatePrevented),
         unconfigured: Boolean((res as any).unconfigured),
         disabled: Boolean((res as any).disabled),
+        skipped: isSkipped,
+        insufficientCredits: Boolean((res as any).insufficientCredits),
         error: res.error || 'Failed to send SMS via Semaphore.',
       };
     }
@@ -1150,18 +1240,21 @@ export async function retryInquiryApprovalSms(id: number, recipientOverride?: st
       allowDuplicate: true, // Retrying a previously failed approval SMS
     });
 
+    const retrySkipped = Boolean((smsRes as any).skipped);
     try {
       await prisma.adminAuditLog.create({
         data: {
           activity: smsRes.success
             ? `Retried approval SMS accepted (${smsRes.status || 'Pending'}) for inquiry ${existing.APP_ID}`
-            : `Retry approval SMS failed for inquiry ${existing.APP_ID}`,
+            : retrySkipped
+              ? `Retry approval SMS skipped (${(smsRes as any).status || 'Skipped'}) for inquiry ${existing.APP_ID}`
+              : `Retry approval SMS failed for inquiry ${existing.APP_ID}`,
           category: 'INQUIRY_APPROVAL_SMS_RETRIED',
           admin: admin.email,
-          status: smsRes.success ? 'Success' : 'Failed',
+          status: smsRes.success ? 'Success' : retrySkipped ? 'Warning' : 'Failed',
           details: smsRes.success
             ? `Recipient: ${normalizedPhone}, Message ID: ${smsRes.messageId || 'N/A'}`
-            : `Recipient: ${normalizedPhone}, Error: ${smsRes.error || 'Unknown error'}`,
+            : `Recipient: ${normalizedPhone}, Reason: ${smsRes.error || 'Unknown error'}`,
         },
       });
     } catch (_) {}
@@ -1176,6 +1269,9 @@ export async function retryInquiryApprovalSms(id: number, recipientOverride?: st
         messageId: (smsRes as any).messageId || null,
         smsLogId: (smsRes as any).smsLogId || null,
         recipient: normalizedPhone,
+        disabled: Boolean((smsRes as any).disabled),
+        skipped: retrySkipped,
+        insufficientCredits: Boolean((smsRes as any).insufficientCredits),
         error: smsRes.error || 'Failed to retry approval SMS.',
       };
     }

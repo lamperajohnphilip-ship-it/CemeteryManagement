@@ -1194,7 +1194,7 @@
 }
 
 .eraseTool svg {
-  fill: rgba(239, 242, 235, 0.12);
+  fill: none;
 }
 
 .iconTool:disabled {

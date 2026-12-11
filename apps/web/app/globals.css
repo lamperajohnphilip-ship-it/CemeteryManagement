@@ -223,7 +223,7 @@ html[data-portal="user"][data-user-theme="dark"] {
   html[data-theme="light"],
   html[data-portal="admin"][data-admin-theme="dark"],
 html[data-portal="user"][data-user-theme="dark"] {
-    --navbar-height: 88px;
+    --navbar-height: 60px;
   }
 }
 
