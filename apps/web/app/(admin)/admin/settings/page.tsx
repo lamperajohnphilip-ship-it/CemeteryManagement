@@ -183,7 +183,7 @@ export default function AdminSettingsPage() {
   const [email, setEmail] = useState('admin@jasaan.gov.ph');
   const [contactNumber, setContactNumber] = useState('+63 88 888 0000');
   const [role, setRole] = useState('Super Administrator');
-  const [department, setDepartment] = useState('MEEDO - Municipal Environment & Natural Resources Office');
+  const [department, setDepartment] = useState('MEEDO - Municipal Economic Enterprises Development Office');
   const [avatar, setAvatar] = useState<string | null>(null);
   const [adminCreatedAt, setAdminCreatedAt] = useState<string | null>(null);
 
@@ -203,7 +203,7 @@ export default function AdminSettingsPage() {
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminUsername, setNewAdminUsername] = useState('');
   const [newAdminRole, setNewAdminRole] = useState('Staff Administrator');
-  const [newAdminDept, setNewAdminDept] = useState('MEEDO - Municipal Cemetery Office');
+  const [newAdminDept, setNewAdminDept] = useState('MEEDO - Municipal Economic Enterprises Development Office');
   const [newAdminPhone, setNewAdminPhone] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
 
@@ -218,7 +218,7 @@ export default function AdminSettingsPage() {
   const [systemLogo, setSystemLogo] = useState<string | null>(null);
   const [sysContactNumber, setSysContactNumber] = useState('+63 88 888 0000');
   const [officialEmail, setOfficialEmail] = useState('admin@jasaan.gov.ph');
-  const [officeAddress, setOfficeAddress] = useState('MEEDO Office, Municipal Hall, Jasaan, Misamis Oriental');
+  const [officeAddress, setOfficeAddress] = useState('MEEDO (Municipal Economic Enterprises Development Office), Municipal Hall, Jasaan, Misamis Oriental');
   const [userAccessEnabled, setUserAccessEnabled] = useState(true);
   const [inquiriesEnabled, setInquiriesEnabled] = useState(true);
   const [announcementsEnabled, setAnnouncementsEnabled] = useState(true);
@@ -332,7 +332,7 @@ export default function AdminSettingsPage() {
           setEmail(a.email || currentAdminEmail);
           setContactNumber(a.contactNumber || '+63 88 888 0000');
           setRole(a.role || 'Super Administrator');
-          setDepartment(a.department || 'MEEDO - Municipal Environment & Natural Resources Office');
+          setDepartment(a.department || 'MEEDO - Municipal Economic Enterprises Development Office');
           setAvatar(a.avatar || null);
           setSessionTimeout(a.sessionTimeout || s.sessionTimeout || 60);
           setAdminCreatedAt(
@@ -460,6 +460,9 @@ export default function AdminSettingsPage() {
         role,
       });
       if (res.success) {
+        if (contactNumber.trim()) {
+          setSysContactNumber(contactNumber.trim());
+        }
         localStorage.setItem(
           'adminProfile',
           JSON.stringify({ emailAddress: email, name: fullName, username, contactNumber, department, role, avatar })
@@ -469,7 +472,14 @@ export default function AdminSettingsPage() {
             detail: { name: fullName, role, avatar },
           })
         );
-        showToast('Admin profile updated successfully!', 'success');
+        if (contactNumber.trim()) {
+          window.dispatchEvent(
+            new CustomEvent('eternalrest:contact-updated', {
+              detail: { contactNumber: contactNumber.trim() },
+            })
+          );
+        }
+        showToast('Admin profile & Contact Us number updated successfully!', 'success');
         fetchAuditLogs();
       } else {
         showToast(res.error || 'Failed to update profile.', 'error');
@@ -1126,6 +1136,7 @@ export default function AdminSettingsPage() {
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel}>Contact Number</label>
                     <input type="text" className={styles.formInput} value={contactNumber} onChange={(e) => setContactNumber(e.target.value)} />
+                    <span className={styles.formHint}>Saving updates the hotline number shown on the public Contact Us page.</span>
                   </div>
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel}>Department / Office</label>

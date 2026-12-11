@@ -2,6 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import styles from '../cemetery-overview/page.module.css';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
 
 interface Feedback {
   id: number;
@@ -11,7 +16,8 @@ interface Feedback {
 }
 
 export default function FeedbackPage() {
-  const [feedbackList, setFeedbackList] = useState<Feedback[]>([]);
+  const cachedFeedback = getAdminClientCache<Feedback[]>('feedback:list', 30_000);
+  const [feedbackList, setFeedbackList] = useState<Feedback[]>(cachedFeedback?.data ?? []);
 
   useEffect(() => {
     loadFeedback();
@@ -19,14 +25,19 @@ export default function FeedbackPage() {
     // Auto-update if local storage changes
     const handleStorage = (e: StorageEvent) => {
       if (e.key === 'cemeteryFeedback' || e.key === 'user_feedback') {
-        loadFeedback();
+        loadFeedback(true);
       }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  const loadFeedback = async () => {
+  const loadFeedback = async (force = false) => {
+    const cached = !force ? getAdminClientCache<Feedback[]>('feedback:list', 30_000) : null;
+    if (cached && !cached.isStale) {
+      setFeedbackList(cached.data);
+      return;
+    }
     // Try to get from API first
     let serverFeedback: Feedback[] = [];
     try {
@@ -68,6 +79,7 @@ export default function FeedbackPage() {
     // Sort by newest first
     parsed.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     setFeedbackList(parsed);
+    setAdminClientCache('feedback:list', parsed);
   };
 
   const avgRating = feedbackList.length > 0 
@@ -81,6 +93,8 @@ export default function FeedbackPage() {
     if (confirm('Are you sure you want to delete this feedback?')) {
       const updated = feedbackList.filter(f => f.id !== id);
       setFeedbackList(updated);
+      setAdminClientCache('feedback:list', updated);
+      invalidateAdminClientCache('feedback:list');
       localStorage.setItem('cemeteryFeedback', JSON.stringify(updated));
       localStorage.setItem('user_feedback', JSON.stringify(updated));
 

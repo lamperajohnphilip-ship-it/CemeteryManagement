@@ -44,7 +44,14 @@ export async function POST(req: NextRequest) {
         sentBy,
       });
 
-      return NextResponse.json(result, { status: result.success ? 200 : 400 });
+      const statusCode = (result as any).disabled
+        ? 503
+        : (result as any).insufficientCredits
+          ? 402
+          : result.success
+            ? 200
+            : 400;
+      return NextResponse.json(result, { status: statusCode });
     }
 
     // Handle Single SMS (can auto-resolve recipient from linked DB record if relational ID provided)
@@ -76,6 +83,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!result.success) {
+      const httpStatus =
+        (result as any).unconfigured || (result as any).disabled
+          ? 503
+          : (result as any).insufficientCredits
+            ? 402
+            : 400;
       return NextResponse.json(
         {
           success: false,
@@ -85,9 +98,13 @@ export async function POST(req: NextRequest) {
           smsLogId: (result as any).smsLogId || null,
           unconfigured: (result as any).unconfigured || false,
           disabled: (result as any).disabled || false,
+          skipped: (result as any).skipped || false,
+          insufficientCredits: (result as any).insufficientCredits || false,
+          availableCredits: (result as any).availableCredits ?? null,
+          requiredCredits: (result as any).requiredCredits ?? null,
           duplicatePrevented: (result as any).duplicatePrevented || false,
         },
-        { status: (result as any).unconfigured || (result as any).disabled ? 503 : 400 }
+        { status: httpStatus }
       );
     }
 

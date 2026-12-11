@@ -1727,3 +1727,491 @@
   border-color: var(--primary);
 }
 
+
+/* ================================================================
+   GLOBAL SMS ON/OFF CONTROL & SEMAPHORE CREDIT BALANCE DECK
+   ================================================================ */
+
+.controlDeckGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  margin-bottom: 18px;
+  align-items: stretch;
+}
+
+@media (max-width: 980px) {
+  .controlDeckGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.controlCard {
+  background: var(--admin-panel-bg);
+  border: 1px solid var(--admin-border);
+  border-top: 3px solid var(--primary-secondary);
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.controlCardOn {
+  border-top-color: var(--primary);
+}
+
+.controlCardOff {
+  border-top-color: var(--status-err-text);
+}
+
+.creditCardOk {
+  border-top-color: var(--primary);
+}
+
+.creditCardLow {
+  border-top-color: var(--brass);
+}
+
+.creditCardCritical,
+.creditCardError {
+  border-top-color: var(--status-err-text);
+}
+
+.controlCardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.controlEyebrow {
+  display: block;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brass-text);
+  margin-bottom: 3px;
+}
+
+.controlTitle {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.28rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+  line-height: 1.2;
+}
+
+.switchCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switchStateLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.switchStateOn {
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  color: var(--primary-text);
+}
+
+.switchStateOff {
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+}
+
+.toggleSwitch {
+  position: relative;
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.toggleSwitch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.toggleSwitchOn {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.toggleSwitchOff {
+  background: var(--bg-subtle);
+  border-color: var(--admin-border);
+}
+
+.toggleThumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+
+.toggleSwitchOn .toggleThumb {
+  transform: translateX(24px);
+}
+
+.toggleSwitchOff .toggleThumb {
+  transform: translateX(0);
+}
+
+.statusIndicatorBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+
+.statusIndicatorBox .statusDot {
+  margin-top: 5px;
+}
+
+.statusIndicatorOn {
+  background: var(--status-ok-bg);
+  border-color: var(--status-ok-border);
+}
+
+.statusIndicatorOff {
+  background: var(--status-err-bg);
+  border-color: var(--status-err-border);
+}
+
+.statusIndicatorTitle {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.statusIndicatorSub {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.48;
+}
+
+.controlFootRow {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--admin-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.controlMetaText {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.btnDangerOutline {
+  background: transparent;
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btnDangerOutline:hover:not(:disabled) {
+  background: var(--status-err-bg);
+  border-color: var(--status-err-text);
+}
+
+.btnDangerOutline:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btnDangerSolid {
+  background: #b91c1c;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.btnDangerSolid:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.btnDangerSolid:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── Semaphore Credit Balance Card ── */
+.creditHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.creditStatusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.creditPillOk {
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+  color: var(--primary-text);
+}
+
+.creditPillWarn {
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--brass-text);
+}
+
+.creditPillErr {
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+}
+
+.creditPillNeutral {
+  background: var(--bg-subtle);
+  border: 1px solid var(--admin-border);
+  color: var(--text-secondary);
+}
+
+.creditMainRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.creditNumberWrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.creditNumber {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 2.35rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.creditUnit {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.creditNumberMuted {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.creditNumberUnavailable {
+  font-family: 'Cormorant Garamond', serif;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--status-err-text);
+  line-height: 1.1;
+}
+
+.creditSubMeta {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.creditErrorText {
+  color: var(--status-err-text);
+  font-weight: 500;
+}
+
+.creditInlineNotice {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--brass-text);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.thresholdRow {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--admin-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.thresholdLabel {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.thresholdControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thresholdInput {
+  width: 78px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-input-bg);
+  color: var(--text-primary);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.78rem;
+  text-align: right;
+}
+
+.thresholdInput:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.thresholdUnit {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+/* ── Skipped Badge & History Reason Subtext ── */
+.badgeSkipped {
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--brass-text);
+}
+
+.historyReasonSub {
+  margin-top: 4px;
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Compose Guard Banners ── */
+.composeBlockBanner,
+.composeBlockBannerError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.composeBlockBanner {
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  color: var(--brass-text);
+}
+
+.composeBlockBannerError {
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+}
+
+/* ── Confirm Toggle Modal Content ── */
+.confirmListBox,
+.confirmListBoxWarn {
+  padding: 14px 16px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.confirmListBox {
+  background: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+}
+
+.confirmListBoxWarn {
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+}
+
+.confirmBullets {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.confirmCreditNote {
+  margin: 10px 0 0 0;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.payorFooterOutlineGold:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btnSendSm:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+}

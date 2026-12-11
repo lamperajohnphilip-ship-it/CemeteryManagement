@@ -28,6 +28,21 @@ export interface SemaphoreAccountResponse {
   credit_balance: number;
 }
 
+export interface SemaphoreBalanceResult {
+  success: boolean;
+  configured: boolean;
+  creditBalance: number | null;
+  accountName?: string | null;
+  accountStatus?: string | null;
+  accountId?: number | null;
+  senderName?: string;
+  activeSenderNames?: string[];
+  senderNameWarning?: string;
+  retrievedAt?: string;
+  httpStatus?: number;
+  error?: string;
+}
+
 export interface SemaphoreMessageItem {
   message_id?: number | string;
   user_id?: number;
@@ -53,6 +68,32 @@ export interface SemaphoreSenderNameItem {
 
 const SENDER_CACHE_TTL_MS = 5 * 60 * 1000;
 let cachedSenderNames: { fetchedAt: number; items: SemaphoreSenderNameItem[] } | null = null;
+
+// Short-lived in-memory cache ONLY for pre-flight credit checks during rapid back-to-back dispatches.
+// Manual balance refreshes always bypass cache (forceRefresh = true), and every send invalidates it.
+const BALANCE_PREFLIGHT_CACHE_TTL_MS = 15 * 1000;
+let cachedAccountBalance: { fetchedAt: number; result: SemaphoreBalanceResult } | null = null;
+
+export function invalidateSemaphoreBalanceCache() {
+  cachedAccountBalance = null;
+}
+
+/**
+ * Detects whether a Semaphore gateway error message indicates insufficient credits/balance.
+ */
+export function isInsufficientCreditError(errorText?: string | null): boolean {
+  if (!errorText) return false;
+  const lower = errorText.toLowerCase();
+  return (
+    lower.includes('insufficient') ||
+    lower.includes('not enough credit') ||
+    lower.includes('no credit') ||
+    lower.includes('low balance') ||
+    lower.includes('out of credit') ||
+    lower.includes('credit balance is 0') ||
+    (lower.includes('credit') && (lower.includes('zero') || lower.includes('depleted') || lower.includes('exhaust')))
+  );
+}
 
 function cleanEnvValue(val?: string | null): string {
   if (!val) return '';
@@ -324,6 +365,30 @@ export async function fetchSemaphoreAccount(): Promise<{
       };
     }
 
+    const rawBalance = parsed?.credit_balance;
+    const numericBalance =
+      typeof rawBalance === 'number'
+        ? rawBalance
+        : typeof rawBalance === 'string' && rawBalance.trim() !== ''
+          ? Number(rawBalance)
+          : NaN;
+
+    if (!parsed || typeof parsed !== 'object' || !Number.isFinite(numericBalance)) {
+      return {
+        success: false,
+        configured: true,
+        httpStatus: res.status,
+        error: 'Semaphore returned an unexpected account response without a valid credit_balance field.',
+      };
+    }
+
+    const normalizedAccount: SemaphoreAccountResponse = {
+      account_id: Number(parsed.account_id) || 0,
+      account_name: String(parsed.account_name || ''),
+      status: String(parsed.status || 'Active'),
+      credit_balance: numericBalance,
+    };
+
     const activeSenderNames = sendersRes.activeSenderNames || [];
     let senderNameWarning: string | undefined;
     if (
@@ -340,7 +405,7 @@ export async function fetchSemaphoreAccount(): Promise<{
       senderName: cfg.senderName,
       activeSenderNames,
       senderNameWarning,
-      account: parsed as SemaphoreAccountResponse,
+      account: normalizedAccount,
     };
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';
@@ -352,6 +417,55 @@ export async function fetchSemaphoreAccount(): Promise<{
         : sanitizeErrorText(err?.message || 'Network error reaching Semaphore API.', cfg.apiKey),
     };
   }
+}
+
+/**
+ * Retrieves the live Semaphore credit balance from GET /account.
+ * Never returns a stale or simulated balance on failure.
+ * Use forceRefresh = true for explicit administrator refreshes.
+ */
+export async function fetchSemaphoreCreditBalance(options?: {
+  forceRefresh?: boolean;
+}): Promise<SemaphoreBalanceResult> {
+  const forceRefresh = options?.forceRefresh !== false;
+
+  if (
+    !forceRefresh &&
+    cachedAccountBalance &&
+    Date.now() - cachedAccountBalance.fetchedAt < BALANCE_PREFLIGHT_CACHE_TTL_MS
+  ) {
+    return cachedAccountBalance.result;
+  }
+
+  const res = await fetchSemaphoreAccount();
+  if (!res.success || !res.account || !Number.isFinite(res.account.credit_balance)) {
+    // Clear cache on failure so we never treat a stale balance as current
+    cachedAccountBalance = null;
+    return {
+      success: false,
+      configured: res.configured,
+      creditBalance: null,
+      httpStatus: res.httpStatus,
+      error: res.error || 'Unable to retrieve credit balance from Semaphore.',
+    };
+  }
+
+  const result: SemaphoreBalanceResult = {
+    success: true,
+    configured: true,
+    creditBalance: res.account.credit_balance,
+    accountName: res.account.account_name || null,
+    accountStatus: res.account.status || null,
+    accountId: res.account.account_id || null,
+    senderName: res.senderName,
+    activeSenderNames: res.activeSenderNames || [],
+    senderNameWarning: res.senderNameWarning,
+    retrievedAt: new Date().toISOString(),
+    httpStatus: res.httpStatus,
+  };
+
+  cachedAccountBalance = { fetchedAt: Date.now(), result };
+  return result;
 }
 
 async function dispatchSingleSemaphorePost(
@@ -497,6 +611,7 @@ export async function sendSemaphoreMessage(params: {
         };
       }
 
+      invalidateSemaphoreBalanceCache();
       return {
         success: true,
         configured: true,
@@ -510,12 +625,17 @@ export async function sendSemaphoreMessage(params: {
       };
     }
 
+    const parsedErr = parseGatewayError(attempt.httpStatus, attempt.parsed, cfg.apiKey);
+    if (isInsufficientCreditError(parsedErr)) {
+      invalidateSemaphoreBalanceCache();
+    }
+
     return {
       success: false,
       configured: true,
       httpStatus: attempt.httpStatus,
       senderName: chosenSender,
-      error: parseGatewayError(attempt.httpStatus, attempt.parsed, cfg.apiKey),
+      error: parsedErr,
     };
   } catch (err: any) {
     const isTimeout = err?.name === 'AbortError';

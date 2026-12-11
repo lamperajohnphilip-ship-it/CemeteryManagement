@@ -1,0 +1,717 @@
+/* ========================================================
+   CONTACT US MODULE — ETERNAL REST USER PORTAL
+   Real-Time Schedule & Balanced Emerald Garden Layout
+   ======================================================== */
+
+.mainContent {
+  position: relative;
+  z-index: 1;
+  padding-top: calc(var(--navbar-height, 68px) + 10px);
+  min-height: calc(100vh - var(--navbar-height, 68px));
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Header Banner ── */
+.pageHeader {
+  text-align: center;
+  padding: 2.2rem 1.5rem 1.75rem;
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.eyebrow {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+  color: var(--brass-text);
+  margin-bottom: 0.75rem;
+}
+
+.pageTitle {
+  font-family: 'Cinzel', serif;
+  font-size: clamp(2rem, 4.2vw, 3rem);
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+}
+
+.pageTitle em {
+  color: var(--primary-secondary);
+  font-style: normal;
+}
+
+.headerDivider {
+  width: 84px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+  margin: 1rem auto;
+}
+
+.headerSubtitle {
+  font-size: 0.98rem;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  max-width: 660px;
+  margin: 0 auto;
+}
+
+/* ── Live Real-Time Status Strip in Hero ── */
+.liveBanner {
+  margin: 1.25rem auto 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.75rem;
+  padding: 0.58rem 1.05rem;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.82rem;
+}
+
+.livePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.26rem 0.72rem;
+  border-radius: 999px;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.71rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.liveDotPulse {
+  animation: pulseDot 1.8s ease-in-out infinite;
+}
+
+.liveClockText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.liveSeparator {
+  color: var(--text-tertiary);
+}
+
+.liveDetailText {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+/* Status Tones */
+.statusOpen {
+  background: var(--status-ok-bg);
+  color: var(--status-ok-text);
+  border: 1px solid var(--status-ok-border);
+}
+
+.statusClosingSoon {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  border: 1px solid var(--status-warn-border);
+}
+
+.statusClosed {
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+  border: 1px solid var(--status-err-border);
+}
+
+.statusNeutral {
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-text);
+  border: 1px solid var(--status-neutral-border);
+}
+
+/* ── Main Container ── */
+.container {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 1.5rem 2.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  flex: 1;
+}
+
+/* ── 4 Contact Info Cards ── */
+.infoGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+.infoCard {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-top: 3px solid var(--primary-secondary);
+  border-radius: 13px;
+  padding: 1.25rem 1.2rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.infoCard:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary-soft-border);
+  border-top-color: var(--primary);
+  box-shadow: var(--shadow-md);
+}
+
+.infoCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.15rem;
+}
+
+.infoIconWrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  color: var(--primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.infoTag {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.miniStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.miniDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.infoLabel {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.infoValue,
+.infoValueLink {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.infoValueLink:hover {
+  color: var(--primary-text);
+}
+
+.infoSubNote {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin-top: auto;
+  padding-top: 0.25rem;
+}
+
+.infoActionsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: auto;
+  padding-top: 0.35rem;
+}
+
+.infoActionLink {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--primary-text);
+  text-decoration: none;
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.infoActionLink:hover {
+  text-decoration: underline;
+}
+
+.copyBtn {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.7rem;
+  padding: 0.26rem 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.copyBtn:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
+  color: var(--primary-text);
+}
+
+/* ── Balanced 2-Column Main Row: Schedule + Map ── */
+.mainGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: stretch;
+}
+
+.panelCard {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 1.6rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.1rem;
+}
+
+.cardEyebrow {
+  display: block;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--brass-text);
+  margin-bottom: 0.32rem;
+}
+
+.panelTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+/* ── Weekly Schedule List ── */
+.scheduleList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.scheduleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.58rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  background: var(--bg-subtle);
+  border: 1px solid transparent;
+}
+
+.scheduleRowToday {
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
+  font-weight: 600;
+}
+
+.scheduleRowWeekend {
+  opacity: 0.88;
+}
+
+.scheduleDayWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.scheduleDay {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.todayTag {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-on-solid);
+}
+
+.scheduleHours {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--primary-text);
+  font-weight: 500;
+}
+
+.scheduleHoursClosed {
+  color: var(--status-err-text);
+  font-weight: 600;
+}
+
+.scheduleFootNote {
+  margin-top: auto;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+/* ── Map Card ── */
+.directionsBtn {
+  flex-shrink: 0;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  padding: 0.42rem 0.78rem;
+  border-radius: 7px;
+  text-decoration: none;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.directionsBtn:hover {
+  background: var(--primary);
+  color: var(--primary-on-solid);
+}
+
+.mapFrameWrap {
+  width: 100%;
+  flex: 1;
+  min-height: 245px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  margin-bottom: 1rem;
+}
+
+.mapFrame {
+  width: 100%;
+  height: 100%;
+  min-height: 245px;
+  border: 0;
+  display: block;
+}
+
+.visitNotes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.25rem;
+}
+
+.visitNoteItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.visitBullet {
+  color: var(--brass-text);
+  font-weight: 700;
+}
+
+/* ── Full-Width Quick Citizen Services ── */
+.servicesSection,
+.faqSection {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 1.6rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.sectionHeader {
+  margin-bottom: 1.15rem;
+}
+
+.sectionTitle {
+  font-family: 'Cinzel', serif;
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sectionTitle span {
+  color: var(--primary-text);
+}
+
+.servicesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.serviceCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.15rem;
+  border-radius: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  text-decoration: none;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.serviceCard:hover {
+  border-color: var(--primary-soft-border);
+  background: var(--bg-hover);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.serviceCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.25rem;
+}
+
+.serviceIconWrap {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  color: var(--primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.serviceArrow {
+  color: var(--primary-text);
+  font-weight: 700;
+  font-size: 1rem;
+  transition: transform 0.18s ease;
+}
+
+.serviceCard:hover .serviceArrow {
+  transform: translateX(3px);
+}
+
+.serviceTitle {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.serviceDesc {
+  font-size: 0.83rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* ── FAQ Section ── */
+.faqList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.faqItem {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  transition: border-color 0.18s ease;
+}
+
+.faqItemOpen {
+  border-color: var(--primary-soft-border);
+  background: var(--bg-surface);
+}
+
+.faqTrigger {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0.95rem 1.15rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.faqChevron {
+  flex-shrink: 0;
+  color: var(--primary-text);
+  transition: transform 0.2s ease;
+}
+
+.faqChevronOpen {
+  transform: rotate(180deg);
+}
+
+.faqAnswer {
+  padding: 0 1.15rem 1rem;
+  font-size: 0.89rem;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+/* ── Footer ── */
+.footer {
+  position: relative;
+  z-index: 1;
+  padding: 1.6rem 1.5rem;
+  text-align: center;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  margin-top: auto;
+}
+
+.footerText {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+/* ── Responsive Breakpoints ── */
+@media (max-width: 1024px) {
+  .infoGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mainGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .servicesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .pageHeader {
+    padding: 1.85rem 1rem 1.35rem;
+  }
+
+  .liveBanner {
+    border-radius: 14px;
+    padding: 0.72rem 0.95rem;
+    flex-direction: column;
+    gap: 0.38rem;
+    width: 100%;
+  }
+
+  .liveSeparator {
+    display: none;
+  }
+
+  .container {
+    padding: 0 1rem 2.25rem;
+    gap: 1.15rem;
+  }
+
+  .infoGrid {
+    grid-template-columns: 1fr;
+    gap: 0.85rem;
+  }
+
+  .panelCard,
+  .servicesSection,
+  .faqSection {
+    padding: 1.2rem;
+  }
+
+  .panelHeader {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .mapFrameWrap,
+  .mapFrame {
+    min-height: 220px;
+  }
+}

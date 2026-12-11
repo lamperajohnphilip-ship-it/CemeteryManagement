@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from 'react';
 import styles from './CemeteryVectorMap.module.css';
 import {
   getDefaultPlotPosition,
@@ -243,7 +243,7 @@ function clampViewBox(
   };
 }
 
-export default function CemeteryVectorMap({
+function CemeteryVectorMapComponent({
   cemeteryName,
   plots,
   roads,
@@ -2168,7 +2168,12 @@ export default function CemeteryVectorMap({
                             : 'Select a grave or road to delete'
                     }
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3.7 14.2 9.9-10a1.8 1.8 0 0 1 2.6 0l4.1 4.1a1.8 1.8 0 0 1 0 2.6l-7.9 8H7.2l-3.5-3.5a.9.9 0 0 1 0-1.2Z" /><path d="m9.2 8.7 6.1 6.1M3.5 20.5h17" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M4 7h16" />
+                      <path d="M10 11v6M14 11v6" />
+                      <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+                      <path d="M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
+                    </svg>
                   </button>
                   <span className={styles.paletteDivider} aria-hidden="true" />
                   <button
@@ -2187,7 +2192,10 @@ export default function CemeteryVectorMap({
                     title="Draw road (L)"
                     disabled={!isAddingRoad && roads.length >= 200}
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 17 12-12 3 3L7 20l-4 1 1-4Z" /><path d="m14.5 6.5 3 3M3 22h18" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M6 20 9.5 4M18 20 14.5 4" />
+                      <path d="M12 6v2.5M12 11.2v2.6M12 16.5V19" />
+                    </svg>
                   </button>
                   <button
                     type="button"
@@ -2203,7 +2211,10 @@ export default function CemeteryVectorMap({
                     title="Place landmark"
                     disabled={!isAddingLandmark && landmarks.length >= 500}
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z" /><circle cx="12" cy="9" r="2.5" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M12 21.5s6.8-6 6.8-12a6.8 6.8 0 1 0-13.6 0c0 6 6.8 12 6.8 12Z" />
+                      <circle cx="12" cy="9.5" r="2.4" />
+                    </svg>
                   </button>
                   <button
                     type="button"
@@ -2220,7 +2231,10 @@ export default function CemeteryVectorMap({
                     title="Add cemetery section"
                     disabled={!isAddingSection && sections.length >= 100}
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" /><path d="M3 12h18M12 3v18" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <rect x="4" y="4" width="16" height="16" rx="2" strokeDasharray="3.2 2.4" />
+                      <path d="M12 4v16M4 12h16" strokeOpacity="0.6" />
+                    </svg>
                   </button>
                   <button
                     type="button"
@@ -2234,7 +2248,11 @@ export default function CemeteryVectorMap({
                     aria-label={isAddingPlot ? 'Cancel adding grave' : 'Add grave'}
                     title="Add grave (R)"
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" /><path d="M8 9h8M8 12h8" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M6 19.5V10a5 5 0 0 1 10 0v2" />
+                      <path d="M4 19.5h10" />
+                      <path d="M17.5 14v6M14.5 17h6" />
+                    </svg>
                   </button>
                   <button
                     type="button"
@@ -2251,7 +2269,12 @@ export default function CemeteryVectorMap({
                     title="Resize grave"
                     disabled={!selectedPlotId}
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19V5h9M10 5l4-4 4 4M19 5v14H5m14-5 4 5-4 5" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M15 4h5v5" />
+                      <path d="M9 20H4v-5" />
+                      <path d="M20 4 14 10" />
+                      <path d="M4 20l6-6" />
+                    </svg>
                   </button>
                   <button
                     type="button"
@@ -2267,7 +2290,11 @@ export default function CemeteryVectorMap({
                     aria-label="Adjust map ground"
                     title="Adjust map ground"
                   >
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /><path d="M9 12h6M12 9v6" /><path d="M4 9V4h5M20 15v5h-5" /></svg>
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M12 3v4M12 17v4M3 12h4M17 12h4" />
+                      <path d="m9.5 5.5 2.5-2.5 2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5" />
+                      <rect x="9" y="9" width="6" height="6" rx="1" />
+                    </svg>
                   </button>
                   <span className={styles.paletteDivider} aria-hidden="true" />
                   <div className={styles.layerToolWrap} data-layer-menu>
@@ -2344,7 +2371,11 @@ export default function CemeteryVectorMap({
                           disabled={selectedRoadPointIndex === null || roads.length >= 200}
                           aria-label="Add connecting road upward"
                           title="Add connecting road upward"
-                        >↑</button>
+                        >
+                          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" />
+                          </svg>
+                        </button>
                         <button
                           type="button"
                           className={styles.roadBranchRight}
@@ -2352,7 +2383,11 @@ export default function CemeteryVectorMap({
                           disabled={selectedRoadPointIndex === null || roads.length >= 200}
                           aria-label="Add connecting road to the right"
                           title="Add connecting road to the right"
-                        >→</button>
+                        >
+                          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M5 10h10M10.5 5.5 15 10l-4.5 4.5" />
+                          </svg>
+                        </button>
                         <button
                           type="button"
                           className={styles.roadBranchDown}
@@ -2360,7 +2395,11 @@ export default function CemeteryVectorMap({
                           disabled={selectedRoadPointIndex === null || roads.length >= 200}
                           aria-label="Add connecting road downward"
                           title="Add connecting road downward"
-                        >↓</button>
+                        >
+                          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M10 5v10M5.5 10.5 10 15l4.5-4.5" />
+                          </svg>
+                        </button>
                         <button
                           type="button"
                           className={styles.roadBranchLeft}
@@ -2368,8 +2407,16 @@ export default function CemeteryVectorMap({
                           disabled={selectedRoadPointIndex === null || roads.length >= 200}
                           aria-label="Add connecting road to the left"
                           title="Add connecting road to the left"
-                        >←</button>
-                        <span className={styles.roadBranchCenter} aria-hidden="true">●</span>
+                        >
+                          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M15 10H5M9.5 5.5 5 10l4.5 4.5" />
+                          </svg>
+                        </button>
+                        <span className={styles.roadBranchCenter} aria-hidden="true">
+                          <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor">
+                            <circle cx="6" cy="6" r="3.5" />
+                          </svg>
+                        </span>
                       </div>
                     </div>
                     <div className={styles.widthControl} role="group" aria-label="Selected road width">
@@ -2570,16 +2617,27 @@ export default function CemeteryVectorMap({
         )}
 
         <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
-          <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in">
-            +
+          <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in (+)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
           </button>
           <span className={styles.zoomLevel} aria-live="polite">{zoomPercent}%</span>
-          <button type="button" className={styles.controlButton} onClick={() => zoomAt(0.8)} aria-label="Zoom out" title="Zoom out">
-            −
+          <button type="button" className={styles.controlButton} onClick={() => zoomAt(0.8)} aria-label="Zoom out" title="Zoom out (-)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
           </button>
           <span className={styles.controlDivider} />
-          <button type="button" className={styles.controlButton} onClick={resetView} aria-label="Reset map view" title="Reset map view">
-            <span className={styles.fitIcon} aria-hidden="true" />
+          <button type="button" className={styles.controlButton} onClick={resetView} aria-label="Reset map view" title="Fit to screen (0)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="2.5" x2="12" y2="6" />
+              <line x1="12" y1="18" x2="12" y2="21.5" />
+              <line x1="2.5" y1="12" x2="6" y2="12" />
+              <line x1="18" y1="12" x2="21.5" y2="12" />
+            </svg>
           </button>
           <button
             type="button"
@@ -2588,7 +2646,21 @@ export default function CemeteryVectorMap({
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           >
-            <span className={`${styles.fullscreenIcon} ${isFullscreen ? styles.fullscreenIconExit : ''}`} aria-hidden="true" />
+            {isFullscreen ? (
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="4 14 10 14 10 20" />
+                <polyline points="20 10 14 10 14 4" />
+                <line x1="14" y1="10" x2="21" y2="3" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            ) : (
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="15 3 21 3 21 9" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            )}
           </button>
         </div>
 
@@ -2667,3 +2739,6 @@ export default function CemeteryVectorMap({
     </div>
   );
 }
+
+const CemeteryVectorMap = memo(CemeteryVectorMapComponent);
+export default CemeteryVectorMap;

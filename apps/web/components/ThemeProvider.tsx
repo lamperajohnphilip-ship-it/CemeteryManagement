@@ -76,20 +76,26 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [adminAccountKey]
   );
 
-  // Synchronously load & apply ONLY the active portal's theme before paint on every route/portal change
+  // Synchronously load & apply ONLY the active portal's theme before paint on portal/auth boundary changes
   useIsomorphicLayoutEffect(() => {
     if (isAuthPage) {
-      setPreferenceState(DEFAULT_THEME_PREFERENCE);
+      setPreferenceState((prev) =>
+        prev.mode === DEFAULT_THEME_PREFERENCE.mode && prev.accent === DEFAULT_THEME_PREFERENCE.accent
+          ? prev
+          : DEFAULT_THEME_PREFERENCE
+      );
       applyThemeToDocument(DEFAULT_THEME_PREFERENCE, 'admin', true);
       setMounted(true);
       return;
     }
     const accountKey = resolveAccountKey(portal);
     const stored = readStoredTheme(portal, accountKey);
-    setPreferenceState(stored);
+    setPreferenceState((prev) =>
+      prev.mode === stored.mode && prev.accent === stored.accent ? prev : stored
+    );
     applyThemeToDocument(stored, portal, false);
     setMounted(true);
-  }, [portal, isAuthPage, pathname, resolveAccountKey]);
+  }, [portal, isAuthPage, resolveAccountKey]);
 
   // Sync across browser tabs ONLY for the SAME portal (Admin tab NEVER affects User tab, User tab NEVER affects Admin tab)
   useEffect(() => {

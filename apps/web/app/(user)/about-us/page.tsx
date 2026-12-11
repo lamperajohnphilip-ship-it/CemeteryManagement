@@ -13,8 +13,8 @@ export default function AboutPage() {
       </div>
 
       <div className={styles.aboutDescription}>
-        <p>The <span className={styles.highlight}>Eternal Rest Cemetery Management System</span> is a comprehensive digital platform designed to streamline and modernize the management of the Jasaan Municipal Cemetery. Our system provides an efficient, transparent, and accessible way for families and administrators to manage burial records, inquiries, payments, and cemetery information.</p>
-        <p>Developed with the community in mind, we aim to preserve the dignity of remembrance while embracing technology to serve the people of Jasaan and Misamis Oriental better.</p>
+        <p>The <span className={styles.highlight}>Eternal Rest Cemetery Management System</span> is a comprehensive digital platform designed to streamline and modernize the management of the Jasaan Municipal Cemetery. Operated under the <span className={styles.highlight}>Municipal Economic Enterprises Development Office (MEEDO)</span> of the Municipality of Jasaan, Misamis Oriental, our system provides an efficient, transparent, and accessible way for families and administrators to manage burial records, inquiries, payments, and cemetery information.</p>
+        <p>As the local government office overseeing key municipal economic enterprises—including the <span className={styles.highlight}>Jasaan Municipal Cemetery</span> and the <span className={styles.highlight}>LGU Jasaan Water Supply System</span> (the local government-managed water utility serving the municipality of Jasaan, Misamis Oriental)—MEEDO is committed to transparent, community-focused public service that preserves the dignity of remembrance while embracing modern technology.</p>
       </div>
 
       <div className={styles.missionVision}>

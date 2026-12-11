@@ -11,6 +11,7 @@ export default function Navigation() {
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [maintenance, setMaintenance] = useState<{ mode: boolean; message: string } | null>(null);
   const [systemLogo, setSystemLogo] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Detect if running inside the mobile app webview
   useEffect(() => {
@@ -18,6 +19,39 @@ export default function Navigation() {
       setIsMobileApp(true);
     }
   }, []);
+
+  // Close mobile sidebar whenever route changes
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  // Lock body scroll & support Escape key / desktop resize auto-close when sidebar is open
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    const handleResize = () => {
+      if (window.innerWidth > 860) {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [mobileMenuOpen]);
 
   // Fetch public system settings (branding logo + maintenance mode)
   useEffect(() => {
@@ -61,6 +95,7 @@ export default function Navigation() {
     { name: 'GRAVE MAPPING', path: '/grave-mapping' },
     { name: 'ANNOUNCEMENTS', path: '/announcements' },
     { name: 'ABOUT US', path: '/about-us' },
+    { name: 'CONTACT US', path: '/contact-us' },
   ];
 
   const isItemActive = (itemPath: string) => {
@@ -68,6 +103,57 @@ export default function Navigation() {
       return pathname === '/dashboard' || pathname === '/';
     }
     return pathname === itemPath || pathname.startsWith(itemPath + '/');
+  };
+
+  const renderNavIcon = (path: string) => {
+    switch (path) {
+      case '/dashboard':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        );
+      case '/inquiries':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        );
+      case '/grave-mapping':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+            <line x1="9" y1="3" x2="9" y2="18" />
+            <line x1="15" y1="6" x2="15" y2="21" />
+          </svg>
+        );
+      case '/announcements':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+        );
+      case '/about-us':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
+        );
+      case '/contact-us':
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z" />
+          </svg>
+        );
+      default:
+        return null;
+    }
   };
 
   return (
@@ -82,9 +168,31 @@ export default function Navigation() {
       )}
 
       <header className={styles.header}>
-        <nav className={styles.nav}>
-          {/* Left Brand / Logo */}
+        <nav className={styles.nav} aria-label="Main navigation">
+          {/* Left: Mobile Sidebar Toggle + Brand / Logo */}
           <div className={styles.navBrand}>
+            <button
+              type="button"
+              className={styles.mobileMenuBtn}
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-user-sidebar"
+            >
+              {mobileMenuOpen ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" width="22" height="22" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" width="22" height="22" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              )}
+            </button>
+
             <Link href="/dashboard" className={styles.navLogo} aria-label="Eternal Rest Home">
               {systemLogo ? (
                 <img src={systemLogo} alt="Eternal Rest Logo" className={styles.logoImg} />
@@ -105,7 +213,7 @@ export default function Navigation() {
             </Link>
           </div>
 
-          {/* Center Navigation Links (Horizontal Row) */}
+          {/* Center Navigation Links (Desktop Horizontal Row Only) */}
           <div className={styles.navMenu}>
             <div className={styles.navLinksScroll}>
               {navItems.map((item) => {
@@ -144,6 +252,101 @@ export default function Navigation() {
           </div>
         </nav>
       </header>
+
+      {/* Mobile Slide-Out Sidebar Backdrop */}
+      <div
+        className={`${styles.mobileBackdrop} ${mobileMenuOpen ? styles.mobileBackdropOpen : ''}`}
+        onClick={() => setMobileMenuOpen(false)}
+        aria-hidden={!mobileMenuOpen}
+      />
+
+      {/* Mobile Slide-Out Sidebar Drawer */}
+      <aside
+        id="mobile-user-sidebar"
+        className={`${styles.mobileSidebar} ${mobileMenuOpen ? styles.mobileSidebarOpen : ''}`}
+        aria-label="Mobile navigation sidebar"
+        aria-hidden={!mobileMenuOpen}
+      >
+        <div className={styles.sidebarHeader}>
+          <Link
+            href="/dashboard"
+            className={styles.sidebarBrand}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            {systemLogo ? (
+              <img src={systemLogo} alt="Eternal Rest Logo" className={styles.logoImg} />
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                className={styles.logoIcon}
+                aria-hidden="true"
+              >
+                <path d="M12 2C8 2 5 5 5 9c0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" />
+                <circle cx="12" cy="9" r="2.5" />
+              </svg>
+            )}
+            <div className={styles.sidebarBrandText}>
+              <span className={styles.sidebarBrandTitle}>ETERNAL REST</span>
+              <span className={styles.sidebarBrandSub}>Jasaan Cemetery Portal</span>
+            </div>
+          </Link>
+
+          <button
+            type="button"
+            className={styles.sidebarCloseBtn}
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation sidebar"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" width="20" height="20" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <nav className={styles.sidebarNav} aria-label="Portal modules">
+          <div className={styles.sidebarSectionLabel}>MENU</div>
+          {navItems.map((item) => {
+            const active = isItemActive(item.path);
+            return (
+              <Link
+                key={item.name}
+                href={item.path}
+                className={`${styles.sidebarLink} ${active ? styles.sidebarLinkActive : ''}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                {renderNavIcon(item.path)}
+                <span>{item.name}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className={styles.sidebarFooter}>
+          <Link
+            href="/admin"
+            className={styles.sidebarAdminBtn}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              className={styles.actionIcon}
+              aria-hidden="true"
+            >
+              <rect x="4" y="10" width="16" height="11" rx="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+            </svg>
+            <span>ADMIN PORTAL</span>
+          </Link>
+          <div className={styles.sidebarFooterNote}>Municipality of Jasaan · MEEDO</div>
+        </div>
+      </aside>
     </>
   );
 }

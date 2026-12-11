@@ -9,6 +9,7 @@ import {
   type CemeteryMap,
 } from '../../../../lib/cemetery-map';
 import { prisma } from '../../../../lib/prisma';
+import { invalidateServerCache } from '../../../../lib/server-cache';
 
 const CEMETERY_KEY = 'grave-mapping';
 const MAX_HISTORY_ITEMS = 30;
@@ -299,6 +300,7 @@ export async function PUT(request: Request) {
           { status: 404 },
         );
       }
+      invalidateServerCache('grave-map', 'overview');
       return NextResponse.json({
         success: true,
         updatedAt: result.updatedAt.toISOString(),
@@ -414,6 +416,7 @@ export async function PUT(request: Request) {
       throw new Error('Shared cemetery map update did not return the saved state.');
     }
 
+    invalidateServerCache('grave-map', 'overview');
     return NextResponse.json({
       success: true,
       updatedAt: result.state.updatedAt.toISOString(),

@@ -18,7 +18,7 @@ model Admin {
   contactNumber  String?
   role           String    @default("Super Administrator")
   avatar         String?   @db.Text
-  department     String?   @default("MEEDO - Municipal Environment & Natural Resources Office")
+  department     String?   @default("MEEDO - Municipal Economic Enterprises Development Office")
   sessionTimeout Int       @default(60)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @default(now()) @updatedAt
@@ -108,6 +108,10 @@ model DeceasedRecord {
   @@index([graveLocation])
   @@index([causeOfDeath])
   @@index([needsReview])
+  @@index([isArchived, createdAt])
+  @@index([isArchived, payorId])
+  @@index([isArchived, BALANCE])
+  @@index([isArchived, needsReview])
   @@map("deceased_records")
 }
 
@@ -196,6 +200,8 @@ model PaymentRecord {
   @@index([isArchived])
   @@index([deceasedRecordId])
   @@index([payorId])
+  @@index([isArchived, isPlaceholder, createdAt])
+  @@index([deceasedRecordId, isArchived])
   @@map("payment_records")
 }
 
@@ -238,6 +244,8 @@ model Inquiries {
   @@index([email])
   @@index([STATUS])
   @@index([createdAt])
+  @@index([STATUS, createdAt])
+  @@index([documentStatus])
   @@map("inquiries")
 }
 
@@ -294,6 +302,9 @@ model SmsNotification {
   @@index([payorId])
   @@index([paymentRecordId])
   @@index([inquiryId])
+  @@index([status, createdAt])
+  @@index([payorId, createdAt])
+  @@index([deceasedRecordId, createdAt])
   @@map("sms_notifications")
 }
 
@@ -306,7 +317,7 @@ model SystemSetting {
   systemLogo                String?   @db.Text
   contactNumber             String    @default("+63 88 888 0000")
   officialEmail             String    @default("admin@jasaan.gov.ph")
-  officeAddress             String    @default("MEEDO Office, Municipal Hall, Jasaan, Misamis Oriental")
+  officeAddress             String    @default("MEEDO (Municipal Economic Enterprises Development Office), Municipal Hall, Jasaan, Misamis Oriental")
   timeZone                  String    @default("Asia/Manila")
   dateFormat                String    @default("YYYY-MM-DD")
   timeFormat                String    @default("12-hour")

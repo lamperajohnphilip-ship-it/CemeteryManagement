@@ -97,16 +97,78 @@ export function calculateSmsSegments(message: string): {
   return { chars, segments, maxChars: segments * multiLimit, encoding };
 }
 
+export const SMS_STATUS_SKIPPED_DISABLED = 'Skipped - SMS Disabled' as const;
+export const SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS = 'Skipped - Insufficient Credits' as const;
+
+export const DEFAULT_SMS_LOW_CREDIT_THRESHOLD = 50;
+
+export type SmsCreditLevel = 'sufficient' | 'low' | 'insufficient' | 'unavailable';
+
+/**
+ * Classifies a Semaphore credit balance against the configured low-credit threshold.
+ */
+export function classifySmsCreditBalance(
+  creditBalance: number | null | undefined,
+  lowThreshold: number = DEFAULT_SMS_LOW_CREDIT_THRESHOLD,
+  requiredCredits: number = 1
+): {
+  level: SmsCreditLevel;
+  label: string;
+  description: string;
+} {
+  if (creditBalance === null || creditBalance === undefined || !Number.isFinite(creditBalance)) {
+    return {
+      level: 'unavailable',
+      label: 'Unavailable',
+      description: 'Could not retrieve the live Semaphore account balance.',
+    };
+  }
+  const safeThreshold = Math.max(1, Math.floor(Number(lowThreshold) || DEFAULT_SMS_LOW_CREDIT_THRESHOLD));
+  const safeRequired = Math.max(1, Math.floor(Number(requiredCredits) || 1));
+
+  if (creditBalance <= 0 || creditBalance < safeRequired) {
+    return {
+      level: 'insufficient',
+      label: 'Insufficient Credits',
+      description:
+        creditBalance <= 0
+          ? 'Your Semaphore account has 0 remaining SMS credits. Top up credits before sending.'
+          : `Remaining balance (${creditBalance}) is below the ${safeRequired} credit(s) required for this SMS.`,
+    };
+  }
+  if (creditBalance <= safeThreshold) {
+    return {
+      level: 'low',
+      label: 'Running Low',
+      description: `Balance (${creditBalance}) is at or below the low-credit warning threshold (${safeThreshold} credits).`,
+    };
+  }
+  return {
+    level: 'sufficient',
+    label: 'Sufficient',
+    description: `Balance (${creditBalance}) is above the low-credit threshold (${safeThreshold} credits).`,
+  };
+}
+
 /**
  * Standardized SMS delivery status classification for consistent UI display across modules.
  * Distinguishes between provider acceptance (Pending/Queued), carrier dispatch (Sent),
- * handset delivery (Delivered), and failures (Failed/Refunded).
+ * handset delivery (Delivered), skipped sends (SMS Disabled / Insufficient Credits), and failures (Failed/Refunded).
  */
 export function getSmsDeliveryStatusInfo(rawStatus?: string | null): {
-  canonical: 'Delivered' | 'Sent' | 'Queued' | 'Pending' | 'Failed' | 'Refunded' | 'Not Sent';
+  canonical:
+    | 'Delivered'
+    | 'Sent'
+    | 'Queued'
+    | 'Pending'
+    | 'Failed'
+    | 'Refunded'
+    | 'Skipped - SMS Disabled'
+    | 'Skipped - Insufficient Credits'
+    | 'Not Sent';
   label: string;
   description: string;
-  tone: 'delivered' | 'sent' | 'pending' | 'failed' | 'neutral';
+  tone: 'delivered' | 'sent' | 'pending' | 'failed' | 'skipped' | 'neutral';
   isTerminal: boolean;
 } {
   if (!rawStatus) {
@@ -153,6 +215,34 @@ export function getSmsDeliveryStatusInfo(rawStatus?: string | null): {
       description: 'Accepted by Semaphore; carrier dispatch confirmation is pending.',
       tone: 'pending',
       isTerminal: false,
+    };
+  }
+  if (
+    s === 'skipped - sms disabled' ||
+    s === 'skipped – sms disabled' ||
+    s === 'skipped_disabled' ||
+    (s.includes('skipped') && s.includes('disabled'))
+  ) {
+    return {
+      canonical: 'Skipped - SMS Disabled',
+      label: 'Skipped – SMS Disabled',
+      description: 'Blocked before reaching Semaphore because global SMS sending was turned off.',
+      tone: 'skipped',
+      isTerminal: true,
+    };
+  }
+  if (
+    s === 'skipped - insufficient credits' ||
+    s === 'skipped – insufficient credits' ||
+    s === 'skipped_insufficient_credits' ||
+    (s.includes('skipped') && (s.includes('credit') || s.includes('balance')))
+  ) {
+    return {
+      canonical: 'Skipped - Insufficient Credits',
+      label: 'Skipped – Insufficient Credits',
+      description: 'Blocked before sending because Semaphore reported insufficient SMS credits.',
+      tone: 'skipped',
+      isTerminal: true,
     };
   }
   if (s === 'refunded') {

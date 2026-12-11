@@ -1,7 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import styles from './page.module.css';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 import { getArchivedRecords, unarchiveDeceasedRecord, deleteDeceasedRecord, deleteMultipleDeceasedRecords } from '../../../actions/deceased';
 
 interface ArchivedRecord {
@@ -34,10 +40,11 @@ function fmtDate(d: string | null) {
 }
 
 export default function ArchivePage() {
-  const [records, setRecords] = useState<ArchivedRecord[]>([]);
-  const [filtered, setFiltered] = useState<ArchivedRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedArchive = getAdminClientCache<ArchivedRecord[]>('archive:list', 45_000);
+  const [records, setRecords] = useState<ArchivedRecord[]>(cachedArchive?.data ?? []);
+  const [loading, setLoading] = useState(!cachedArchive);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 180);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   
   // Restore states
@@ -55,20 +62,29 @@ export default function ArchivePage() {
     loadArchived();
   }, []);
 
-  useEffect(() => {
-    const q = search.toLowerCase();
-    setFiltered(
-      records.filter(r =>
-        (r.deceased || '').toLowerCase().includes(q) ||
-        (r.payor || '').toLowerCase().includes(q) ||
-        (r.ref || '').toLowerCase().includes(q) ||
-        (r.archiveReason || '').toLowerCase().includes(q)
-      )
+  const filtered = useMemo(() => {
+    const q = debouncedSearch.toLowerCase();
+    if (!q) return records;
+    return records.filter(r =>
+      (r.deceased || '').toLowerCase().includes(q) ||
+      (r.payor || '').toLowerCase().includes(q) ||
+      (r.ref || '').toLowerCase().includes(q) ||
+      (r.archiveReason || '').toLowerCase().includes(q)
     );
-  }, [search, records]);
+  }, [debouncedSearch, records]);
 
-  const loadArchived = async () => {
-    setLoading(true);
+  const loadArchived = async (force = false) => {
+    const cached = !force ? getAdminClientCache<ArchivedRecord[]>('archive:list', 45_000) : null;
+    if (cached) {
+      setRecords(cached.data);
+      setLoading(false);
+      if (!cached.isStale) return;
+    } else if (records.length === 0) {
+      setLoading(true);
+    }
+    if (force) {
+      invalidateAdminClientCache('archive:list', 'deceased:list', 'overview:*', 'payments:*', 'sms:*');
+    }
     try {
       const res = await getArchivedRecords();
       if (res.success && res.records) {
@@ -91,6 +107,7 @@ export default function ArchivePage() {
           archiveReason: r.archiveReason || null,
         }));
         setRecords(mapped);
+        setAdminClientCache('archive:list', mapped);
       }
     } catch (e) {
       console.error(e);
@@ -114,7 +131,7 @@ export default function ArchivePage() {
     for (const id of Array.from(selectedIds)) {
       await unarchiveDeceasedRecord(id);
     }
-    await loadArchived();
+    await loadArchived(true);
     setSelectedIds(new Set());
     setRestoring(false);
     setShowRestoreModal(false);
@@ -176,7 +193,7 @@ export default function ArchivePage() {
         showToast(`🗑️ ${count} record(s) permanently deleted.`);
       }
 
-      await loadArchived();
+      await loadArchived(true);
     } catch (e) {
       console.error("Error during deletion:", e);
       alert("Failed to delete records. Please try again.");
@@ -320,7 +337,7 @@ export default function ArchivePage() {
                       <div className={styles.actionBtns}>
                         <button className={styles.restoreRowBtn} onClick={async () => {
                           await unarchiveDeceasedRecord(r.id);
-                          await loadArchived();
+                          await loadArchived(true);
                           showToast(`✅ "${r.deceased}" restored to Deceased Information.`);
                         }}>
                           ↩ Restore

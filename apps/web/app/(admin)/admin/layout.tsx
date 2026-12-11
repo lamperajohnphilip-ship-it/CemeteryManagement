@@ -1,11 +1,29 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import styles from './layout.module.css';
 import { ThemeHeaderControls } from '../../../components/ThemeCustomizer';
 import { useTheme } from '../../../components/ThemeProvider';
+import AdminNotificationBell from '../../../components/AdminNotificationBell';
+import {
+  AnnouncementsIcon,
+  ArchiveIcon,
+  BrandCrestIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DeceasedIcon,
+  FeedbackIcon,
+  GraveMapIcon,
+  InquiriesIcon,
+  MenuHamburgerIcon,
+  OverviewIcon,
+  PaymentsIcon,
+  SettingsIcon,
+  SignOutIcon,
+  SmsIcon,
+} from '../../../components/AdminIcons';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -19,8 +37,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [adminProfile, setAdminProfile] = useState<{ name?: string; email?: string; role?: string; avatar?: string | null } | null>(null);
   const [systemLogo, setSystemLogo] = useState<string | null>(null);
 
-  const toggleSidebar = () => setCollapsed(!collapsed);
-  const toggleMobile = () => setMobileOpen(!mobileOpen);
+  const toggleSidebar = useCallback(() => setCollapsed((c) => !c), []);
+  const toggleMobile = useCallback(() => setMobileOpen((m) => !m), []);
 
   // Load municipal logo from public settings & react immediately to Settings updates
   useEffect(() => {
@@ -32,7 +50,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             setSystemLogo(data.systemLogo || null);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     loadBranding();
 
@@ -71,7 +89,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           try {
             const cached = localStorage.getItem('adminProfile');
             if (cached) cachedAvatar = JSON.parse(cached)?.avatar || null;
-          } catch {}
+          } catch { }
           setAdminProfile({ ...prof, avatar: cachedAvatar });
           const accountId = (prof as { email?: string; name?: string }).email || prof.name || null;
           if (accountId) {
@@ -126,28 +144,30 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const isSuperAdmin = !adminProfile?.role || adminProfile.role.toLowerCase() === 'super administrator';
 
-  const menuItems = [
-    { name: 'CEMETERY OVERVIEW', path: '/admin/cemetery-overview', icon: '⊞' },
-    { name: 'DECEASED INFORMATION', path: '/admin/deceased-information', icon: '📋' },
-    { name: 'ANALYTICS', path: '/admin/analytics', icon: '📊' },
-    { name: 'INQUIRIES', path: '/admin/inquiries', icon: '✉️' },
-    { name: 'GRAVE MAP', path: '/admin/grave-mapping', icon: '🗺' },
-    { name: 'SMS NOTIFICATIONS', path: '/admin/sms', icon: '💬' },
-    { name: 'ANNOUNCEMENTS', path: '/admin/announcements', icon: '📣' },
-    { name: 'PAYMENT RECORDS', path: '/admin/payment-records', icon: '💰' },
-    { name: 'USER FEEDBACK', path: '/admin/reports', icon: '💭' },
-    { name: 'ARCHIVE', path: '/admin/archive', icon: '📦' },
-    ...(isSuperAdmin ? [{ name: 'SETTINGS', path: '/admin/settings', icon: '⚙️' }] : [])
-  ];
+  const menuItems = useMemo(
+    () => [
+      { name: 'CEMETERY OVERVIEW', path: '/admin/cemetery-overview', icon: <OverviewIcon size={17} /> },
+      { name: 'DECEASED INFORMATION', path: '/admin/deceased-information', icon: <DeceasedIcon size={17} /> },
+      { name: 'INQUIRIES', path: '/admin/inquiries', icon: <InquiriesIcon size={17} /> },
+      { name: 'GRAVE MAP', path: '/admin/grave-mapping', icon: <GraveMapIcon size={17} /> },
+      { name: 'SMS NOTIFICATIONS', path: '/admin/sms', icon: <SmsIcon size={17} /> },
+      { name: 'ANNOUNCEMENTS', path: '/admin/announcements', icon: <AnnouncementsIcon size={17} /> },
+      { name: 'PAYMENT RECORDS', path: '/admin/payment-records', icon: <PaymentsIcon size={17} /> },
+      { name: 'USER FEEDBACK', path: '/admin/reports', icon: <FeedbackIcon size={17} /> },
+      { name: 'ARCHIVE', path: '/admin/archive', icon: <ArchiveIcon size={17} /> },
+      ...(isSuperAdmin ? [{ name: 'SETTINGS', path: '/admin/settings', icon: <SettingsIcon size={17} /> }] : []),
+    ],
+    [isSuperAdmin]
+  );
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     localStorage.removeItem('adminProfile');
     try {
       const { logoutAdmin } = await import('../../actions/auth');
       await logoutAdmin();
-    } catch {}
+    } catch { }
     router.replace('/admin-log');
-  };
+  }, [router]);
 
   // Don't render children until server auth is confirmed
   if (!authChecked) {
@@ -170,15 +190,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {systemLogo ? (
               <img src={systemLogo} alt="System Logo" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             ) : (
-              '⚱'
+              <BrandCrestIcon size={20} />
             )}
           </div>
           <div className={styles.sbTitle}>
             <h3>CemeteryMS</h3>
             <p>Jasaan Admin Portal</p>
           </div>
-          <div className={styles.sidebarToggle} onClick={toggleSidebar}>
-            {collapsed ? '▶' : '◀'}
+          <div className={styles.sidebarToggle} onClick={toggleSidebar} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+            {collapsed ? <ChevronRightIcon size={13} /> : <ChevronLeftIcon size={13} />}
           </div>
         </div>
 
@@ -200,7 +220,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {showLogout && (
             <div className={styles.logoutMenu}>
               <div className={styles.logoutItem} onClick={handleLogout}>
-                <span>⏻</span> Sign out
+                <SignOutIcon size={16} /> Sign out
               </div>
             </div>
           )}
@@ -210,11 +230,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <img src={adminProfile.avatar} alt="Admin Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
               ) : adminProfile?.name
                 ? adminProfile.name
-                    .split(' ')
-                    .map((n) => n[0])
-                    .slice(0, 2)
-                    .join('')
-                    .toUpperCase()
+                  .split(' ')
+                  .map((n) => n[0])
+                  .slice(0, 2)
+                  .join('')
+                  .toUpperCase()
                 : 'AD'}
             </div>
             <div className={styles.sbPinfo}>
@@ -227,16 +247,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       <div className={`${styles.mainContent} ${collapsed ? styles.mainExpanded : ''}`}>
         <div className={styles.topbar}>
-          <div className={styles.mobileMenuBtn} onClick={toggleMobile}>☰</div>
+          <div className={styles.mobileMenuBtn} onClick={toggleMobile} aria-label="Toggle navigation menu">
+            <MenuHamburgerIcon size={18} />
+          </div>
           <div className={styles.topbarTitle}>
             <h2>Jasaan Public Cemetery</h2>
           </div>
-          <div className={styles.topbarSearch}>
-            <span className={styles.searchIcon}>⌕</span>
-            <input type="text" placeholder="Search grave, records..." />
-          </div>
           <ThemeHeaderControls variant="topbar" />
-          <div className={styles.tbBtn}>🔔<span className={styles.notifPip}></span></div>
+          <AdminNotificationBell adminEmail={adminProfile?.email} />
         </div>
 
         <div className={styles.contentWrapper}>
