@@ -23,7 +23,7 @@
   min-width: 0;
   gap: 16px;
   overflow: hidden;
-  border: 1px solid var(--admin-border);
+  border: 0;
   border-radius: 18px;
   background:
     radial-gradient(ellipse at 0% 0%, rgba(52, 123, 88, 0.08), transparent 54%),
@@ -142,7 +142,6 @@
 }
 
 .mapSelect,
-.statusFilter,
 .plotStatusSelect,
 .textInput {
   min-height: 42px;
@@ -168,11 +167,6 @@
   border-color: var(--admin-header-text);
   outline: none;
   box-shadow: 0 0 0 3px var(--admin-gold-hover);
-}
-
-.statusFilter {
-  min-width: 132px;
-  padding: 0 30px 0 10px;
 }
 
 .plotStatusSelect {
@@ -240,31 +234,56 @@
 
 .storageStatus {
   display: flex;
+  width: fit-content;
+  min-height: 32px;
   align-items: center;
   gap: 9px;
   margin: 0;
+  border: 1px solid var(--status-ok-border);
+  border-radius: 999px;
+  background: var(--status-ok-bg);
+  padding: 0 10px 0 7px;
   color: var(--admin-text-muted);
   font-size: 0.72rem;
 }
 
-.storageStatusDot {
-  display: inline-block;
+.storageStatusIcon {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
   background: var(--primary-secondary);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .storageStatusSaved {
-  background: var(--primary-secondary);
-  box-shadow: 0 0 0 3px rgba(118, 196, 147, 0.11);
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
 }
 
 .storageStatusPending {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+}
+
+.storageStatusPending .storageStatusIcon {
   background: var(--brass);
-  box-shadow: 0 0 0 3px rgba(215, 184, 91, 0.11);
 }
 
 .storageStatusError {
+  border-color: var(--status-err-border);
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+}
+
+.storageStatusError .storageStatusIcon {
   background: #B91C1C;
-  box-shadow: 0 0 0 3px rgba(226, 127, 120, 0.12);
 }
 
 .historyPanel {
@@ -321,49 +340,97 @@
 
 .historyList {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   margin: 0;
-  border-top: 1px solid var(--admin-border);
   list-style: none;
-  padding: 12px;
+  padding: 14px;
 }
 
 .historyItem {
   display: flex;
+  position: relative;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
+  min-width: 0;
+  min-height: 78px;
   border: 1px solid var(--admin-border);
-  border-radius: 9px;
-  background: var(--admin-card-bg);
-  padding: 11px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--admin-card-bg), var(--bg-page));
+  padding: 12px 14px;
+  overflow: hidden;
 }
 
-.historyItem>div {
+.historyItem::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--admin-gold-border);
+  content: '';
+}
+
+.historyItemCurrent::before {
+  background: var(--primary-secondary);
+}
+
+.historySequence {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 50%;
+  background: var(--admin-input-bg);
+  color: var(--admin-text-muted);
+  font: 600 0.68rem 'DM Mono', monospace;
+}
+
+.historyItemCurrent .historySequence {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+}
+
+.historyItemDetails {
   display: grid;
   gap: 3px;
   min-width: 0;
+  flex: 1;
 }
 
-.historyItem strong {
+.historyStatus {
+  color: var(--admin-text-muted);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+}
+
+.historyItemCurrent .historyStatus {
+  color: var(--primary-text);
+}
+
+.historyItemDetails strong {
   color: var(--admin-text-main);
-  font-size: 0.76rem;
+  font-size: 0.82rem;
 }
 
-.historyItem time,
-.historyItem>div>span,
+.historyItemDetails time,
+.historyItemDetails>span:last-child,
 .historyEmpty,
 .historyError {
   color: var(--admin-text-muted);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
 }
 
-.historyItem .secondaryButton {
+.historyRestoreButton {
   min-height: 34px;
   padding-inline: 12px;
 }
 
-.historyItem .secondaryButton:disabled {
+.historyRestoreButton:disabled {
   cursor: default;
   opacity: 0.58;
 }
@@ -372,6 +439,227 @@
 .historyError {
   margin: 0;
   padding: 10px 12px;
+}
+
+.historyPagination {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--admin-border);
+  padding: 10px 18px;
+}
+
+.historyPagination p {
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
+}
+
+.historyPagination p strong {
+  color: var(--admin-text-main);
+  font-family: 'DM Mono', monospace;
+  font-weight: 500;
+}
+
+.historyPaginationControls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.historyPaginationControls span {
+  display: grid;
+  min-width: 20px;
+  height: 32px;
+  place-items: center;
+  color: var(--admin-text-muted);
+  font-size: 0.72rem;
+}
+
+.historyPaginationControls button {
+  display: grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  background: var(--admin-input-bg);
+  color: var(--admin-text-main);
+  cursor: pointer;
+  font: 600 0.72rem 'Jost', sans-serif;
+}
+
+.historyPaginationControls button:hover:not(:disabled) {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.historyPaginationControls button:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.historyPaginationControls button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+
+.historyPaginationControls .historyPageActive {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.viewTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--admin-border);
+}
+
+.viewAddMapButton {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-left: auto;
+  margin-bottom: 6px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  padding: 0 12px;
+  color: #fff;
+  cursor: pointer;
+  font: 700 0.72rem 'Jost', sans-serif;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.viewAddMapButton span {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.viewAddMapButton:hover:not(:disabled) {
+  border-color: var(--primary-secondary);
+  background: var(--primary-secondary);
+  transform: translateY(-1px);
+}
+
+.viewAddMapButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.viewAddMapButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.viewTab {
+  position: relative;
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 0 14px;
+  color: var(--admin-text-muted);
+  cursor: pointer;
+  font: 600 0.78rem 'Jost', sans-serif;
+}
+
+.viewTab svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.viewTab::after {
+  position: absolute;
+  right: 10px;
+  bottom: -1px;
+  left: 10px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  content: '';
+}
+
+.viewTab:hover {
+  color: var(--admin-text-main);
+  background: var(--admin-gold-hover);
+}
+
+.viewTab:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: -4px;
+}
+
+.viewTabActive {
+  color: var(--admin-header-text);
+}
+
+.viewTabActive::after {
+  background: var(--primary-secondary);
+}
+
+.viewTabCount {
+  display: grid;
+  min-width: 21px;
+  height: 21px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 999px;
+  background: var(--admin-card-bg);
+  font-size: 0.62rem;
+}
+
+.historyTabPanel {
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+  border-radius: 14px;
+  background: var(--admin-card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.historyTabHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--admin-border);
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(52, 123, 88, 0.09), transparent 42%),
+    var(--admin-card-bg);
+  padding: 16px 18px;
+}
+
+.historyTabHeader span {
+  color: var(--admin-text-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.historyTabHeader h2 {
+  margin: 3px 0 2px;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1.12rem;
+}
+
+.historyTabHeader p {
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
 }
 
 .historyError {
@@ -385,7 +673,7 @@
   gap: 10px;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--admin-border);
+  border: 0;
   border-radius: 18px;
   background:
     radial-gradient(ellipse at 100% 0%, rgba(52, 123, 88, 0.08), transparent 48%),
@@ -617,14 +905,6 @@
   stroke-width: 1.5;
 }
 
-.statusFilterLabel {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--admin-text-muted);
-  font-size: 0.72rem;
-}
-
 .panelHeader h2 {
   margin: 3px 0 4px;
   color: var(--admin-text-main);
@@ -642,6 +922,215 @@
   font-size: 0.62rem;
   font-weight: 600;
   letter-spacing: 0.15em;
+}
+
+.selectMapButton {
+  display: inline-flex;
+  min-height: 38px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary);
+  padding: 0 12px;
+  color: #FFFFFF;
+  cursor: pointer;
+  font: 700 0.68rem 'Jost', sans-serif;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.selectMapButton svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.selectMapButton:hover:not(:disabled) {
+  border-color: var(--primary-secondary);
+  background: var(--primary-secondary);
+}
+
+.selectMapButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.selectMapButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mapPickerBackdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--overlay-bg);
+  padding: 20px;
+}
+
+.mapPickerDialog {
+  display: flex;
+  width: min(520px, 100%);
+  max-height: min(80dvh, 640px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--admin-modal-border);
+  border-radius: 14px;
+  background: var(--admin-modal-bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.mapPickerDialogHeader {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 16px 18px;
+}
+
+.mapPickerDialogHeader h2 {
+  margin: 3px 0 0;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.mapPickerClose {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid var(--admin-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--admin-text-muted);
+  cursor: pointer;
+  font: 300 1.4rem/1 'Jost', sans-serif;
+}
+
+.mapPickerClose:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  color: var(--admin-text-main);
+}
+
+.mapPickerClose:focus-visible,
+.mapPickerOption:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.mapPickerList {
+  display: grid;
+  min-height: 0;
+  max-height: min(60dvh, 500px);
+  flex: 1 1 auto;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.mapPickerOption {
+  display: grid;
+  min-height: 76px;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  border: 1px solid var(--admin-border);
+  border-radius: 9px;
+  background: var(--admin-input-bg);
+  padding: 9px 12px;
+  color: var(--admin-text-main);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.mapPickerOption:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.mapPickerOption:active {
+  transform: scale(0.99);
+}
+
+.mapPickerOptionSelected,
+.mapPickerOptionSelected:hover {
+  border-color: var(--primary);
+  background: var(--admin-gold-hover);
+  box-shadow: inset 3px 0 var(--primary);
+}
+
+.mapPickerPreview {
+  display: grid;
+  width: 58px;
+  height: 54px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--admin-border);
+  border-radius: 6px;
+  background: #414c3a;
+}
+
+.mapPickerPreview svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mapPickerDetails {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.mapPickerName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.mapPickerOption small {
+  min-width: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.66rem;
+}
+
+.mapPickerState {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: flex-end;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  color: var(--admin-text-muted);
+  padding: 0 8px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mapPickerOptionSelected .mapPickerState {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
 }
 
 .mapSearchOverlay {
@@ -1255,6 +1744,114 @@
   padding: 16px;
 }
 
+.mapEmptyActions {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--admin-gold-hover), transparent 45%),
+    var(--admin-card-bg);
+  padding: 18px;
+}
+
+.mapEmptyEyebrow {
+  color: var(--admin-text-muted);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.mapEmptyActions h3 {
+  margin: 2px 0 0;
+  color: var(--admin-header-text);
+  font-family: 'Cinzel', serif;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.mapEmptyActions p {
+  margin: 0 0 4px;
+  color: var(--admin-text-muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.mapEmptyActions .primaryButton {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.emptyLayerCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--admin-card-bg);
+}
+
+.emptyLayerPhoto {
+  position: relative;
+  width: 100%;
+  height: clamp(150px, 18vw, 210px);
+  overflow: hidden;
+  border-bottom: 1px solid var(--admin-border);
+  background: var(--admin-input-bg);
+}
+
+.emptyLayerContent {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 17px 18px 20px;
+}
+
+.emptyLayerContent .memorialFixedText {
+  font-size: 0.78rem;
+}
+
+.emptyLayerTitle {
+  overflow: hidden;
+  color: var(--admin-text-main);
+  font-family: 'DM Mono', monospace;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emptyLayerDescription {
+  max-width: 30ch;
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.emptyLayerAddButton {
+  grid-column: 1 / -1;
+  width: 100%;
+  justify-content: center;
+  margin-top: 0;
+}
+
+.emptyLayerActions {
+  width: 100%;
+}
+
+@media (max-width: 560px) {
+  .emptyLayerPhoto {
+    height: 170px;
+  }
+
+  .emptyLayerContent {
+    padding: 16px 14px 18px;
+  }
+}
+
 .photoPreviewBackdrop {
   position: fixed;
   z-index: 1100;
@@ -1332,12 +1929,291 @@
   padding: 28px;
 }
 
+.residentModal {
+  width: min(100%, 560px);
+  max-height: min(92vh, 820px);
+  overflow: auto;
+  border: 1px solid rgba(197, 155, 95, 0.72);
+  border-radius: 18px;
+  background: #fbfaf5;
+  box-shadow: 0 24px 70px rgba(8, 24, 17, 0.38);
+  padding: 0;
+}
+
+.residentForm {
+  min-width: 0;
+}
+
+.residentModalHeader {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  overflow: hidden;
+  border-top: 4px solid #c59b5f;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(206, 184, 116, 0.18), transparent 48%),
+    linear-gradient(118deg, #1d4938 0%, #153629 58%, #10281f 100%);
+  padding: 22px 28px 19px;
+}
+
+.residentModalHeader::after {
+  position: absolute;
+  top: -72px;
+  right: 68px;
+  width: 194px;
+  height: 194px;
+  border: 1px solid rgba(232, 214, 159, 0.12);
+  border-radius: 50%;
+  box-shadow: 0 0 0 18px rgba(232, 214, 159, 0.035), 0 0 0 38px rgba(232, 214, 159, 0.025);
+  content: '';
+  pointer-events: none;
+}
+
+.residentModalHeader > div,
+.residentCloseButton {
+  position: relative;
+  z-index: 1;
+}
+
+.residentModalHeader h2 {
+  margin: 5px 0 11px;
+  color: #fffdf6;
+  font-family: 'Cinzel', serif;
+  font-size: 1.55rem;
+  font-weight: 600;
+}
+
+.residentModalHeader .modalEyebrow {
+  color: #d6c58e;
+  font-size: 0.63rem;
+}
+
+.residentModalPlot {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  border: 1px solid rgba(230, 215, 170, 0.32);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5efd9;
+  padding: 0 9px;
+  font: 600 0.7rem 'DM Mono', monospace;
+}
+
+.residentCloseButton {
+  flex: 0 0 34px;
+  border-color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fffdf6;
+  font-size: 1.35rem;
+}
+
+.residentCloseButton:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.residentFormBody {
+  display: grid;
+  min-width: 0;
+  background:
+    linear-gradient(90deg, transparent 0, transparent 27px, rgba(197, 155, 95, 0.09) 28px, transparent 29px),
+    #fffefa;
+  padding: 15px 28px 21px;
+}
+
+.residentFormBody > .fieldLabel:first-child {
+  margin-top: 0;
+}
+
+.residentFormBody .fieldLabel {
+  margin: 14px 0 6px;
+  color: #315343;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.residentFormBody .textInput {
+  border-color: #d5d9cd;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.residentFormBody .textInput:focus {
+  border-color: #397156;
+  box-shadow: 0 0 0 3px rgba(57, 113, 86, 0.12);
+}
+
+.residentTextarea {
+  min-height: 70px;
+  resize: vertical;
+  padding: 10px 11px;
+  line-height: 1.45;
+}
+
+.residentFormBody .dateFields {
+  margin-top: 15px;
+  border: 1px solid #e0e2d9;
+  border-radius: 11px;
+  background: #f5f6f0;
+  padding: 11px 12px 12px;
+}
+
+.residentFormBody .dateFields .fieldLabel {
+  margin: 0 0 6px;
+  font-size: 0.62rem;
+}
+
+.residentPhotoField {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+  border: 1px solid #e0e2d9;
+  border-radius: 11px;
+  background: #f5f6f0;
+  padding: 12px;
+}
+
+.residentPhotoHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.residentPhotoHeading .fieldLabel {
+  margin: 0;
+}
+
+.residentPhotoActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.visuallyHiddenInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.residentPhotoOption {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #d5d9cd;
+  border-radius: 9px;
+  background: #fff;
+  color: #244735;
+  cursor: pointer;
+  font: 600 0.78rem 'Jost', sans-serif;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.residentPhotoOption:hover {
+  border-color: #ad9453;
+  background: #f6f1df;
+}
+
+.residentPhotoOption:active {
+  transform: translateY(1px);
+}
+
+.residentPhotoOption:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
+.residentPhotoOption svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.residentPhotoPreview {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 0;
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  background: var(--admin-input-bg);
+  padding: 9px;
+}
+
+.residentPhotoPreview img {
+  width: 48px;
+  height: 56px;
+  border-radius: 6px;
+}
+
+.residentPhotoPreview > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.residentPhotoPreview strong {
+  color: var(--admin-text-main);
+  font-size: 0.74rem;
+}
+
+.residentPhotoPreview span {
+  color: var(--admin-text-muted);
+  font-size: 0.67rem;
+  line-height: 1.35;
+}
+
+.removePhotoButton {
+  border: 0;
+  background: transparent;
+  color: var(--status-err-text);
+  cursor: pointer;
+  font: 600 0.7rem 'Jost', sans-serif;
+  padding: 6px;
+}
+
+.removePhotoButton:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--status-err-text);
+  outline-offset: 2px;
+}
+
+.residentPhotoField .fieldHint {
+  margin-top: 0;
+}
+
+.residentModalActions {
+  border-top: 1px solid var(--admin-border);
+  background: #f3f4ee;
+  padding: 15px 28px 20px;
+}
+
 .modalHeader {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
-  margin-bottom: 22px;
+  margin: -2px -2px 18px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 2px 2px 16px;
 }
 
 .modalHeader h2 {
@@ -1349,14 +2225,35 @@
 }
 
 .closeButton {
+  display: grid;
   width: 32px;
   height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
   border: 1px solid var(--admin-border);
   border-radius: 7px;
   background: transparent;
   color: var(--admin-text-muted);
   cursor: pointer;
-  font-size: 1.25rem;
+}
+
+.closeButton svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.7;
+}
+
+.closeButton:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  color: var(--admin-text-main);
+}
+
+.closeButton:focus-visible {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
 }
 
 .fieldLabel {
@@ -1445,6 +2342,159 @@
   min-width: 100px;
 }
 
+.mapSwitchLoader {
+  position: fixed;
+  z-index: 1400;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 32, 23, 0.54);
+  backdrop-filter: blur(4px);
+  animation: mapSwitchFadeIn 0.14s ease-out;
+}
+
+.mapSwitchLoaderCard {
+  display: flex;
+  min-width: 280px;
+  align-items: center;
+  gap: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 14px;
+  background: var(--admin-modal-bg);
+  padding: 14px 16px;
+  box-shadow: 0 18px 48px rgba(13, 28, 18, 0.28);
+  color: var(--admin-text-main);
+}
+
+.mapSwitchLoaderCard > div {
+  display: grid;
+  gap: 3px;
+}
+
+.mapSwitchLoaderCard strong {
+  font-size: 0.82rem;
+}
+
+.mapSwitchLoaderCard div span {
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
+}
+
+.mapSwitchSpinner {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 3px solid var(--admin-border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: mapSwitchSpin 0.72s linear infinite;
+}
+
+@keyframes mapSwitchSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mapSwitchFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.editMapForm {
+  min-width: 420px;
+}
+
+.editMapFields {
+  display: grid;
+  gap: 18px;
+}
+
+.editMapFields .fieldLabel {
+  margin-top: 0;
+}
+
+.statusRadioGroup {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.statusRadioGroup legend {
+  grid-column: 1 / -1;
+  margin-bottom: 8px;
+  color: var(--admin-text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.statusRadioGroup label {
+  display: flex;
+  min-height: 68px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--admin-input-border);
+  border-radius: 10px;
+  background: var(--admin-input-bg);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.statusRadioGroup label:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.statusRadioGroup label.statusRadioSelected {
+  border-color: var(--primary);
+  background: var(--status-ok-bg);
+  box-shadow: inset 3px 0 var(--primary);
+}
+
+.statusRadioGroup input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.statusRadioMark {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 1.5px solid var(--admin-text-muted);
+  border-radius: 50%;
+  background: var(--admin-card-bg);
+}
+
+.statusRadioSelected .statusRadioMark {
+  border: 5px solid var(--primary);
+  background: #fff;
+}
+
+.statusRadioGroup label > span:last-child {
+  display: grid;
+  gap: 2px;
+}
+
+.statusRadioGroup strong {
+  color: var(--admin-text-main);
+  font-size: 0.78rem;
+}
+
+.statusRadioGroup small {
+  color: var(--admin-text-muted);
+  font-size: 0.64rem;
+}
+
+.statusRadioGroup label:focus-within {
+  outline: 2px solid var(--admin-header-text);
+  outline-offset: 2px;
+}
+
 @media (max-width: 1080px) {
   .workspace {
     grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
@@ -1479,6 +2529,10 @@
     grid-template-columns: 1fr;
   }
 
+  .historyList {
+    grid-template-columns: 1fr;
+  }
+
   .plotPanel {
     max-height: none;
   }
@@ -1488,6 +2542,97 @@
 @media (max-width: 560px) {
   .page {
     padding: 20px 12px 28px;
+  }
+
+  .editMapForm {
+    min-width: 0;
+  }
+
+  .statusRadioGroup {
+    grid-template-columns: 1fr;
+  }
+
+  .historyList {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .historyItem {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px;
+  }
+
+  .historySequence {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+
+  .historyRestoreButton {
+    min-width: 68px;
+  }
+
+  .historyPagination {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 10px 12px;
+  }
+
+  .historyPaginationControls {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .viewTabs {
+    width: 100%;
+  }
+
+  .viewTab {
+    min-height: 44px;
+    flex: 1;
+    justify-content: center;
+    padding-inline: 8px;
+  }
+
+  .viewAddMapButton {
+    width: 100%;
+    margin: 8px 0 10px;
+  }
+
+  .historyTabHeader {
+    padding: 14px;
+  }
+
+  .residentModal {
+    max-height: calc(100dvh - 24px);
+    border-radius: 14px;
+  }
+
+  .residentModalHeader {
+    padding: 18px 18px 16px;
+  }
+
+  .residentModalHeader h2 {
+    font-size: 1.35rem;
+  }
+
+  .residentFormBody {
+    padding: 15px 18px 18px;
+  }
+
+  .residentPhotoActions {
+    gap: 8px;
+  }
+
+  .residentModalActions {
+    padding: 13px 18px 16px;
+  }
+
+  .residentModalActions .secondaryButton,
+  .residentModalActions .primaryButton {
+    flex: 1;
+    min-width: 0;
   }
 
   .overviewDetails {
@@ -1553,6 +2698,36 @@
     align-items: flex-start;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .selectMapButton {
+    align-self: flex-start;
+  }
+
+  .mapPickerBackdrop {
+    padding: 12px;
+  }
+
+  .mapPickerDialog {
+    max-height: 85dvh;
+  }
+
+  .mapPickerOption {
+    min-height: 68px;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 7px;
+    padding: 8px;
+  }
+
+  .mapPickerPreview {
+    width: 48px;
+    height: 48px;
+  }
+
+  .mapPickerState {
+    max-width: 84px;
+    white-space: normal;
+    text-align: center;
   }
 
   .mapFooter {

@@ -35,6 +35,12 @@
   background: var(--bg-surface);
 }
 
+.mapPanel {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+}
+
 .panelHeader {
   display: flex;
   min-height: 60px;
@@ -79,6 +85,38 @@
   align-items: center;
   justify-content: flex-end;
   gap: 7px;
+}
+
+.fullscreenButton {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--primary-text);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.fullscreenButton:hover {
+  background: var(--status-ok-bg);
+}
+
+.fullscreenButton:focus-visible {
+  outline: 2px solid var(--primary-secondary);
+  outline-offset: 2px;
+}
+
+.fullscreenButton svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
 }
 
 .selectMapButton {
@@ -502,8 +540,8 @@
   place-items: center;
   border: 1px solid var(--primary);
   border-radius: 50%;
-  background: var(--bg-surface);
-  color: var(--primary-text);
+  background: var(--primary);
+  color: #fff;
   cursor: pointer;
   pointer-events: auto;
   transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
@@ -636,70 +674,32 @@
   background: #cececc;
 }
 
-.openDetailsButton {
-  position: absolute;
-  z-index: 6;
-  bottom: 14px;
-  left: 14px;
-  display: flex;
-  min-height: 58px;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--primary);
-  border-radius: 10px;
-  background: var(--primary);
-  padding: 7px 14px 7px 10px;
-  color: #FFFFFF;
-  cursor: pointer;
-  text-align: left;
-  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.34), 0 0 0 3px rgba(200, 168, 75, 0.15);
-  transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+.mapPanel.fullscreenMapPanel {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
 }
 
-.openDetailsButton:hover {
-  filter: brightness(1.08);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38), 0 0 0 4px rgba(200, 168, 75, 0.2);
+.fullscreenMapPanel .panelHeader {
+  padding-top: max(7px, env(safe-area-inset-top));
+  padding-right: max(14px, env(safe-area-inset-right));
+  padding-left: max(14px, env(safe-area-inset-left));
 }
 
-.openDetailsButton:active {
-  transform: translateY(0);
+.fullscreenMapPanel .mapBody {
+  min-height: 0;
+  flex: 1 1 auto;
+  width: 100%;
+  max-height: none;
 }
 
-.openDetailsButton:focus-visible {
-  outline: 3px solid #fff4c9;
-  outline-offset: 3px;
-}
-
-.detailsButtonCopy {
-  display: grid;
-  gap: 2px;
-}
-
-.detailsButtonLabel {
-  color: #E6EFEA;
-  font: 700 8px/1.2 'Jost', Arial, sans-serif;
-  letter-spacing: 0.12em;
-}
-
-.detailsButtonAction {
-  color: #FFFFFF;
-  font: 700 12px/1.25 'Jost', Arial, sans-serif;
-}
-
-.detailsButtonArrow {
-  width: 18px;
-  height: 18px;
-  margin-left: 4px;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
-  transition: transform 0.16s ease;
-}
-
-.openDetailsButton:hover .detailsButtonArrow {
-  transform: translateX(2px);
+.fullscreenMapPanel .mapFooter {
+  display: none;
 }
 
 .mapAttribution {
@@ -953,24 +953,82 @@
 
 .availabilityCard {
   display: grid;
-  justify-items: start;
-  gap: 12px;
+  overflow: hidden;
   border: 1px solid var(--status-ok-border);
-  border-left: 3px solid var(--primary-secondary);
-  border-radius: 10px;
-  background: var(--status-ok-bg);
-  padding: 16px;
+  border-radius: 0 0 13px 13px;
+  background: var(--bg-surface);
+  box-shadow: 0 8px 20px rgba(27, 55, 39, 0.1);
 }
 
 .availabilityCard[data-status='reserved'] {
   border-color: var(--status-warn-border);
-  border-left-color: var(--brass);
-  background: var(--status-warn-bg);
 }
 
 .availabilityCard[data-status='maintenance'] {
   border-color: var(--border-strong);
-  border-left-color: #6B8275;
+}
+
+.availabilityPhoto {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 128px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  appearance: none;
+  overflow: hidden;
+  background: #dce8dd;
+  cursor: zoom-in;
+  text-align: left;
+}
+
+.availabilityPhoto:focus-visible {
+  z-index: 1;
+  outline: 3px solid var(--primary-secondary);
+  outline-offset: -3px;
+}
+
+.availabilityPhoto::after {
+  position: absolute;
+  inset: 35% 0 0;
+  background: linear-gradient(0deg, rgba(20, 42, 30, 0.68), transparent);
+  content: '';
+}
+
+.availabilityPhoto img {
+  object-fit: cover;
+  object-position: center 56%;
+}
+
+.availabilityPhotoCaption {
+  position: absolute;
+  z-index: 1;
+  bottom: 11px;
+  left: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  border-radius: 999px;
+  background: rgba(25, 55, 38, 0.72);
+  padding: 5px 8px;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.availabilityBody {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  background: var(--status-ok-bg);
+  padding: 14px;
+}
+
+.availabilityCard[data-status='reserved'] .availabilityBody {
+  background: var(--status-warn-bg);
+}
+
+.availabilityCard[data-status='maintenance'] .availabilityBody {
   background: var(--status-neutral-bg);
 }
 
@@ -1035,6 +1093,7 @@
 
 .inquireGraveButton {
   display: inline-flex;
+  width: 100%;
   min-height: 42px;
   align-items: center;
   justify-content: center;
@@ -1125,6 +1184,63 @@
   cursor: pointer;
 }
 
+.mapSwitchLoader {
+  position: fixed;
+  z-index: 1400;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 32, 23, 0.54);
+  backdrop-filter: blur(4px);
+  animation: mapSwitchFadeIn 0.14s ease-out;
+}
+
+.mapSwitchLoaderCard {
+  display: flex;
+  min-width: 280px;
+  align-items: center;
+  gap: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  padding: 14px 16px;
+  box-shadow: 0 18px 48px rgba(13, 28, 18, 0.28);
+  color: var(--text-primary);
+}
+
+.mapSwitchLoaderCard > div {
+  display: grid;
+  gap: 3px;
+}
+
+.mapSwitchLoaderCard strong {
+  font-size: 13px;
+}
+
+.mapSwitchLoaderCard div span {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.mapSwitchSpinner {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 3px solid var(--border-color);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: mapSwitchSpin 0.72s linear infinite;
+}
+
+@keyframes mapSwitchSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mapSwitchFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .photoPreviewBackdrop {
   position: fixed;
   z-index: 100;
@@ -1137,21 +1253,52 @@
 
 .photoPreviewImage {
   position: relative;
-  width: min(92vw, 1400px);
-  height: min(88vh, 1000px);
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100dvh - 96px);
+  line-height: 0;
+}
+
+.photoPreviewImage img {
+  display: block;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100dvh - 96px);
 }
 
 .photoPreviewClose {
   position: absolute;
-  top: 14px;
-  right: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.42);
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  padding: 4px 11px;
+  background: rgba(17, 27, 21, 0.88);
+  padding: 0;
   color: #fff;
   cursor: pointer;
-  font-size: 27px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.photoPreviewClose svg {
+  width: 21px;
+  height: 21px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.photoPreviewClose:hover {
+  background: rgba(45, 70, 53, 0.96);
+}
+
+.photoPreviewClose:focus-visible {
+  outline: 3px solid #f3ca57;
+  outline-offset: 3px;
 }
 
 .srOnly {
@@ -1192,7 +1339,7 @@
 
   .mapBody {
     flex: 0 0 auto;
-    aspect-ratio: 914 / 844;
+    width: 100%;
     max-height: calc(100dvh - 180px);
   }
 }
@@ -1261,29 +1408,6 @@
     gap: 5px 9px;
     padding-block: 5px;
     white-space: normal;
-  }
-
-  .openDetailsButton {
-    bottom: 10px;
-    left: 10px;
-    min-height: 46px;
-    gap: 7px;
-    padding: 5px 9px 5px 6px;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3), 0 0 0 2px rgba(200, 168, 75, 0.14);
-  }
-
-  .detailsButtonLabel {
-    font-size: 7px;
-  }
-
-  .detailsButtonAction {
-    font-size: 11px;
-  }
-
-  .detailsButtonArrow {
-    width: 15px;
-    height: 15px;
-    margin-left: 1px;
   }
 
   .plotPanel.mobileDetailsClosed {
@@ -1358,16 +1482,6 @@
     gap: 5px;
   }
 
-  .openDetailsButton {
-    min-height: 42px;
-    gap: 6px;
-    padding: 4px 8px 4px 5px;
-  }
-
-  .detailsButtonAction {
-    font-size: 10px;
-  }
-
   .mapSearchOpen {
     width: min(310px, calc(100vw - 72px));
   }
@@ -1440,13 +1554,18 @@
   }
 
   .photoPreviewImage {
-    width: 100%;
-    height: min(80dvh, 1000px);
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
+  }
+
+  .photoPreviewImage img {
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 32px);
   }
 
   .photoPreviewClose {
-    top: 8px;
-    right: 8px;
+    top: 10px;
+    right: 10px;
   }
 }
 
@@ -1472,8 +1591,32 @@
 
   .mapBody {
     flex: 0 0 auto;
+    width: 100%;
     height: clamp(280px, 78dvh, 460px);
     max-height: none;
-    aspect-ratio: auto;
+  }
+}
+
+.plotPanel.fullscreenDetailsPanel {
+  position: fixed;
+  z-index: 10001;
+  top: auto;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: auto;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(70dvh, 680px);
+  border-color: rgba(200, 168, 75, 0.52);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+}
+
+@media (max-width: 640px) {
+  .plotPanel.fullscreenDetailsPanel {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    left: max(8px, env(safe-area-inset-left));
+    width: auto;
+    max-height: min(74dvh, 680px);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.42), 0 16px 42px rgba(0, 0, 0, 0.62);
   }
 }

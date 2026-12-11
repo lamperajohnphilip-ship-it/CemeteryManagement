@@ -3,12 +3,14 @@
 import { useEffect, useRef } from 'react';
 import { getDefaultPlotPosition } from '../app/(admin)/admin/grave-mapping/mapGeometry';
 import type { PublicCemeteryMap } from '../lib/cemetery-map';
+import { drawAerialGround } from '../lib/cemetery-ground-texture';
 
 interface CemeteryMapCanvasProps {
 	map: PublicCemeteryMap;
 	mapWidth: number;
 	mapHeight: number;
 	visiblePlotIds: Set<string>;
+	isSectionGridVisible: boolean;
 }
 
 export default function CemeteryMapCanvas({
@@ -16,6 +18,7 @@ export default function CemeteryMapCanvas({
 	mapWidth,
 	mapHeight,
 	visiblePlotIds,
+	isSectionGridVisible,
 }: CemeteryMapCanvasProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -29,12 +32,7 @@ export default function CemeteryMapCanvas({
 		canvas.height = Math.round(mapHeight * pixelRatio);
 		context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
-		const ground = context.createLinearGradient(0, 0, mapWidth, mapHeight);
-		ground.addColorStop(0, '#b7c59c');
-		ground.addColorStop(0.52, '#9bac7f');
-		ground.addColorStop(1, '#87996d');
-		context.fillStyle = ground;
-		context.fillRect(0, 0, mapWidth, mapHeight);
+		drawAerialGround(context, mapWidth, mapHeight, map.id);
 
 		context.save();
 		context.strokeStyle = 'rgba(226, 235, 202, 0.38)';
@@ -52,45 +50,15 @@ export default function CemeteryMapCanvas({
 		context.stroke();
 		context.restore();
 
-		const hillShades: [number, number, number, number][] = [
-			[164, 126, 116, 34],
-			[mapWidth - 154, 168, 92, 28],
-			[mapWidth - 234, mapHeight - 124, 128, 38],
-		];
-		for (const [x, y, radiusX, radiusY] of hillShades) {
-			context.fillStyle = 'rgba(224, 230, 194, 0.13)';
-			context.beginPath();
-			context.ellipse(x, y, radiusX, radiusY, 0, 0, Math.PI * 2);
-			context.fill();
-		}
-
-		for (const section of map.sections ?? []) {
+		if (!isSectionGridVisible) {
 			context.save();
-			context.fillStyle = 'rgba(236, 239, 215, 0.09)';
-			context.strokeStyle = 'rgba(48, 78, 57, 0.58)';
-			context.lineWidth = 1.5;
-			context.setLineDash([10, 7]);
-			context.fillRect(section.x, section.y, section.width, section.height);
-			context.strokeRect(section.x, section.y, section.width, section.height);
+			context.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+			context.lineWidth = 2;
+			context.lineCap = 'round';
 			context.setLineDash([]);
-			context.fillStyle = 'rgba(238, 239, 220, 0.92)';
-			context.strokeStyle = 'rgba(48, 78, 57, 0.38)';
-			context.lineWidth = 1;
-			context.font = '700 12px Arial, sans-serif';
-			context.textAlign = 'center';
-			context.textBaseline = 'middle';
-			const labelWidth = Math.min(section.width - 12, context.measureText(section.name).width + 14);
-			const labelX = section.x + section.width / 2;
-			const labelY = section.y;
-			context.fillRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
-			context.strokeRect(labelX - labelWidth / 2, labelY - 9, labelWidth, 18);
-			context.fillStyle = '#26372a';
-			context.fillText(
-				section.name.length > 22 ? `${section.name.slice(0, 21)}…` : section.name,
-				labelX,
-				labelY,
-				labelWidth - 14,
-			);
+			for (const section of map.sections ?? []) {
+				context.strokeRect(section.x, section.y, section.width, section.height);
+			}
 			context.restore();
 		}
 
@@ -139,7 +107,6 @@ export default function CemeteryMapCanvas({
 
 		for (const [index, plot] of map.plots.entries()) {
 			const position = plot.position ?? getDefaultPlotPosition(index, map.id === 'lower-cemetery');
-			const layerCount = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
 			const centerX = position.x + position.width / 2;
 			const centerY = position.y + position.height / 2;
 			const rotation = (position.rotation ?? 0) * (Math.PI / 180);
@@ -148,25 +115,6 @@ export default function CemeteryMapCanvas({
 			context.globalAlpha = visiblePlotIds.has(plot.id) ? 1 : 0.18;
 			context.translate(centerX, centerY);
 			context.rotate(rotation);
-
-			for (let layer = layerCount; layer > 0; layer -= 1) {
-				const offset = layer * 4;
-				context.fillStyle = '#8b8e82';
-				context.fillRect(
-					-position.width / 2 - offset,
-					-position.height / 2 - offset,
-					position.width,
-					position.height,
-				);
-				context.strokeStyle = '#41443c';
-				context.lineWidth = 1;
-				context.strokeRect(
-					-position.width / 2 - offset,
-					-position.height / 2 - offset,
-					position.width,
-					position.height,
-				);
-			}
 
 			const plotGradient = context.createLinearGradient(0, -position.height / 2, 0, position.height / 2);
 			if (plot.referenceBlue) {
@@ -190,7 +138,7 @@ export default function CemeteryMapCanvas({
 			canvas.width = 0;
 			canvas.height = 0;
 		};
-	}, [map, mapHeight, mapWidth, visiblePlotIds]);
+	}, [isSectionGridVisible, map, mapHeight, mapWidth, visiblePlotIds]);
 
 	return (
 		<canvas

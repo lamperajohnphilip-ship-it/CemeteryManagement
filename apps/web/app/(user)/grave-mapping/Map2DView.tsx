@@ -7,7 +7,13 @@ import {
   MAP_WIDTH,
 } from '../../(admin)/admin/grave-mapping/mapGeometry';
 import mapStyles from '../../(admin)/admin/grave-mapping/CemeteryVectorMap.module.css';
-import type { PublicCemeteryMap, PublicGravePlot } from '../../../lib/cemetery-map';
+import {
+  CEMETERY_SECTION_GRID_CELL_HEIGHT,
+  CEMETERY_SECTION_GRID_CELL_WIDTH,
+  getCemeterySectionGridCellLabel,
+  type PublicCemeteryMap,
+  type PublicGravePlot,
+} from '../../../lib/cemetery-map';
 import CemeteryMapCanvas from '../../../components/CemeteryMapCanvas';
 import CemeteryLandmarkIcon from '../../../components/CemeteryLandmarkIcon';
 import styles from './Map2DView.module.css';
@@ -22,6 +28,7 @@ interface Map2DViewProps {
   visiblePlotIds: Set<string>;
   focusPlotId: string | null;
   isRouteGuideVisible: boolean;
+  showSectionGridToggle: boolean;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   onSelectPlot: (plot: PublicGravePlot) => void;
@@ -141,10 +148,6 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
     transform: `rotate(${position.rotation ?? 0}deg)`,
     transformOrigin: 'center',
   };
-  const personStackLayers = Math.max(0, (plot.layerCount ?? Math.max(1, plot.people.length)) - 1);
-  const layerRise = personStackLayers * 4;
-  const raisedPlotX = Math.max(0, position.x - layerRise);
-  const raisedPlotY = Math.max(0, position.y - layerRise);
   return (
     <Fragment>
       <div className={mapStyles.plotFrame} data-public-plot-frame={plot.id} style={plotFrameStyle}>
@@ -154,11 +157,6 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
           aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.people.length > 1 ? `, ${plot.people.length} people` : ''}`}
           aria-pressed={isSelected}
           title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
-          style={{
-            position: 'relative',
-            zIndex: personStackLayers + 1,
-            transform: `translate(${-layerRise}px, ${-layerRise}px)`,
-          }}
           onClick={event => {
             if (isChoosingRouteStart) {
               event.preventDefault();
@@ -180,8 +178,8 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
             className={styles.locationMarker}
             aria-hidden="true"
             style={{
-              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((raisedPlotY + position.height / 2) / mapHeight) * 100}%`,
+              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((position.y + position.height / 2) / mapHeight) * 100}%`,
               transform: `translate(-50%, -100%) scale(${1 / zoom})`,
             }}
           >
@@ -198,8 +196,8 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
           <span
             className={mapStyles.selectedPlotLabel}
             style={{
-              left: `${((raisedPlotX + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((raisedPlotY - 7 / zoom) / mapHeight) * 100}%`,
+              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+              top: `${((position.y - 7 / zoom) / mapHeight) * 100}%`,
               bottom: 'auto',
               transform: `translate(-50%, -100%) scale(${1 / zoom})`,
               transformOrigin: 'bottom center',
@@ -220,6 +218,7 @@ export default function Map2DView({
   visiblePlotIds,
   focusPlotId,
   isRouteGuideVisible,
+  showSectionGridToggle,
   zoom,
   onZoomChange,
   onSelectPlot,
@@ -231,6 +230,13 @@ export default function Map2DView({
   const didPanRef = useRef(false);
   const focusedSharedPlotRef = useRef<string | null>(null);
   const plotFramesHiddenRef = useRef(false);
+  const previousFitRef = useRef<{
+    mapId: string;
+    mapWidth: number;
+    mapHeight: number;
+    viewportWidth: number;
+    viewportHeight: number;
+  } | null>(null);
   const pendingPanRef = useRef<PanPosition>({ x: 0, y: 0 });
   const pendingZoomRef = useRef(zoom);
   const pinchStartRef = useRef<PinchStart | null>(null);
@@ -247,8 +253,12 @@ export default function Map2DView({
   const [routeStartPreview, setRouteStartPreview] = useState<MapPoint | null>(null);
   const [isChoosingRouteStart, setIsChoosingRouteStart] = useState(false);
   const [routeSelectionError, setRouteSelectionError] = useState<string | null>(null);
+  const [isSectionGridVisible, setIsSectionGridVisible] = useState(false);
   const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
   const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+  const sectionGridCellWidth = map.sectionGridCellWidth ?? CEMETERY_SECTION_GRID_CELL_WIDTH;
+  const sectionGridCellHeight = map.sectionGridCellHeight ?? CEMETERY_SECTION_GRID_CELL_HEIGHT;
+  const { width: viewportWidth, height: viewportHeight } = viewportSize;
   const minZoom = viewportSize.width && viewportSize.height
     ? Math.min(1, viewportSize.width / mapWidth, viewportSize.height / mapHeight)
     : MIN_ZOOM;
@@ -370,6 +380,33 @@ export default function Map2DView({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!viewportWidth || !viewportHeight) return;
+    const previousFit = previousFitRef.current;
+    previousFitRef.current = {
+      mapId: map.id,
+      mapWidth,
+      mapHeight,
+      viewportWidth,
+      viewportHeight,
+    };
+    if (previousFit &&
+      previousFit.mapId === map.id &&
+      previousFit.mapWidth === mapWidth &&
+      previousFit.mapHeight === mapHeight &&
+      previousFit.viewportWidth === viewportWidth &&
+      previousFit.viewportHeight === viewportHeight
+    ) return;
+
+    const fittedPan = { x: 0, y: 0 };
+    setPan(fittedPan);
+    pendingPanRef.current = fittedPan;
+    pendingZoomRef.current = minZoom;
+    pinchStartRef.current = null;
+    pinchTransformRef.current = null;
+    onZoomChange(minZoom);
+  }, [map.id, mapHeight, mapWidth, minZoom, onZoomChange, viewportHeight, viewportWidth]);
 
   useEffect(() => {
     if (!focusPlotId || !viewportSize.width || !viewportSize.height) return;
@@ -535,6 +572,11 @@ export default function Map2DView({
       setIsChoosingRouteStart(false);
       setRouteStartPreview(null);
       routeStartBeforePickingRef.current = null;
+    } else if (routeStart) {
+      setRouteStart(null);
+      setRouteStartPreview(null);
+      routeStartBeforePickingRef.current = null;
+      firstRouteStartRef.current = null;
     } else {
       routeStartBeforePickingRef.current = routeStart;
       setRouteStart(null);
@@ -863,6 +905,7 @@ export default function Map2DView({
             mapWidth={mapWidth}
             mapHeight={mapHeight}
             visiblePlotIds={visiblePlotIds}
+            isSectionGridVisible={isSectionGridVisible}
           />
 
           <div className={styles.landmarkLayer} role="group" aria-label="Cemetery landmarks">
@@ -903,6 +946,70 @@ export default function Map2DView({
               onSelectPlot={onSelectPlot}
             />
           ))}
+          {(map.sections ?? []).length > 0 && (
+            <div
+              className={mapStyles.sectionLayer}
+              role="group"
+              aria-label="Cemetery sections"
+            >
+              {(map.sections ?? []).map((section, sectionIndex) => {
+                const columns = Math.floor(section.width / sectionGridCellWidth);
+                const rows = Math.floor(section.height / sectionGridCellHeight);
+                return (
+                  <div
+                    key={section.id}
+                    className={`${mapStyles.sectionMarker} ${isSectionGridVisible ? mapStyles.sectionMarkerGridVisible : mapStyles.sectionMarkerCanvasBoundary}`}
+                    style={{
+                      left: `${(section.x / mapWidth) * 100}%`,
+                      top: `${(section.y / mapHeight) * 100}%`,
+                      width: `${(section.width / mapWidth) * 100}%`,
+                      height: `${(section.height / mapHeight) * 100}%`,
+                    }}
+                    role="group"
+                    aria-label={`Section ${section.name}`}
+                  >
+                    {isSectionGridVisible && (
+                      <span className={mapStyles.sectionLabel}>{section.name}</span>
+                    )}
+                    {isSectionGridVisible && columns > 0 && rows > 0 && (
+                      <div
+                        className={mapStyles.sectionGrid}
+                        role="group"
+                        aria-label={`${section.name} grid`}
+                        style={{
+                          width: `${(columns * sectionGridCellWidth / section.width) * 100}%`,
+                          height: `${(rows * sectionGridCellHeight / section.height) * 100}%`,
+                          gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+                        }}
+                      >
+                        {Array.from({ length: columns * rows }, (_, index) => {
+                          const row = Math.floor(index / columns);
+                          const column = index % columns;
+                          const label = getCemeterySectionGridCellLabel(
+                            section,
+                            sectionIndex,
+                            row,
+                            column,
+                            columns,
+                            rows,
+                          );
+                          return (
+                            <div
+                              key={`${section.id}-${row}:${column}`}
+                              className={`${mapStyles.sectionGridCell} ${column === columns - 1 ? mapStyles.sectionGridCellLastColumn : ''} ${row === rows - 1 ? mapStyles.sectionGridCellLastRow : ''}`}
+                            >
+                              <span className={mapStyles.sectionGridCellLabel}>{label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {walkingRoute && (
             <svg
               className={styles.routeOverlay}
@@ -911,22 +1018,40 @@ export default function Map2DView({
               aria-hidden="true"
             >
               {walkingRoute.startConnectorPoints.length > 1 && (
-                <polyline
-                  className={styles.routeConnector}
-                  points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routeConnector}
+                    points={walkingRoute.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
               {walkingRoute.roadPoints.length > 1 && (
-                <polyline
-                  className={styles.routePath}
-                  points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routePath}
+                    points={walkingRoute.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
               {walkingRoute.gapPoints.length > 1 && (
-                <polyline
-                  className={styles.routeConnector}
-                  points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
-                />
+                <>
+                  <polyline
+                    className={styles.routeCasing}
+                    points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                  <polyline
+                    className={styles.routeConnector}
+                    points={walkingRoute.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                  />
+                </>
               )}
             </svg>
           )}
@@ -934,8 +1059,8 @@ export default function Map2DView({
             <button
               type="button"
               className={styles.routeStartMarker}
-              aria-label={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
-              title={isChoosingRouteStart ? 'Drag to set walking route start' : 'Walking route start'}
+              aria-label={isChoosingRouteStart ? 'Drag to set walking route start' : 'Drag to move walking route starting point'}
+              title={isChoosingRouteStart ? 'Drag to set walking route start' : 'Drag to move walking route starting point'}
               onPointerDown={startRouteStartDrag}
               onPointerMove={moveRouteStart}
               onPointerUp={finishRouteStartDrag}
@@ -943,7 +1068,7 @@ export default function Map2DView({
               style={{
                 left: `${(routeStartPreview ?? routeStart).x / mapWidth * 100}%`,
                 top: `${(routeStartPreview ?? routeStart).y / mapHeight * 100}%`,
-                transform: `translate(-50%, -50%) rotate(${routeStartPreview ? 0 : routeStartRotation}deg) scale(${1 / zoom})`,
+                transform: `translate(-50%, -50%) scale(${1 / zoom})`,
               }}
             >
               <svg
@@ -951,6 +1076,7 @@ export default function Map2DView({
                 viewBox="0 0 48 48"
                 aria-hidden="true"
                 focusable="false"
+                style={{ transform: `rotate(${routeStartPreview ? 0 : routeStartRotation}deg)` }}
               >
                 <path
                   d="M24 3 44 39c1.7 3-1.1 6.1-4.3 4.7L24 36 8.3 43.7C5.1 45.1 2.3 42 4 39L24 3Z"
@@ -967,9 +1093,27 @@ export default function Map2DView({
                   </linearGradient>
                 </defs>
               </svg>
+              <span className={styles.routeStartLabel} aria-hidden="true">START</span>
             </button>
           )}
         </div>
+        {showSectionGridToggle && (
+          <button
+            type="button"
+            className={styles.gridVisibilityToggle}
+            data-map-control="true"
+            aria-pressed={isSectionGridVisible}
+            aria-label={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+            title={isSectionGridVisible ? 'Hide section grid' : 'Show section grid'}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={() => setIsSectionGridVisible(current => !current)}
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+              <rect x="2.5" y="2.5" width="15" height="15" rx="1" />
+              <path d="M7.5 2.5v15m5-15v15m-10-10h15m-15 5h15" />
+            </svg>
+          </button>
+        )}
         {isRouteGuideVisible && (
           <section
             className={styles.routeGuide}
@@ -1006,38 +1150,88 @@ export default function Map2DView({
               </button>
             </div>
             <div className={styles.routeGuideContent}>
+              <div className={styles.routeJourney} role="group" aria-label="Route start and destination">
+                <div className={styles.routeEndpoint}>
+                  <span className={`${styles.routeEndpointMarker} ${styles.routeOriginMarker}`} aria-hidden="true">A</span>
+                  <div className={styles.routeEndpointText}>
+                    <span>STARTING POINT</span>
+                    <strong>{routeStart ? 'Custom map point' : isChoosingRouteStart ? 'Tap anywhere on map' : 'Not set yet'}</strong>
+                  </div>
+                </div>
+                <span className={styles.routeJourneyConnector} aria-hidden="true" />
+                <div className={styles.routeEndpoint}>
+                  <span className={`${styles.routeEndpointMarker} ${styles.routeDestinationMarker}`} aria-hidden="true">B</span>
+                  <div className={styles.routeEndpointText}>
+                    <span>DESTINATION</span>
+                    <strong>{selectedPlot ? getDisplayPlotLabel(selectedPlot.label) : 'Select a grave on map'}</strong>
+                  </div>
+                </div>
+              </div>
+              <div className={`${styles.routeStatusCard} ${walkingRoute ? styles.routeStatusReady : isChoosingRouteStart ? styles.routeStatusPicking : routeSelectionError || (routeResult && !routeResult.route) ? styles.routeStatusIssue : ''}`}>
+                <span className={styles.routeStatusIndicator} aria-hidden="true" />
+                <span className={styles.routeStatusLabel}>
+                  {isChoosingRouteStart
+                    ? 'PICK A START'
+                    : routeSelectionError || (routeResult && !routeResult.route)
+                      ? 'ROUTE ISSUE'
+                      : walkingRoute
+                        ? 'ROUTE READY'
+                        : routeStart
+                          ? 'ADD DESTINATION'
+                          : 'START NEEDED'}
+                </span>
+              </div>
               <p className={styles.routeStatus} aria-live="polite">
                 {isChoosingRouteStart
-                  ? 'Click or tap anywhere on the map to place the starting point.'
+                  ? 'Tap or click anywhere on the map to place your starting point. You can drag the pin to fine-tune it.'
                   : routeSelectionError
                     ?? (!routeStart
-                      ? 'Choose any mapped road as your starting point.'
+                      ? 'Set where you are on the map to get walking directions.'
                       : !selectedPlot
-                        ? 'Select a grave to see its route.'
+                        ? 'Choose a grave to complete your route.'
                         : routeResult && !routeResult.route && routeResult.error
                           ? getRouteErrorMessage(routeResult.error)
-                          : `Route to ${getDisplayPlotLabel(selectedPlot.label)} is highlighted.`)}
+                          : `Follow the highlighted path to ${getDisplayPlotLabel(selectedPlot.label)}.`)}
               </p>
               <div className={styles.routeActions}>
                 <button
                   type="button"
                   className={styles.routeStartButton}
                   aria-pressed={isChoosingRouteStart}
+                  aria-label={isChoosingRouteStart ? 'Cancel starting point selection' : routeStart ? 'Remove starting point' : 'Set starting point'}
                   onClick={toggleRouteStartSelection}
                 >
                   <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
-                    <circle cx="10" cy="8" r="2" />
+                    {routeStart ? (
+                      <>
+                        <path d="M10 17.5s5.5-4.2 5.5-9.2a5.5 5.5 0 1 0-11 0c0 5 5.5 9.2 5.5 9.2Z" />
+                        <path d="M7.5 8.5h5" />
+                      </>
+                    ) : isChoosingRouteStart ? (
+                      <path d="m6 6 8 8m0-8-8 8" />
+                    ) : (
+                      <>
+                        <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
+                        <circle cx="10" cy="8" r="2" />
+                      </>
+                    )}
                   </svg>
-                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Change start' : 'Choose start'}
+                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove' : 'Set start'}
                 </button>
                 {routeStart && (
                   <button
                     type="button"
                     className={styles.routeResetButton}
+                    aria-label="Reset starting point"
                     onClick={resetRouteStart}
                   >
-                    Reset starting point
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M16 8a6.5 6.5 0 0 0-11.2-3.5L3 6.5" />
+                      <path d="M3 3.5v3h3" />
+                      <path d="M4 12a6.5 6.5 0 0 0 11.2 3.5L17 13.5" />
+                      <path d="M17 16.5v-3h-3" />
+                    </svg>
+                    Reset
                   </button>
                 )}
               </div>

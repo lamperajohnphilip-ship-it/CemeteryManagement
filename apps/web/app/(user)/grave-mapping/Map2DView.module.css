@@ -4,7 +4,7 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  border-radius: 0 0 12px 12px;
+  border-radius: 0;
   background: #cececc;
 }
 
@@ -13,7 +13,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  min-height: 390px;
+  min-height: 0;
   overflow: hidden;
   background: #cececc;
   cursor: grab;
@@ -64,6 +64,54 @@
   filter: drop-shadow(0 1px 2px rgba(20, 33, 25, 0.72));
 }
 
+.gridVisibilityToggle {
+  position: absolute;
+  z-index: 12001;
+  top: 94px;
+  right: 14px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #1d5e4d;
+  border-radius: 50%;
+  background: #fff;
+  color: #1d5e4d;
+  cursor: pointer;
+  padding: 0;
+  pointer-events: auto;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.gridVisibilityToggle[aria-pressed='true'] {
+  border-color: #174e3e;
+  background: #1d5e4d;
+  color: #fff;
+}
+
+.gridVisibilityToggle:hover {
+  transform: translateY(-1px);
+}
+
+.gridVisibilityToggle svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.gridVisibilityToggle:focus-visible {
+  outline: 2px solid #1d5e4d;
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .gridVisibilityToggle {
+    top: 90px;
+    right: 10px;
+  }
+}
+
 .plotHitTarget {
   display: block;
   width: 100%;
@@ -104,6 +152,7 @@
   pointer-events: none;
 }
 
+.routeCasing,
 .routePath,
 .routeConnector {
   fill: none;
@@ -112,11 +161,15 @@
   vector-effect: non-scaling-stroke;
 }
 
+.routeCasing {
+  stroke: rgba(25, 50, 37, 0.88);
+  stroke-width: 8px;
+}
+
 .routePath,
 .routeConnector {
-  stroke: #fff;
-  stroke-width: 4px;
-  stroke-dasharray: 2 6;
+  stroke: #f3bb43;
+  stroke-width: 5px;
 }
 
 .routeStartMarker {
@@ -152,6 +205,23 @@
   inline-size: 24px;
   block-size: 24px;
   overflow: visible;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.routeStartLabel {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  background: #9a3412;
+  padding: 2px 5px;
+  color: #fff;
+  font: 800 7px/1 'Jost', Arial, sans-serif;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  transform: translateX(-50%);
 }
 
 .routeGuide {
@@ -161,13 +231,13 @@
   left: 14px;
   display: grid;
   box-sizing: border-box;
-  width: min(360px, calc(100% - 28px));
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid rgba(29, 49, 39, 0.14);
-  border-radius: 16px;
-  background: rgba(250, 252, 248, 0.98);
-  box-shadow: 0 12px 30px rgba(22, 35, 27, 0.22);
+  width: min(370px, calc(100% - 28px));
+  gap: 13px;
+  padding: 16px;
+  border: 1px solid rgba(29, 49, 39, 0.18);
+  border-radius: 18px;
+  background: rgba(250, 252, 248, 0.985);
+  box-shadow: 0 16px 38px rgba(22, 35, 27, 0.25);
   color: #21362c;
   backdrop-filter: blur(12px);
 }
@@ -188,13 +258,14 @@
 
 .routeGuideIcon {
   display: grid;
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
   place-items: center;
-  border-radius: 12px;
-  background: #e5f1e9;
-  color: #1d5e4d;
+  border: 1px solid #d5e5d8;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #edf5ee, #dcebe0);
+  color: #174e3e;
 }
 
 .routeGuideIcon svg {
@@ -216,7 +287,7 @@
 
 .routeGuide h2 {
   margin: 3px 0 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 750;
   line-height: 1.2;
 }
@@ -256,32 +327,144 @@
 
 .routeGuideContent {
   display: grid;
-  justify-items: start;
-  gap: 12px;
+  gap: 10px;
+}
+
+.routeJourney {
+  display: grid;
+  gap: 0;
+  border: 1px solid #e0e9e1;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #f6f9f5, #eef4ed);
+  padding: 10px 11px;
+}
+
+.routeEndpoint {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.routeEndpointMarker {
+  display: grid;
+  width: 29px;
+  height: 29px;
+  flex: 0 0 29px;
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.routeOriginMarker {
+  background: #1d5e4d;
+}
+
+.routeDestinationMarker {
+  border-radius: 50%;
+  background: #b7791f;
+}
+
+.routeEndpointText {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.routeEndpointText > span {
+  color: #658071;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.routeEndpointText strong {
+  overflow: hidden;
+  color: #21362c;
+  font-size: 12px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routeJourneyConnector {
+  width: 1px;
+  height: 10px;
+  margin: 2px 0 2px 14px;
+  border-left: 1px dashed #91aa98;
+}
+
+.routeStatusCard {
+  display: flex;
+  min-height: 27px;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #e5e9dd;
+  border-radius: 9px;
+  background: #f4f4eb;
+  padding: 0 9px;
+  color: #666b48;
+}
+
+.routeStatusIndicator {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgba(116, 121, 78, 0.12);
+}
+
+.routeStatusLabel {
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+}
+
+.routeStatusReady {
+  border-color: #cfe2d1;
+  background: #eaf4eb;
+  color: #1d6b43;
+}
+
+.routeStatusPicking {
+  border-color: #f1d7a1;
+  background: #fff7e6;
+  color: #94620a;
+}
+
+.routeStatusIssue {
+  border-color: #f0d1c6;
+  background: #fff0eb;
+  color: #a8462c;
 }
 
 .routeActions {
   display: flex;
   width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .routeStartButton {
   display: inline-flex;
-  flex: 0 0 auto;
-  min-height: 38px;
+  min-width: 0;
+  flex: 1 1 0;
+  min-height: 40px;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 0 14px;
+  padding: 0 13px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 11px;
   background: #1d5e4d;
   color: #fff;
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   transition: background 0.16s ease, transform 0.16s ease;
 }
@@ -307,21 +490,38 @@
 }
 
 .routeResetButton {
-  min-height: 38px;
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 0;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: 1px solid #b7cfc0;
-  border-radius: 10px;
+  border-radius: 11px;
   background: var(--bg-surface);
   padding: 0 12px;
   color: #315747;
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
+}
+
+.routeResetButton svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
 }
 
 .routeResetButton:hover {
   border-color: #7fa793;
   background: #edf5ef;
+  transform: translateY(-1px);
 }
 
 .routeResetButton:focus-visible {
@@ -331,8 +531,8 @@
 
 .routeStatus {
   margin: 0;
-  color: #45594e;
-  font-size: 12px;
+  color: #53665b;
+  font-size: 11px;
   line-height: 1.45;
 }
 
@@ -421,14 +621,32 @@
 }
 
 @media (max-width: 640px) {
-  .viewport {
-    min-height: 480px;
-  }
-
   .routeGuide {
     top: 10px;
     left: 10px;
-    width: min(330px, calc(100% - 76px));
+    width: min(340px, calc(100% - 68px));
+    gap: 10px;
     padding: 12px;
+    border-radius: 15px;
+  }
+
+  .routeGuideIcon {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+    border-radius: 12px;
+  }
+
+  .routeGuideIcon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .routeGuide h2 {
+    font-size: 15px;
+  }
+
+  .routeJourney {
+    padding: 8px 9px;
   }
 }

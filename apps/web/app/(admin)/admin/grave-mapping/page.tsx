@@ -29,7 +29,13 @@ import { LOWER_CEMETERY_MARKER_POSITIONS } from './lowerCemeteryMarkerPositions'
 import { getDefaultPlotPosition, isDefaultBluePlot, MAP_HEIGHT, MAP_WIDTH } from './mapGeometry';
 import {
   CEMETERY_LANDMARK_TYPE_LABELS,
+  CEMETERY_SECTION_GRID_CELL_HEIGHT,
+  CEMETERY_SECTION_GRID_CELL_WIDTH,
   getDefaultCemeteryRoads,
+  getGraveLayerCount,
+  getGraveLayerLabel,
+  getGraveLayerPerson,
+  getGraveLayerStatus,
   isCemeteryMaps,
   normalizeLegacyCemeteryLandmarks,
   type CemeteryLandmark,
@@ -55,6 +61,7 @@ const STORAGE_KEY = 'cemeteryAdminMaps';
 const LOWER_CEMETERY_ID = 'lower-cemetery';
 const MAX_MAP_UNDO_STEPS = 100;
 const DEFAULT_GRAVE_IMAGE = '/grave-default.jpg';
+const DEFAULT_MAP_GROUND_HEIGHT = 1244;
 
 interface MapLayoutSnapshot {
   mapId: string;
@@ -62,6 +69,8 @@ interface MapLayoutSnapshot {
   roads?: CemeteryRoad[];
   landmarks?: CemeteryLandmark[];
   sections?: CemeterySection[];
+  sectionGridCellWidth?: number;
+  sectionGridCellHeight?: number;
   ground?: CemeteryMap['ground'];
 }
 
@@ -72,6 +81,8 @@ function createMapLayoutSnapshot(map: CemeteryMap): MapLayoutSnapshot {
     roads: map.roads,
     landmarks: map.landmarks,
     sections: map.sections,
+    sectionGridCellWidth: map.sectionGridCellWidth,
+    sectionGridCellHeight: map.sectionGridCellHeight,
     ground: map.ground,
   };
 }
@@ -86,7 +97,8 @@ function areMapLayoutsEqual(left: CemeteryMap, right: CemeteryMap): boolean {
         plot.id !== nextPlot.id ||
         plot.label !== nextPlot.label ||
         plot.referenceBlue !== nextPlot.referenceBlue ||
-        plot.layerCount !== nextPlot.layerCount
+        plot.layerCount !== nextPlot.layerCount ||
+        JSON.stringify(plot.layerStatuses) !== JSON.stringify(nextPlot.layerStatuses)
       ) return false;
       if (plot.position === nextPlot.position) return true;
       return Boolean(
@@ -101,6 +113,8 @@ function areMapLayoutsEqual(left: CemeteryMap, right: CemeteryMap): boolean {
     JSON.stringify(left.roads) === JSON.stringify(right.roads) &&
     JSON.stringify(left.landmarks) === JSON.stringify(right.landmarks) &&
     JSON.stringify(left.sections) === JSON.stringify(right.sections) &&
+    left.sectionGridCellWidth === right.sectionGridCellWidth &&
+    left.sectionGridCellHeight === right.sectionGridCellHeight &&
     JSON.stringify(left.ground) === JSON.stringify(right.ground)
   );
 }
@@ -117,6 +131,7 @@ function applyMapLayoutSnapshot(map: CemeteryMap, snapshot: MapLayoutSnapshot): 
           position: savedPlot.position,
           referenceBlue: savedPlot.referenceBlue,
           layerCount: savedPlot.layerCount,
+          layerStatuses: savedPlot.layerStatuses,
         }
       : savedPlot;
   });
@@ -130,6 +145,8 @@ function applyMapLayoutSnapshot(map: CemeteryMap, snapshot: MapLayoutSnapshot): 
     roads: snapshot.roads,
     landmarks: snapshot.landmarks,
     sections: snapshot.sections,
+    sectionGridCellWidth: snapshot.sectionGridCellWidth,
+    sectionGridCellHeight: snapshot.sectionGridCellHeight,
     ground: snapshot.ground,
   };
 }
@@ -139,6 +156,8 @@ const LOWER_CEMETERY: CemeteryMap = {
   name: 'Lower Cemetery',
   publicationStatus: 'published',
   roads: getDefaultCemeteryRoads(),
+  sectionGridCellWidth: CEMETERY_SECTION_GRID_CELL_WIDTH,
+  sectionGridCellHeight: CEMETERY_SECTION_GRID_CELL_HEIGHT,
   plots: Array.from({ length: LOWER_CEMETERY_MARKER_POSITIONS.length }, (_, index) => {
     const label = String(index + 1).padStart(3, '0');
     return {
@@ -249,15 +268,29 @@ function restoreMapsWithLowerCemeteryPlots(maps: CemeteryMap[]): CemeteryMap[] {
               memorialText: '',
             }),
           );
-      const status: GravePlotStatus = people.length
-        ? 'occupied'
-        : plot.status === 'reserved' || plot.status === 'maintenance'
-          ? plot.status
-          : 'available';
+      const normalizedPeople = people.map((person, personIndex) => ({
+        ...person,
+        layerIndex: person.layerIndex ?? personIndex,
+      }));
+      const layerCount = getGraveLayerCount({
+        ...plot,
+        people: normalizedPeople,
+      });
+      const layerStatuses: GravePlotStatus[] = Array.from({ length: layerCount }, (_, layerIndex) => {
+        if (getGraveLayerPerson({ people: normalizedPeople }, layerIndex)) return 'occupied';
+        const savedStatus = plot.layerStatuses?.[layerIndex];
+        if (savedStatus && savedStatus !== 'occupied') return savedStatus;
+        if (layerIndex === 0 && !plot.layerStatuses && plot.status !== 'occupied') {
+          return plot.status;
+        }
+        return 'available';
+      });
       return {
         ...plot,
-        people,
-        status,
+        people: normalizedPeople,
+        layerCount,
+        layerStatuses,
+        status: layerStatuses[0] ?? 'available',
         position: plot.position ?? getDefaultPlotPosition(index, map.id === LOWER_CEMETERY_ID),
         referenceBlue:
           plot.referenceBlue ?? isDefaultBluePlot(index, map.id === LOWER_CEMETERY_ID),
@@ -285,11 +318,12 @@ export default function GraveMappingPage() {
   const [maps, setMaps] = useState<CemeteryMap[]>(DEFAULT_MAPS);
   const [activeMapId, setActiveMapId] = useState(LOWER_CEMETERY_ID);
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 160);
-  const [statusFilter, setStatusFilter] = useState<GravePlotStatus | 'all'>('all');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMapEditing, setIsMapEditing] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
+  const [isSwitchingMap, setIsSwitchingMap] = useState(false);
+  const mapSwitchTimerRef = useRef<number | null>(null);
   const [isSaveDecisionOpen, setIsSaveDecisionOpen] = useState(false);
   const [isAddingPlot, setIsAddingPlot] = useState(false);
   const [isAddingRoad, setIsAddingRoad] = useState(false);
@@ -298,10 +332,16 @@ export default function GraveMappingPage() {
   const [landmarkType, setLandmarkType] = useState<CemeteryLandmarkType>('gate');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const selectedGravePanelRef = useRef<HTMLElement>(null);
+  const mapPickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const mapPickerCloseRef = useRef<HTMLButtonElement>(null);
+  const mapPickerCurrentRef = useRef<HTMLButtonElement>(null);
+  const mapPickerDialogRef = useRef<HTMLElement>(null);
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
-  const [selectedPersonIndex, setSelectedPersonIndex] = useState(0);
+  const [selectedLayerIndex, setSelectedLayerIndex] = useState(0);
   const [personDraft, setPersonDraft] = useState<GravePerson | null>(null);
   const [photoError, setPhotoError] = useState('');
+  const photoUploadInputRef = useRef<HTMLInputElement>(null);
+  const photoCaptureInputRef = useRef<HTMLInputElement>(null);
   const [photoPreview, setPhotoPreview] = useState<{ src: string; alt: string } | null>(null);
   const photoTriggerRef = useRef<HTMLButtonElement>(null);
   const photoPreviewCloseRef = useRef<HTMLButtonElement>(null);
@@ -309,12 +349,15 @@ export default function GraveMappingPage() {
   const [newMapName, setNewMapName] = useState('');
   const [isRenamingMap, setIsRenamingMap] = useState(false);
   const [renamedMapName, setRenamedMapName] = useState('');
+  const [renamedPublicationStatus, setRenamedPublicationStatus] = useState<'published' | 'creating'>('published');
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState('');
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
   const [history, setHistory] = useState<SharedMapRevision[]>([]);
   const [historyError, setHistoryError] = useState('');
-  const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
+  const [activeViewTab, setActiveViewTab] = useState<'layout' | 'history'>('layout');
+  const [historyPage, setHistoryPage] = useState(1);
+  const historyPageSize = 6;
   const updatedAtRef = useRef<string | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const editSnapshotRef = useRef<CemeteryMap[] | null>(null);
@@ -330,12 +373,51 @@ export default function GraveMappingPage() {
   const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
+  useEffect(() => () => {
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!isMapPickerOpen) return;
+    if (mapPickerCurrentRef.current) mapPickerCurrentRef.current.focus();
+    else mapPickerCloseRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMapPickerOpen(false);
+        mapPickerTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusableElements = mapPickerDialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled])',
+        );
+        if (!focusableElements?.length) return;
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+        if (!firstElement || !lastElement) return;
+        if (event.shiftKey && document.activeElement === firstElement) {
+          event.preventDefault();
+          lastElement.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+          event.preventDefault();
+          firstElement.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isMapPickerOpen]);
+
   const activeMap = maps.find(map => map.id === activeMapId) ?? maps[0] ?? LOWER_CEMETERY;
   const selectedPlot = activeMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
-  const activePersonIndex = Math.min(
-    selectedPersonIndex,
-    Math.max(0, (selectedPlot?.people.length ?? 1) - 1),
-  );
+  const selectedLayerCount = selectedPlot ? getGraveLayerCount(selectedPlot) : 1;
+  const activeLayerIndex = Math.min(selectedLayerIndex, selectedLayerCount - 1);
+  const activeLayerPerson = selectedPlot
+    ? getGraveLayerPerson(selectedPlot, activeLayerIndex)
+    : undefined;
+  const activeLayerStatus = selectedPlot
+    ? getGraveLayerStatus(selectedPlot, activeLayerIndex)
+    : 'available';
   const hasDraftChanges =
     editSnapshotRef.current !== null &&
     JSON.stringify(maps) !== JSON.stringify(editSnapshotRef.current);
@@ -726,15 +808,21 @@ export default function GraveMappingPage() {
     if (!activeMap) return [];
     const normalizedSearch = debouncedSearch.trim().toLocaleLowerCase().replace(/^grave\s*/i, '');
     return activeMap.plots.filter(
-      plot =>
-        (statusFilter === 'all' || plot.status === statusFilter) &&
-        (!normalizedSearch ||
-          plot.label.toLowerCase().includes(normalizedSearch) ||
+      plot => {
+        const layerLabelMatches = Array.from(
+          { length: getGraveLayerCount(plot) },
+          (_, layerIndex) => getGraveLayerLabel(plot.label, layerIndex).toLocaleLowerCase(),
+        ).some(label => label.includes(normalizedSearch));
+        return (
+          !normalizedSearch ||
+          layerLabelMatches ||
           plot.id.toLowerCase().includes(normalizedSearch) ||
           plot.people.some(person => person.name.toLowerCase().includes(normalizedSearch)) ||
-          plot.name.toLowerCase().includes(normalizedSearch)),
+          plot.name.toLowerCase().includes(normalizedSearch)
+        );
+      },
     );
-  }, [activeMap, debouncedSearch, statusFilter]);
+  }, [activeMap, search]);
   const visiblePlotIds = useMemo(
     () => new Set(visiblePlots.map(plot => plot.id)),
     [visiblePlots],
@@ -742,10 +830,16 @@ export default function GraveMappingPage() {
 
   const mapStats = useMemo(() => {
     const plots = activeMap?.plots ?? [];
+    const layers = plots.flatMap(plot =>
+      Array.from(
+        { length: getGraveLayerCount(plot) },
+        (_, layerIndex) => getGraveLayerStatus(plot, layerIndex),
+      ),
+    );
     return {
-      total: plots.length,
-      occupied: plots.filter(plot => plot.status === 'occupied').length,
-      available: plots.filter(plot => plot.status === 'available').length,
+      total: layers.length,
+      occupied: layers.filter(status => status === 'occupied').length,
+      available: layers.filter(status => status === 'available').length,
     };
   }, [activeMap]);
   const occupiedRate = mapStats.total
@@ -754,10 +848,33 @@ export default function GraveMappingPage() {
   const availableRate = mapStats.total
     ? Math.round((mapStats.available / mapStats.total) * 100)
     : 0;
+  const historyTotalPages = Math.max(1, Math.ceil(history.length / historyPageSize));
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const historyStartIndex = (safeHistoryPage - 1) * historyPageSize;
+  const visibleHistory = history.slice(historyStartIndex, historyStartIndex + historyPageSize);
+  const historyPageNumbers = useMemo<(number | 'ellipsis')[]>(() => {
+    if (historyTotalPages <= 5) {
+      return Array.from({ length: historyTotalPages }, (_, index) => index + 1);
+    }
+    if (safeHistoryPage <= 3) return [1, 2, 3, 'ellipsis', historyTotalPages];
+    if (safeHistoryPage >= historyTotalPages - 2) {
+      return [1, 'ellipsis', historyTotalPages - 2, historyTotalPages - 1, historyTotalPages];
+    }
+    return [1, 'ellipsis', safeHistoryPage - 1, safeHistoryPage, safeHistoryPage + 1, 'ellipsis', historyTotalPages];
+  }, [historyTotalPages, safeHistoryPage]);
+
+  useEffect(() => {
+    setHistoryPage(current => Math.min(current, historyTotalPages));
+  }, [historyTotalPages]);
 
   const selectPlot = (plot: Pick<GravePlot, 'id'>) => {
     setSelectedPlotId(plot.id);
-    setSelectedPersonIndex(0);
+    setSelectedLayerIndex(0);
+  };
+
+  const clearPlotSelection = () => {
+    setSelectedPlotId(null);
+    setSelectedLayerIndex(0);
   };
 
   const renamePlot = (plotId: string, label: string) => {
@@ -796,9 +913,30 @@ export default function GraveMappingPage() {
         map.id === activeMap.id
           ? {
               ...map,
-              plots: map.plots.map(plot =>
-                plot.id === plotId ? { ...plot, layerCount } : plot,
-              ),
+              plots: map.plots.map(plot => {
+                if (plot.id !== plotId) return plot;
+                const minimumCount = plot.people.reduce(
+                  (count, person, index) =>
+                    Math.max(count, (person.layerIndex ?? index) + 1),
+                  1,
+                );
+                const minimumConfiguredCount = (plot.layerStatuses ?? []).reduce(
+                  (count, status, index) =>
+                    status !== 'available' ? index + 1 : count,
+                  minimumCount,
+                );
+                const nextCount = Math.max(layerCount, minimumConfiguredCount);
+                const layerStatuses = Array.from(
+                  { length: nextCount },
+                  (_, index) => getGraveLayerStatus(plot, index),
+                );
+                return {
+                  ...plot,
+                  layerCount: nextCount,
+                  layerStatuses,
+                  status: layerStatuses[0] ?? 'available',
+                };
+              }),
             }
           : map,
       ),
@@ -924,6 +1062,16 @@ export default function GraveMappingPage() {
     );
   };
 
+  const updateSectionGridCellSize = (width: number, height: number) => {
+    updateLayoutMaps(current =>
+      current.map(map =>
+        map.id === activeMap.id
+          ? { ...map, sectionGridCellWidth: width, sectionGridCellHeight: height }
+          : map,
+      ),
+    );
+  };
+
   const addSection = (point: { x: number; y: number }) => {
     const sections = activeMap.sections ?? [];
     if (sections.length >= 100) return undefined;
@@ -975,7 +1123,6 @@ export default function GraveMappingPage() {
     setSelectedPlotId(newPlot.id);
     setIsAddingPlot(false);
     setSearch('');
-    setStatusFilter('all');
   };
 
   const deleteEmptyGraves = (plotIds: string[]) => {
@@ -1005,11 +1152,20 @@ export default function GraveMappingPage() {
         map.id === activeMap.id
           ? {
               ...map,
-              plots: map.plots.map(plot =>
-                plot.id === plotId && !plot.people.length
-                  ? { ...plot, status }
-                  : plot,
-              ),
+              plots: map.plots.map(plot => {
+                if (plot.id !== plotId || getGraveLayerPerson(plot, activeLayerIndex)) return plot;
+                const layerCount = getGraveLayerCount(plot);
+                const layerStatuses = Array.from(
+                  { length: layerCount },
+                  (_, index) => getGraveLayerStatus(plot, index),
+                );
+                layerStatuses[activeLayerIndex] = status;
+                return {
+                  ...plot,
+                  layerStatuses,
+                  ...(activeLayerIndex === 0 ? { status } : {}),
+                };
+              }),
             }
           : map,
       ),
@@ -1070,7 +1226,15 @@ export default function GraveMappingPage() {
   const openPersonEditor = (plot: GravePlot, person?: GravePerson) => {
     setSelectedPlotId(plot.id);
     if (person) {
-      setSelectedPersonIndex(Math.max(0, plot.people.findIndex(current => current.id === person.id)));
+      const personIndex = plot.people.findIndex(current => current.id === person.id);
+      setSelectedLayerIndex(Math.max(0, person.layerIndex ?? personIndex));
+    }
+    const layerIndex = person
+      ? person.layerIndex ?? plot.people.findIndex(current => current.id === person.id)
+      : selectedLayerIndex;
+    if (!person && getGraveLayerPerson(plot, layerIndex)) {
+      setFormError(`Grave ${getGraveLayerLabel(plot.label, layerIndex)} already has a resident.`);
+      return;
     }
     setPersonDraft(person ?? {
       id: `${plot.id}-person-${Date.now()}`,
@@ -1079,6 +1243,7 @@ export default function GraveMappingPage() {
       deathDate: '',
       photoDataUrl: '',
       memorialText: '',
+      layerIndex,
     });
     setFormError('');
     setPhotoError('');
@@ -1092,8 +1257,17 @@ export default function GraveMappingPage() {
       return;
     }
 
-    const existingIndex = selectedPlot.people.findIndex(person => person.id === personDraft.id);
-    setSelectedPersonIndex(existingIndex < 0 ? selectedPlot.people.length : existingIndex);
+    const existingPerson = selectedPlot.people.find(person => person.id === personDraft.id);
+    const layerIndex = personDraft.layerIndex ??
+      (existingPerson
+        ? existingPerson.layerIndex ?? selectedPlot.people.indexOf(existingPerson)
+        : activeLayerIndex);
+    const layerOccupant = getGraveLayerPerson(selectedPlot, layerIndex);
+    if (layerOccupant && layerOccupant.id !== personDraft.id) {
+      setFormError(`Grave ${getGraveLayerLabel(selectedPlot.label, layerIndex)} already has a resident.`);
+      return;
+    }
+    setSelectedLayerIndex(layerIndex);
     setMaps(current =>
       current.map(map =>
         map.id === activeMap.id
@@ -1104,18 +1278,27 @@ export default function GraveMappingPage() {
                   ? (() => {
                       const existingIndex = plot.people.findIndex(person => person.id === personDraft.id);
                       const people = [...plot.people];
-                        const savedPerson = {
-                          ...personDraft,
-                          name: personDraft.name.trim(),
-                          memorialText: personDraft.memorialText?.trim() ?? '',
-                        };
-                        if (existingIndex < 0) people.push(savedPerson);
-                        else people[existingIndex] = savedPerson;
+                      const savedPerson = {
+                        ...personDraft,
+                        name: personDraft.name.trim(),
+                        memorialText: personDraft.memorialText?.trim() ?? '',
+                        layerIndex,
+                      };
+                      if (existingIndex < 0) people.push(savedPerson);
+                      else people[existingIndex] = savedPerson;
+                      const layerCount = Math.max(getGraveLayerCount(plot), layerIndex + 1);
+                      const layerStatuses = Array.from(
+                        { length: layerCount },
+                        (_, index) => getGraveLayerStatus(plot, index),
+                      );
+                      layerStatuses[layerIndex] = 'occupied';
                       return {
                         ...plot,
                         people,
-                        status: 'occupied',
-                        name: people[0]?.name ?? '',
+                        layerCount,
+                        layerStatuses,
+                        status: layerStatuses[0] ?? 'available',
+                        name: getGraveLayerPerson({ people }, 0)?.name ?? '',
                         restingCount: people.length || null,
                       };
                     })()
@@ -1130,13 +1313,11 @@ export default function GraveMappingPage() {
   };
 
   const deletePerson = (plot: GravePlot, person: GravePerson) => {
-    if (!activeMap || !window.confirm(`Delete ${person.name}'s record from Grave ${plot.label}?`)) return;
-    const deletedIndex = plot.people.findIndex(currentPerson => currentPerson.id === person.id);
-    setSelectedPersonIndex(current =>
-      deletedIndex < current
-        ? Math.max(0, current - 1)
-        : Math.min(current, Math.max(0, plot.people.length - 2)),
-    );
+    const deletedPersonIndex = plot.people.findIndex(currentPerson => currentPerson.id === person.id);
+    const layerIndex = person.layerIndex ?? deletedPersonIndex;
+    const graveLabel = getGraveLayerLabel(plot.label, layerIndex);
+    if (!activeMap || !window.confirm(`Delete ${person.name}'s record from Grave ${graveLabel}?`)) return;
+    setSelectedLayerIndex(layerIndex);
     setMaps(current =>
       current.map(map =>
         map.id === activeMap.id
@@ -1145,15 +1326,17 @@ export default function GraveMappingPage() {
               plots: map.plots.map(currentPlot => {
                 if (currentPlot.id !== plot.id) return currentPlot;
                 const people = currentPlot.people.filter(currentPerson => currentPerson.id !== person.id);
+                const layerStatuses = Array.from(
+                  { length: getGraveLayerCount(currentPlot) },
+                  (_, index) => getGraveLayerStatus(currentPlot, index),
+                );
+                layerStatuses[layerIndex] = 'available';
                 return {
                   ...currentPlot,
                   people,
-                  status: people.length
-                    ? 'occupied'
-                    : currentPlot.status === 'occupied'
-                      ? 'available'
-                      : currentPlot.status,
-                  name: people[0]?.name ?? '',
+                  layerStatuses,
+                  status: layerStatuses[0] ?? 'available',
+                  name: getGraveLayerPerson({ people }, 0)?.name ?? '',
                   restingCount: people.length || null,
                 };
               }),
@@ -1206,12 +1389,43 @@ export default function GraveMappingPage() {
       publicationStatus: 'creating',
       plots: [],
       roads: getDefaultCemeteryRoads(),
+      ground: { width: MAP_WIDTH, height: DEFAULT_MAP_GROUND_HEIGHT },
+      sectionGridCellWidth: CEMETERY_SECTION_GRID_CELL_WIDTH,
+      sectionGridCellHeight: CEMETERY_SECTION_GRID_CELL_HEIGHT,
     };
     setMaps(current => [...current, newMap]);
     setActiveMapId(id);
     setNewMapName('');
     setFormError('');
     setIsAddingMap(false);
+  };
+
+  const selectMap = (map: CemeteryMap) => {
+    if (map.id === activeMap.id) {
+      setIsMapPickerOpen(false);
+      mapPickerTriggerRef.current?.focus();
+      return;
+    }
+    setIsMapPickerOpen(false);
+    setIsSwitchingMap(true);
+    if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
+    mapSwitchTimerRef.current = window.setTimeout(() => {
+      setActiveMapId(map.id);
+      setSelectedPlotId(null);
+      setSelectedLayerIndex(0);
+      setIsMapEditing(false);
+      setIsAddingPlot(false);
+      setIsAddingRoad(false);
+      setIsAddingLandmark(false);
+      setIsAddingSection(false);
+      setPersonDraft(null);
+      setSearch('');
+      setSearchError('');
+      setFormError('');
+      setIsSwitchingMap(false);
+      mapSwitchTimerRef.current = null;
+      mapPickerTriggerRef.current?.focus();
+    }, 420);
   };
 
   const renameMap = (event: FormEvent<HTMLFormElement>) => {
@@ -1223,10 +1437,13 @@ export default function GraveMappingPage() {
     }
 
     setMaps(current =>
-      current.map(map => map.id === activeMap.id ? { ...map, name } : map),
+      current.map(map => map.id === activeMap.id
+        ? { ...map, name, publicationStatus: renamedPublicationStatus }
+        : map),
     );
     setIsRenamingMap(false);
     setRenamedMapName('');
+    setRenamedPublicationStatus('published');
     setFormError('');
   };
 
@@ -1238,9 +1455,15 @@ export default function GraveMappingPage() {
       return;
     }
 
+    const subgraveMatch = /^(.+)\.(\d+)$/.exec(query);
+    const matchedLayerIndex = subgraveMatch ? Number(subgraveMatch[2]) : 0;
+    const baseQuery = subgraveMatch?.[1] ?? query;
     const match =
       visiblePlots.find(plot =>
-        plot.label.toLocaleLowerCase() === query || plot.id.toLocaleLowerCase() === query,
+        getGraveLayerLabel(plot.label, matchedLayerIndex).toLocaleLowerCase() === query,
+      ) ??
+      visiblePlots.find(plot =>
+        plot.label.toLocaleLowerCase() === baseQuery || plot.id.toLocaleLowerCase() === query,
       ) ??
       visiblePlots.find(plot =>
         plot.people.some(person => person.name.toLocaleLowerCase() === query),
@@ -1260,7 +1483,9 @@ export default function GraveMappingPage() {
     const matchedPersonIndex = match.people.findIndex(person =>
       person.name.toLocaleLowerCase().includes(query),
     );
-    setSelectedPersonIndex(Math.max(0, matchedPersonIndex));
+    setSelectedLayerIndex(
+      subgraveMatch ? matchedLayerIndex : Math.max(0, match.people[matchedPersonIndex]?.layerIndex ?? matchedPersonIndex),
+    );
     setIsSearchOpen(false);
     selectedGravePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
@@ -1309,87 +1534,34 @@ export default function GraveMappingPage() {
               </div>
               <p>Manage grave locations and occupancy</p>
             </div>
-            <div className={styles.headerActions}>
-              <label className={styles.controlGroup} htmlFor="cemetery-map-select">
-                <span className={styles.mapSelectLabel}>Cemetery map</span>
-                <select
-                  id="cemetery-map-select"
-                  className={styles.mapSelect}
-                  value={activeMap.id}
-                  disabled={isMapEditing}
-                  onChange={event => {
-                    setActiveMapId(event.target.value);
-                    setSelectedPlotId(null);
-                    setIsMapEditing(false);
-                    setIsAddingPlot(false);
-                    setIsAddingRoad(false);
-                    setIsAddingLandmark(false);
-                    setPersonDraft(null);
-                    setSearch('');
-                    setStatusFilter('all');
-                    setSearchError('');
-                    setFormError('');
-                  }}
-                >
-                  {maps.map(map => (
-                    <option key={map.id} value={map.id}>
-                      {map.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={styles.controlGroup} htmlFor="cemetery-map-publication-status">
-                <span className={styles.mapSelectLabel}>Public status</span>
-                <select
-                  id="cemetery-map-publication-status"
-                  className={styles.mapSelect}
-                  value={activeMap.publicationStatus ?? 'published'}
-                  disabled={isMapEditing}
-                  onChange={event => {
-                    const publicationStatus = event.target.value;
-                    if (publicationStatus !== 'published' && publicationStatus !== 'creating') return;
-                    setMaps(current => current.map(map =>
-                      map.id === activeMap.id ? { ...map, publicationStatus } : map,
-                    ));
-                  }}
-                >
-                  <option value="published">Published</option>
-                  <option value="creating">Creating</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={isMapEditing}
-                onClick={() => {
-                  setFormError('');
-                  setPersonDraft(null);
-                  setIsAddingMap(true);
-                }}
-              >
-                <MapPlusIcon size={16} /> Add cemetery map
-              </button>
-            </div>
+            <div className={styles.headerActions} />
           </header>
-          <p className={styles.storageStatus} role="status" aria-live="polite">
-            <i
-              className={`${styles.storageStatusDot} ${
-                saveStatus === 'saving' || isMapEditing
+          <div
+            className={`${styles.storageStatus} ${
+              saveStatus === 'error'
+                ? styles.storageStatusError
+                : saveStatus === 'saving' || isMapEditing
                   ? styles.storageStatusPending
+                  : styles.storageStatusSaved
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className={styles.storageStatusIcon} aria-hidden="true">
+              {saveStatus === 'error' ? '!' : saveStatus === 'saving' || isMapEditing ? '•' : '✓'}
+            </span>
+            <span>
+              {isMapEditing
+                ? hasDraftChanges
+                  ? 'Unsaved changes'
+                  : 'Edit mode'
+                : saveStatus === 'saving'
+                  ? 'Saving changes'
                   : saveStatus === 'error'
-                    ? styles.storageStatusError
-                    : styles.storageStatusSaved
-              }`}
-              aria-hidden="true"
-            />
-            {isMapEditing
-              ? hasDraftChanges
-                ? 'Unsaved map changes · choose Done to save or discard.'
-                : 'Edit mode · changes are not saved until you choose.'
-              : saveStatus === 'saving'
-                ? 'Saving shared map…'
-                : 'Changes saved to shared map'}
-          </p>
+                    ? 'Changes could not be saved'
+                    : 'All changes synced'}
+            </span>
+          </div>
         </div>
 
         <section className={styles.statsGrid} aria-label="Map summary">
@@ -1440,7 +1612,58 @@ export default function GraveMappingPage() {
         </section>
       </div>
 
-      <section className={styles.workspace}>
+      <nav className={styles.viewTabs} role="tablist" aria-label="Cemetery map views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'layout'}
+          aria-controls="map-layout-panel"
+          className={`${styles.viewTab} ${activeViewTab === 'layout' ? styles.viewTabActive : ''}`}
+          onClick={() => setActiveViewTab('layout')}
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" />
+            <path d="M7.5 3v12m5-10v12" />
+          </svg>
+          Map layout
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeViewTab === 'history'}
+          aria-controls="map-history-panel"
+          className={`${styles.viewTab} ${activeViewTab === 'history' ? styles.viewTabActive : ''}`}
+          onClick={() => setActiveViewTab('history')}
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 5v5l3.5 2" />
+            <path d="M4.2 7A6.5 6.5 0 1 1 3.5 12" />
+            <path d="M3 4v4h4" />
+          </svg>
+          Change history
+          <span className={styles.viewTabCount}>{history.length}</span>
+        </button>
+        <button
+          type="button"
+          className={styles.viewAddMapButton}
+          disabled={isMapEditing}
+          onClick={() => {
+            setFormError('');
+            setPersonDraft(null);
+            setIsAddingMap(true);
+          }}
+        >
+          <span aria-hidden="true">＋</span>
+          Add cemetery map
+        </button>
+      </nav>
+
+      {activeViewTab === 'layout' && (
+      <section
+        id="map-layout-panel"
+        role="tabpanel"
+        className={styles.workspace}
+      >
         <div className={styles.mapPanel}>
           <div className={styles.panelHeader}>
             <div className={styles.panelHeading}>
@@ -1453,37 +1676,36 @@ export default function GraveMappingPage() {
                   disabled={isMapEditing}
                   onClick={() => {
                     setRenamedMapName(activeMap.name);
+                    setRenamedPublicationStatus(activeMap.publicationStatus ?? 'published');
                     setFormError('');
                     setIsRenamingMap(true);
                   }}
-                  aria-label={`Rename ${activeMap.name}`}
+                  aria-label={`Edit ${activeMap.name}`}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5 13l-3 1 1-3 8.5-8.5Z" />
                     <path d="m10.5 3.5 2 2" />
                   </svg>
-                  Rename
+                  Edit
                 </button>
               </div>
               <p>{activeMap.name} · Search a grave, then explore the floorplan.</p>
             </div>
-            <label className={styles.statusFilterLabel}>
-              <span>Show</span>
-              <select
-                className={styles.statusFilter}
-                value={statusFilter}
-                onChange={event => {
-                  const value = event.target.value;
-                  setStatusFilter(value === 'all' || isGravePlotStatus(value) ? value : 'all');
-                }}
-                aria-label="Filter graves by status"
-              >
-                <option value="all">All statuses</option>
-                {Object.entries(PLOT_STATUS_LABELS).map(([status, label]) => (
-                  <option key={status} value={status}>{label}</option>
-                ))}
-              </select>
-            </label>
+            <button
+              ref={mapPickerTriggerRef}
+              type="button"
+              className={styles.selectMapButton}
+              disabled={isMapEditing}
+              onClick={() => setIsMapPickerOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={isMapPickerOpen}
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                <path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" />
+                <path d="M7.5 3v12m5-10v12" />
+              </svg>
+              SELECT MAP
+            </button>
           </div>
           <CemeteryVectorMap
             key={activeMap.id}
@@ -1492,6 +1714,9 @@ export default function GraveMappingPage() {
             roads={activeMap.roads ?? getDefaultCemeteryRoads()}
             landmarks={activeMap.landmarks ?? []}
             sections={activeMap.sections ?? []}
+            sectionGridCellWidth={activeMap.sectionGridCellWidth ?? CEMETERY_SECTION_GRID_CELL_WIDTH}
+            sectionGridCellHeight={activeMap.sectionGridCellHeight ?? CEMETERY_SECTION_GRID_CELL_HEIGHT}
+            onSectionGridCellSizeChange={updateSectionGridCellSize}
             groundWidth={activeMap.ground?.width ?? MAP_WIDTH}
             groundHeight={activeMap.ground?.height ?? MAP_HEIGHT}
             onResizeGround={resizeMapGround}
@@ -1510,6 +1735,7 @@ export default function GraveMappingPage() {
             isAddingSection={isAddingSection}
             landmarkType={landmarkType}
             onSelectPlot={selectPlot}
+            onClearPlotSelection={clearPlotSelection}
             onRenamePlot={renamePlot}
             onPlotPositionChange={updatePlotPosition}
             onPlotLayerCountChange={updatePlotLayerCount}
@@ -1635,7 +1861,6 @@ export default function GraveMappingPage() {
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendReserved}`} /> Reserved</span>
             <span><i className={`${styles.statusLegendDot} ${styles.statusLegendMaintenance}`} /> Maintenance</span>
             <span><i className={styles.selectedLegendDot} /> Selected location</span>
-            <span>Select a grave to manage its resident records.</span>
           </div>
         </div>
 
@@ -1648,18 +1873,18 @@ export default function GraveMappingPage() {
                     <span>Status</span>
                     <select
                       className={styles.plotStatusSelect}
-                      value={selectedPlot.status}
-                      disabled={selectedPlot.status === 'occupied'}
+                      value={activeLayerStatus}
+                      disabled={activeLayerStatus === 'occupied'}
                       onChange={event => {
                         const status = event.target.value;
                         if (isGravePlotStatus(status)) {
                           updatePlotStatus(selectedPlot.id, status);
                         }
                       }}
-                      aria-label={`Status of Grave ${selectedPlot.label}`}
+                      aria-label={`Status of Grave ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}`}
                     >
                       {PLOT_STATUS_OPTIONS.filter(status =>
-                        selectedPlot.status === 'occupied'
+                        activeLayerStatus === 'occupied'
                           ? status === 'occupied'
                           : status !== 'occupied',
                       ).map(status => (
@@ -1669,78 +1894,67 @@ export default function GraveMappingPage() {
                       ))}
                     </select>
                   </label>
-                  <button
-                    type="button"
-                    className={styles.addPersonButton}
-                    onClick={() => openPersonEditor(selectedPlot)}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
-                      <path d="M10 4v12M4 10h12" />
-                    </svg>
-                    Add person
-                  </button>
                 </div>
-                {selectedPlot.people.length ? (
+                {activeLayerPerson ? (
                   <>
                     <div className={styles.peopleList}>
-                    {selectedPlot.people.map((person, index) => index === activePersonIndex ? (
-                      <article className={styles.personCard} key={person.id}>
+                      <article className={styles.personCard} key={activeLayerPerson.id}>
                         <button
                           type="button"
                           className={styles.personPhotoButton}
                           onClick={event => {
                             photoTriggerRef.current = event.currentTarget;
                             setPhotoPreview({
-                              src: person.photoDataUrl || DEFAULT_GRAVE_IMAGE,
-                              alt: person.photoDataUrl
-                                ? `Photo of ${person.name || 'resident'}`
-                                : `Default grave image for ${person.name || 'resident'}`,
+                              src: activeLayerPerson.photoDataUrl || DEFAULT_GRAVE_IMAGE,
+                              alt: activeLayerPerson.photoDataUrl
+                                ? `Photo of ${activeLayerPerson.name || 'resident'}`
+                                : `Default grave image for ${activeLayerPerson.name || 'resident'}`,
                             });
                           }}
-                          aria-label={`View image for ${person.name || 'resident'}`}
+                          aria-label={`View image for ${activeLayerPerson.name || 'resident'}`}
                           title="View full-size image"
                         >
                           <Image
-                            className={`${styles.personPhoto} ${person.photoDataUrl ? '' : styles.defaultPersonPhoto}`}
-                            src={person.photoDataUrl || DEFAULT_GRAVE_IMAGE}
+                            className={`${styles.personPhoto} ${activeLayerPerson.photoDataUrl ? '' : styles.defaultPersonPhoto}`}
+                            src={activeLayerPerson.photoDataUrl || DEFAULT_GRAVE_IMAGE}
                             alt=""
                             fill
                             sizes="(max-width: 800px) 40vw, 18vw"
                             unoptimized
                           />
                           <span className={styles.personPhotoLabel}>
-                            {person.photoDataUrl ? 'Resident photo' : 'Memorial image'}
+                            {activeLayerPerson.photoDataUrl ? 'Resident photo' : 'Memorial image'}
                           </span>
                           <span className={styles.photoViewHint}>View photo</span>
                         </button>
                         <div className={styles.personInfo}>
                           <div className={styles.personDataHeading}>
                             <span className={styles.personGraveLabel}>
-                              {selectedPlot.label}{index ? `.${index}` : ''}
+                            {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
                             </span>
                             <span className={styles.memorialFixedText}>IN LOVING MEMORY OF</span>
-                            <strong className={styles.memorialPersonName}>{person.name || 'Name not entered'}</strong>
+                          <strong className={styles.memorialPersonName}>{activeLayerPerson.name || 'Name not entered'}</strong>
                           </div>
                           <div className={styles.personData}>
                             <span>
                               <small>Born</small>
-                              <strong>{formatPersonDate(person.birthDate)}</strong>
+                            <strong>{formatPersonDate(activeLayerPerson.birthDate)}</strong>
                             </span>
                             <span>
                               <small>Died</small>
-                              <strong>{formatPersonDate(person.deathDate)}</strong>
+                            <strong>{formatPersonDate(activeLayerPerson.deathDate)}</strong>
                             </span>
                           </div>
-                          {person.memorialText?.trim() && (
+                        {activeLayerPerson.memorialText?.trim() && (
                             <div className={styles.memorialHeading}>
-                              <p className={styles.memorialText}>{person.memorialText.trim()}</p>
+                            <p className={styles.memorialText}>{activeLayerPerson.memorialText.trim()}</p>
                             </div>
                           )}
                           <div className={styles.personActions}>
                             <button
                               type="button"
                               className={`${styles.personAction} ${styles.editAction}`}
-                              onClick={() => openPersonEditor(selectedPlot, person)}
+                              onClick={() => openPersonEditor(selectedPlot, activeLayerPerson)}
                             >
                               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
                                 <path d="m12.8 4.2 3 3M5 15l.7-3.4L13.5 3.8a1.8 1.8 0 0 1 2.6 2.6l-7.7 7.8L5 15Z" />
@@ -1751,7 +1965,7 @@ export default function GraveMappingPage() {
                             <button
                               type="button"
                               className={`${styles.personAction} ${styles.deleteAction}`}
-                              onClick={() => deletePerson(selectedPlot, person)}
+                              onClick={() => deletePerson(selectedPlot, activeLayerPerson)}
                             >
                               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
                                 <path d="M4.5 6h11M8 6V4h4v2m2.5 0-.7 10H6.2L5.5 6m3 3v4m3-4v4" />
@@ -1761,34 +1975,77 @@ export default function GraveMappingPage() {
                           </div>
                         </div>
                       </article>
-                    ) : null)}
                     </div>
-                    {selectedPlot.people.length > 1 && (
-                      <nav className={styles.residentPagination} aria-label="Resident records">
+                  </>
+                ) : (
+                  <div
+                    className={`${styles.personCard} ${styles.emptyLayerCard}`}
+                    data-status={activeLayerStatus}
+                  >
+                    <div className={styles.emptyLayerPhoto}>
+                      <Image
+                        className={styles.defaultPersonPhoto}
+                        src={DEFAULT_GRAVE_IMAGE}
+                        alt=""
+                        fill
+                        sizes="(max-width: 800px) 90vw, 28vw"
+                        unoptimized
+                      />
+                      <span className={styles.personPhotoLabel}>Memorial image</span>
+                    </div>
+                    <div className={`${styles.personInfo} ${styles.emptyLayerContent}`}>
+                      <span className={styles.personGraveLabel}>
+                        {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
+                      </span>
+                      <span className={styles.memorialFixedText}>
+                        {activeLayerStatus === 'available'
+                          ? 'AVAILABLE'
+                          : PLOT_STATUS_LABELS[activeLayerStatus].toUpperCase()}
+                      </span>
+                      <p className={styles.emptyLayerDescription}>
+                        {activeLayerStatus === 'available'
+                          ? 'Ready for a resident record.'
+                          : `No resident record. This layer is ${PLOT_STATUS_LABELS[activeLayerStatus].toLowerCase()}.`}
+                      </p>
+                      {activeLayerStatus === 'available' && (
+                        <div className={`${styles.personActions} ${styles.emptyLayerActions}`}>
+                          <button
+                            type="button"
+                            className={`${styles.addPersonButton} ${styles.emptyLayerAddButton}`}
+                            onClick={() => openPersonEditor(selectedPlot)}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                              <path d="M10 4v12M4 10h12" />
+                            </svg>
+                            Add person
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {selectedLayerCount > 1 && (
+                      <nav className={styles.residentPagination} aria-label="Grave layers">
                         <button
                           type="button"
-                          onClick={() => setSelectedPersonIndex(Math.max(0, activePersonIndex - 1))}
-                          disabled={activePersonIndex === 0}
-                          aria-label="Previous resident record"
+                          onClick={() => setSelectedLayerIndex(Math.max(0, activeLayerIndex - 1))}
+                          disabled={activeLayerIndex === 0}
+                          aria-label="Previous grave layer"
                         >
                           ‹
                         </button>
                         <span aria-live="polite">
-                          {activePersonIndex + 1} of {selectedPlot.people.length}
+                          Grave {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)} · {activeLayerIndex + 1} of {selectedLayerCount}
                         </span>
                         <button
                           type="button"
-                          onClick={() => setSelectedPersonIndex(Math.min(selectedPlot.people.length - 1, activePersonIndex + 1))}
-                          disabled={activePersonIndex >= selectedPlot.people.length - 1}
-                          aria-label="Next resident record"
+                          onClick={() => setSelectedLayerIndex(Math.min(selectedLayerCount - 1, activeLayerIndex + 1))}
+                          disabled={activeLayerIndex >= selectedLayerCount - 1}
+                          aria-label="Next grave layer"
                         >
                           ›
                         </button>
                       </nav>
-                    )}
-                  </>
-                ) : (
-                  <p className={styles.emptyPeople}>No resident records yet. Add a person to this grave.</p>
                 )}
               </>
             ) : (
@@ -1797,75 +2054,104 @@ export default function GraveMappingPage() {
           </section>
         </aside>
       </section>
+      )}
 
-      <section className={styles.historyPanel} aria-labelledby="map-history-title">
-        <button
-          type="button"
-          className={styles.historyToggle}
-          onClick={() => setIsHistoryExpanded(expanded => !expanded)}
-          aria-expanded={isHistoryExpanded}
-          aria-controls="map-history-list"
+      {activeViewTab === 'history' && (
+        <section
+          id="map-history-panel"
+          role="tabpanel"
+          className={styles.historyTabPanel}
+          aria-labelledby="map-history-title"
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-            <span className={styles.statIcon} style={{ width: 32, height: 32, flexBasis: 32 }} aria-hidden="true">
-              <HistoryClockIcon size={16} />
-            </span>
-            <span style={{ display: 'grid', gap: 3 }}>
-              <strong id="map-history-title">Map change history</strong>
-              <small>{history.length} saved revisions · up to 30 retained</small>
-            </span>
-          </span>
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            style={{
-              color: 'var(--admin-header-text)',
-              transform: isHistoryExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-              transition: 'transform 0.2s ease',
-              flexShrink: 0,
-            }}
-          >
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
-        </button>
-        {historyError && <p className={styles.historyError} role="status">{historyError}</p>}
-        {isHistoryExpanded && (
+          <header className={styles.historyTabHeader}>
+            <div>
+              <span>REVISION CONTROL</span>
+              <h2 id="map-history-title">Map change history</h2>
+              <p>{history.length} saved revisions · up to 30 retained</p>
+            </div>
+          </header>
+          {historyError && <p className={styles.historyError} role="status">{historyError}</p>}
           <ol className={styles.historyList} id="map-history-list">
-            {history.length ? history.map((revision, index) => (
-              <li className={styles.historyItem} key={revision.id}>
-                <div>
-                  <strong>{index === 0 ? 'Current map' : 'Saved revision'}</strong>
-                  <time dateTime={revision.changedAt}>
-                    {new Date(revision.changedAt).toLocaleString()}
-                  </time>
-                  <span>Changed by {revision.changedBy}</span>
-                </div>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={index === 0 || restoringRevisionId !== null || isMapEditing}
-                  onClick={() => void restoreMapRevision(revision)}
+            {visibleHistory.length ? visibleHistory.map((revision, pageIndex) => {
+              const revisionIndex = historyStartIndex + pageIndex;
+              return (
+                <li
+                  className={`${styles.historyItem} ${revisionIndex === 0 ? styles.historyItemCurrent : ''}`}
+                  key={revision.id}
                 >
-                  {restoringRevisionId === revision.id
-                    ? 'Restoring…'
-                    : index === 0
-                      ? 'Current'
-                      : 'Restore'}
-                </button>
-              </li>
-            )) : (
+                  <span className={styles.historySequence} aria-hidden="true">
+                    {String(revisionIndex + 1).padStart(2, '0')}
+                  </span>
+                  <div className={styles.historyItemDetails}>
+                    <span className={styles.historyStatus}>
+                      {revisionIndex === 0 ? 'CURRENT VERSION' : 'SAVED REVISION'}
+                    </span>
+                    <strong>{activeMap.name}</strong>
+                    <time dateTime={revision.changedAt}>
+                      {new Date(revision.changedAt).toLocaleString()}
+                    </time>
+                    <span>Changed by {revision.changedBy}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`${styles.secondaryButton} ${styles.historyRestoreButton}`}
+                    disabled={revisionIndex === 0 || restoringRevisionId !== null || isMapEditing}
+                    onClick={() => void restoreMapRevision(revision)}
+                  >
+                    {restoringRevisionId === revision.id
+                      ? 'Restoring…'
+                      : revisionIndex === 0
+                        ? 'Current'
+                        : 'Restore'}
+                  </button>
+                </li>
+              );
+            }) : (
               <li className={styles.historyEmpty}>No saved revisions yet.</li>
             )}
           </ol>
-        )}
-      </section>
+          {history.length > 0 && (
+            <footer className={styles.historyPagination} aria-label="History pagination">
+              <p>
+                Showing <strong>{historyStartIndex + 1}</strong>–<strong>{Math.min(historyStartIndex + historyPageSize, history.length)}</strong> of <strong>{history.length}</strong>
+              </p>
+              <div className={styles.historyPaginationControls}>
+                <button
+                  type="button"
+                  aria-label="Previous history page"
+                  disabled={safeHistoryPage === 1}
+                  onClick={() => setHistoryPage(current => Math.max(1, current - 1))}
+                >
+                  ‹
+                </button>
+                {historyPageNumbers.map((page, index) =>
+                  page === 'ellipsis' ? (
+                    <span key={`ellipsis-${index}`} aria-hidden="true">…</span>
+                  ) : (
+                    <button
+                      type="button"
+                      key={page}
+                      className={page === safeHistoryPage ? styles.historyPageActive : ''}
+                      aria-current={page === safeHistoryPage ? 'page' : undefined}
+                      onClick={() => setHistoryPage(page)}
+                    >
+                      {page}
+                    </button>
+                  ),
+                )}
+                <button
+                  type="button"
+                  aria-label="Next history page"
+                  disabled={safeHistoryPage === historyTotalPages}
+                  onClick={() => setHistoryPage(current => Math.min(historyTotalPages, current + 1))}
+                >
+                  ›
+                </button>
+              </div>
+            </footer>
+          )}
+        </section>
+      )}
 
       {(personDraft && selectedPlot || isAddingMap || isRenamingMap) && (
         <div
@@ -1881,106 +2167,167 @@ export default function GraveMappingPage() {
           }}
         >
           <section
-            className={styles.modal}
+            className={`${styles.modal} ${personDraft && selectedPlot ? styles.residentModal : ''}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="map-modal-title"
           >
             {personDraft && selectedPlot ? (
-              <form onSubmit={savePerson}>
-                <div className={styles.modalHeader}>
+              <form className={styles.residentForm} onSubmit={savePerson}>
+                <div className={styles.residentModalHeader}>
                   <div>
-                    <span className={styles.modalEyebrow}>{activeMap.name}</span>
-                    <h2 id="map-modal-title">{selectedPlot.people.some(person => person.id === personDraft.id) ? 'Edit resident' : 'Add resident'}</h2>
+                    <span className={styles.modalEyebrow}>RESIDENT RECORD · {activeMap.name}</span>
+                    <h2 id="map-modal-title">
+                      {selectedPlot.people.some(person => person.id === personDraft.id)
+                        ? 'Edit resident'
+                        : 'Add resident'}
+                    </h2>
+                    <span className={styles.residentModalPlot}>
+                      Grave {getGraveLayerLabel(
+                        selectedPlot.label,
+                        personDraft.layerIndex ?? activeLayerIndex,
+                      )}
+                    </span>
                   </div>
                   <button
                     type="button"
-                    className={styles.closeButton}
+                    className={`${styles.closeButton} ${styles.residentCloseButton}`}
                     onClick={() => setPersonDraft(null)}
                     aria-label="Close"
                   >
                     ×
                   </button>
                 </div>
-                <p className={styles.fieldHint}>Grave {selectedPlot.label} · Person {selectedPlot.people.findIndex(person => person.id === personDraft.id) + 1 || 'new'}</p>
-                <label className={styles.fieldLabel} htmlFor="resident-name">
-                  Full name
-                </label>
-                <input
-                  id="resident-name"
-                  className={styles.textInput}
-                  value={personDraft.name}
-                  onChange={event => setPersonDraft({ ...personDraft, name: event.target.value })}
-                  placeholder="Enter full name"
-                  maxLength={160}
-                  required
-                />
-                <label className={styles.fieldLabel} htmlFor="resident-memorial">
-                  <span>Message</span>
-                  <span className={styles.optionalLabel}>Optional</span>
-                </label>
-                <input
-                  id="resident-memorial"
-                  className={styles.textInput}
-                  value={personDraft.memorialText ?? ''}
-                  onChange={event => setPersonDraft({ ...personDraft, memorialText: event.target.value })}
-                  placeholder="Enter an optional family message"
-                  maxLength={240}
-                />
-                <div className={styles.dateFields}>
-                  <div>
-                    <label className={styles.fieldLabel} htmlFor="resident-birth-date">Birth date</label>
-                    <input
-                      id="resident-birth-date"
-                      className={styles.textInput}
-                      type="date"
-                      value={personDraft.birthDate}
-                      onChange={event => setPersonDraft({ ...personDraft, birthDate: event.target.value })}
-                    />
+                <div className={styles.residentFormBody}>
+                  <label className={styles.fieldLabel} htmlFor="resident-name">
+                    Full name
+                  </label>
+                  <input
+                    id="resident-name"
+                    className={styles.textInput}
+                    value={personDraft.name}
+                    onChange={event => setPersonDraft({ ...personDraft, name: event.target.value })}
+                    placeholder="Enter full name"
+                    maxLength={160}
+                    required
+                  />
+                  <label className={styles.fieldLabel} htmlFor="resident-memorial">
+                    <span>Message</span>
+                    <span className={styles.optionalLabel}>Optional</span>
+                  </label>
+                  <textarea
+                    id="resident-memorial"
+                    className={`${styles.textInput} ${styles.residentTextarea}`}
+                    value={personDraft.memorialText ?? ''}
+                    onChange={event => setPersonDraft({ ...personDraft, memorialText: event.target.value })}
+                    placeholder="Enter an optional family message"
+                    maxLength={240}
+                  />
+                  <div className={styles.dateFields}>
+                    <div>
+                      <label className={styles.fieldLabel} htmlFor="resident-birth-date">Birth date</label>
+                      <input
+                        id="resident-birth-date"
+                        className={styles.textInput}
+                        type="date"
+                        value={personDraft.birthDate}
+                        onChange={event => setPersonDraft({ ...personDraft, birthDate: event.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className={styles.fieldLabel} htmlFor="resident-death-date">Death date</label>
+                      <input
+                        id="resident-death-date"
+                        className={styles.textInput}
+                        type="date"
+                        value={personDraft.deathDate}
+                        onChange={event => setPersonDraft({ ...personDraft, deathDate: event.target.value })}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className={styles.fieldLabel} htmlFor="resident-death-date">Death date</label>
+                  <div className={styles.residentPhotoField}>
+                    <div className={styles.residentPhotoHeading}>
+                      <span className={styles.fieldLabel}>Resident photo</span>
+                      <span className={styles.optionalLabel}>Optional</span>
+                    </div>
                     <input
-                      id="resident-death-date"
-                      className={styles.textInput}
-                      type="date"
-                      value={personDraft.deathDate}
-                      onChange={event => setPersonDraft({ ...personDraft, deathDate: event.target.value })}
+                      ref={photoUploadInputRef}
+                      className={styles.visuallyHiddenInput}
+                      type="file"
+                      accept="image/*"
+                      onChange={uploadPersonPhoto}
+                      tabIndex={-1}
+                      aria-hidden="true"
                     />
+                    <input
+                      ref={photoCaptureInputRef}
+                      className={styles.visuallyHiddenInput}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={uploadPersonPhoto}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                    />
+                    <div className={styles.residentPhotoActions}>
+                      <button
+                        type="button"
+                        className={styles.residentPhotoOption}
+                        onClick={() => {
+                          setPhotoError('');
+                          photoUploadInputRef.current?.click();
+                        }}
+                      >
+                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5M4 11v5h12v-5" />
+                        </svg>
+                        Upload photo
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.residentPhotoOption}
+                        onClick={() => {
+                          setPhotoError('');
+                          photoCaptureInputRef.current?.click();
+                        }}
+                      >
+                        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                          <path d="M3 6h3l1.2-2h5.6L14 6h3v10H3V6Z" />
+                          <circle cx="10" cy="11" r="3" />
+                        </svg>
+                        Take photo
+                      </button>
+                    </div>
+                    {personDraft.photoDataUrl && (
+                      <div className={`${styles.photoPreview} ${styles.residentPhotoPreview}`}>
+                        <Image
+                          src={personDraft.photoDataUrl}
+                          alt="Resident photo preview"
+                          width={72}
+                          height={82}
+                          unoptimized
+                        />
+                        <div>
+                          <strong>Photo attached</strong>
+                          <span>Ready to save with this resident record.</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={styles.removePhotoButton}
+                          onClick={() => setPersonDraft({ ...personDraft, photoDataUrl: '' })}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    {photoError && <p className={styles.formError} role="alert">{photoError}</p>}
+                    <p className={styles.fieldHint}>
+                      Images up to 1 MB are saved with the shared grave record.
+                    </p>
                   </div>
+                  {formError && <p className={styles.formError} role="alert">{formError}</p>}
                 </div>
-                <label className={styles.fieldLabel} htmlFor="resident-photo">
-                  Photo
-                </label>
-                <input
-                  id="resident-photo"
-                  className={styles.textInput}
-                  type="file"
-                  accept="image/*"
-                  onChange={uploadPersonPhoto}
-                />
-                {personDraft.photoDataUrl && (
-                  <div className={styles.photoPreview}>
-                    <Image
-                      src={personDraft.photoDataUrl}
-                      alt="Resident preview"
-                      width={72}
-                      height={82}
-                      unoptimized
-                    />
-                    <button
-                      type="button"
-                      className={styles.personAction}
-                      onClick={() => setPersonDraft({ ...personDraft, photoDataUrl: '' })}
-                    >
-                      Remove photo
-                    </button>
-                  </div>
-                )}
-                {photoError && <p className={styles.formError}>{photoError}</p>}
-                <p className={styles.fieldHint}>Images up to 1 MB are saved with the shared grave record.</p>
-                {formError && <p className={styles.formError}>{formError}</p>}
-                <div className={styles.modalActions}>
+                <div className={`${styles.modalActions} ${styles.residentModalActions}`}>
                   <button
                     type="button"
                     className={styles.secondaryButton}
@@ -1992,36 +2339,74 @@ export default function GraveMappingPage() {
                 </div>
               </form>
             ) : isRenamingMap ? (
-              <form onSubmit={renameMap}>
+              <form className={styles.editMapForm} onSubmit={renameMap}>
                 <div className={styles.modalHeader}>
                   <div>
                     <span className={styles.modalEyebrow}>CEMETERY MAPS</span>
-                    <h2 id="map-modal-title">Rename map</h2>
+                    <h2 id="map-modal-title">Edit map details</h2>
                   </div>
                   <button
                     type="button"
                     className={styles.closeButton}
                     onClick={() => {
                       setIsRenamingMap(false);
+                      setRenamedPublicationStatus('published');
                       setFormError('');
                     }}
-                    aria-label="Close"
+                    aria-label="Close edit map details"
                   >
-                    ×
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="m5 5 10 10M15 5 5 15" />
+                    </svg>
                   </button>
                 </div>
-                <label className={styles.fieldLabel} htmlFor="renamed-map-name">
-                  Cemetery name
-                </label>
-                <input
-                  id="renamed-map-name"
-                  className={styles.textInput}
-                  value={renamedMapName}
-                  onChange={event => setRenamedMapName(event.target.value)}
-                  maxLength={80}
-                  required
-                  autoFocus
-                />
+                <div className={styles.editMapFields}>
+                  <div>
+                    <label className={styles.fieldLabel} htmlFor="renamed-map-name">
+                      Cemetery name
+                    </label>
+                    <input
+                      id="renamed-map-name"
+                      className={styles.textInput}
+                      value={renamedMapName}
+                      onChange={event => setRenamedMapName(event.target.value)}
+                      maxLength={80}
+                      required
+                      autoFocus
+                    />
+                  </div>
+                  <fieldset className={styles.statusRadioGroup}>
+                    <legend>Public status</legend>
+                    <label className={renamedPublicationStatus === 'published' ? styles.statusRadioSelected : ''}>
+                      <input
+                        type="radio"
+                        name="renamed-map-status"
+                        value="published"
+                        checked={renamedPublicationStatus === 'published'}
+                        onChange={() => setRenamedPublicationStatus('published')}
+                      />
+                      <span className={styles.statusRadioMark} aria-hidden="true" />
+                      <span>
+                        <strong>Published</strong>
+                        <small>Visible to the public</small>
+                      </span>
+                    </label>
+                    <label className={renamedPublicationStatus === 'creating' ? styles.statusRadioSelected : ''}>
+                      <input
+                        type="radio"
+                        name="renamed-map-status"
+                        value="creating"
+                        checked={renamedPublicationStatus === 'creating'}
+                        onChange={() => setRenamedPublicationStatus('creating')}
+                      />
+                      <span className={styles.statusRadioMark} aria-hidden="true" />
+                      <span>
+                        <strong>Creating</strong>
+                        <small>Keep this map private</small>
+                      </span>
+                    </label>
+                  </fieldset>
+                </div>
                 {formError && <p className={styles.formError}>{formError}</p>}
                 <div className={styles.modalActions}>
                   <button
@@ -2030,12 +2415,13 @@ export default function GraveMappingPage() {
                     onClick={() => {
                       setIsRenamingMap(false);
                       setRenamedMapName('');
+                      setRenamedPublicationStatus('published');
                       setFormError('');
                     }}
                   >
                     Cancel
                   </button>
-                  <button type="submit" className={styles.primaryButton}>Save name</button>
+                  <button type="submit" className={styles.primaryButton}>Save changes</button>
                 </div>
               </form>
             ) : (
@@ -2090,6 +2476,133 @@ export default function GraveMappingPage() {
         </div>
       )}
 
+      {isMapPickerOpen && (
+        <div
+          className={styles.mapPickerBackdrop}
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) {
+              setIsMapPickerOpen(false);
+              mapPickerTriggerRef.current?.focus();
+            }
+          }}
+        >
+          <section
+            ref={mapPickerDialogRef}
+            className={styles.mapPickerDialog}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-picker-title"
+          >
+            <header className={styles.mapPickerDialogHeader}>
+              <div>
+                <span className={styles.panelEyebrow}>CEMETERY MAPS</span>
+                <h2 id="map-picker-title">Select a map</h2>
+              </div>
+              <button
+                ref={mapPickerCloseRef}
+                type="button"
+                className={styles.mapPickerClose}
+                onClick={() => {
+                  setIsMapPickerOpen(false);
+                  mapPickerTriggerRef.current?.focus();
+                }}
+                aria-label="Close map selection"
+              >
+                ×
+              </button>
+            </header>
+            <div className={styles.mapPickerList}>
+              {maps.map(map => {
+                const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
+                const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+                const occupiedPlotCount = map.plots.filter(plot => plot.status === 'occupied').length;
+                const isCurrentMap = map.id === activeMap.id;
+
+                return (
+                  <button
+                    key={map.id}
+                    ref={isCurrentMap ? mapPickerCurrentRef : null}
+                    type="button"
+                    className={`${styles.mapPickerOption} ${isCurrentMap ? styles.mapPickerOptionSelected : ''}`}
+                    aria-pressed={isCurrentMap}
+                    onClick={() => selectMap(map)}
+                  >
+                    <span className={styles.mapPickerPreview} aria-hidden="true">
+                      <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} preserveAspectRatio="xMidYMid meet">
+                        {(map.roads ?? getDefaultCemeteryRoads()).map(road => (
+                          <polyline
+                            key={road.id}
+                            points={road.points.map(point => `${point.x},${point.y}`).join(' ')}
+                            fill="none"
+                            stroke="#d8d1b3"
+                            strokeWidth={Math.max(road.width, 5)}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        ))}
+                        {map.plots.map((plot, index) => {
+                          const position = plot.position ?? getDefaultPlotPosition(
+                            index,
+                            map.id === LOWER_CEMETERY_ID,
+                          );
+
+                          return (
+                            <rect
+                              key={plot.id}
+                              x={position.x}
+                              y={position.y}
+                              width={position.width}
+                              height={position.height}
+                              rx="2"
+                              fill={plot.people.length
+                                ? '#b9c9a7'
+                                : plot.status === 'reserved'
+                                  ? '#b9d1d2'
+                                  : plot.status === 'maintenance'
+                                    ? '#d9c58f'
+                                    : '#d6d6cb'}
+                              transform={position.rotation
+                                ? `rotate(${position.rotation} ${position.x + position.width / 2} ${position.y + position.height / 2})`
+                                : undefined}
+                            />
+                          );
+                        })}
+                      </svg>
+                    </span>
+                    <span className={styles.mapPickerDetails}>
+                      <span className={styles.mapPickerName}>{map.name}</span>
+                      <small>
+                        {map.plots.length} {map.plots.length === 1 ? 'plot' : 'plots'}
+                        <span aria-hidden="true"> · </span>
+                        {occupiedPlotCount} occupied
+                      </small>
+                    </span>
+                    <span className={styles.mapPickerState}>
+                      {isCurrentMap
+                        ? 'CURRENT MAP'
+                        : map.publicationStatus === 'creating'
+                          ? 'CREATING'
+                          : 'PUBLISHED'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+      {isSwitchingMap && (
+        <div className={styles.mapSwitchLoader} role="status" aria-live="polite" aria-label="Loading selected cemetery map">
+          <div className={styles.mapSwitchLoaderCard}>
+            <span className={styles.mapSwitchSpinner} aria-hidden="true" />
+            <div>
+              <strong>Loading cemetery map</strong>
+              <span>Preparing the selected layout…</span>
+            </div>
+          </div>
+        </div>
+      )}
       {photoPreview && (
         <div
           className={styles.photoPreviewBackdrop}
