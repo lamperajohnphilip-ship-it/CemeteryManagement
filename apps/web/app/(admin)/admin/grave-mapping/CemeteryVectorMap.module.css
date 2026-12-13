@@ -68,6 +68,65 @@
   cursor: crosshair;
 }
 
+.placementPreviewPlot,
+.placementPreviewSection,
+.placementPreviewLandmark,
+.placementPreviewRoad {
+  position: absolute;
+  z-index: 12000;
+  pointer-events: none;
+}
+
+.placementPreviewPlot {
+  border: 1px dashed rgba(255, 255, 255, 0.96);
+  background: linear-gradient(180deg, rgba(247, 249, 235, 0.72), rgba(185, 196, 173, 0.62));
+  box-shadow: 0 0 0 2px rgba(20, 33, 25, 0.62), 0 5px 12px rgba(8, 18, 12, 0.48);
+  opacity: 0.86;
+}
+
+.placementPreviewSection {
+  border: 2px dashed rgba(255, 255, 255, 0.96);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 31px, rgba(255, 255, 255, 0.32) 31px 32px),
+    repeating-linear-gradient(0deg, transparent 0 31px, rgba(255, 255, 255, 0.32) 31px 32px),
+    rgba(239, 248, 226, 0.18);
+  box-shadow: 0 0 0 2px rgba(20, 33, 25, 0.55), 0 5px 14px rgba(8, 18, 12, 0.38);
+}
+
+.placementPreviewLandmark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 3px 5px rgba(8, 18, 12, 0.72));
+  opacity: 0.78;
+}
+
+.placementPreviewRoad {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.placementPreviewRoadLine {
+  fill: none;
+  stroke: rgba(255, 239, 153, 0.84);
+  stroke-width: 13px;
+  stroke-linecap: square;
+  stroke-dasharray: 8 5;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px rgba(20, 33, 25, 0.9));
+}
+
+.placementPreviewRoadPoint {
+  fill: rgba(255, 239, 153, 0.86);
+  stroke: #24352a;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
 .plotFrame {
   position: absolute;
   z-index: 1;
@@ -311,6 +370,21 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.9);
 }
 
+.sectionGridCellEditable {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.sectionGridCellEditable:focus-visible {
+  outline: 2px solid #fff5c8;
+  outline-offset: -2px;
+}
+
+.sectionGridCellSelected {
+  background: rgba(36, 137, 255, 0.3);
+  box-shadow: inset 0 0 0 2px #2489ff;
+}
+
 .sectionGridCellLastColumn {
   border-right: 0;
 }
@@ -354,13 +428,21 @@
   border-radius: 4px;
 }
 
-.sectionGridCellLabelEditable:hover,
-.sectionGridCellLabelSelected {
+.sectionGridCellEditable:hover .sectionGridCellLabelEditable,
+.sectionGridCellLabelEditable:hover {
   border: 1px solid rgba(35, 57, 35, 0.72);
   background: #e4c45c;
   box-shadow: 0 1px 4px rgba(25, 33, 22, 0.42);
   color: #24352a;
   text-shadow: none;
+}
+
+.sectionGridCellLabelSelected {
+  border: 1px solid #d5eaff;
+  background: #1677d2;
+  box-shadow: 0 0 0 2px rgba(22, 119, 210, 0.45);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(8, 24, 42, 0.8);
 }
 
 .sectionGridCellLabelEditable:focus-visible {

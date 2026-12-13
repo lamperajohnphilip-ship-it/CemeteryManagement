@@ -1364,6 +1364,363 @@
   padding: 16px;
 }
 
+.selectedGraveInventory {
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.availableGraveInventory {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 13px;
+  container-type: inline-size;
+}
+
+.availableGraveInventoryHeader {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 2px 0 12px;
+}
+
+.availableGraveHeading {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.availableGraveEyebrow {
+  color: var(--admin-text-muted);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+}
+
+.availableGraveHeading p {
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.availableGraveInventoryHeader h2 {
+  margin: 0;
+  color: var(--admin-header-text);
+  font: 600 1.08rem 'Cinzel', serif;
+}
+
+.availableGraveToolbar {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.availableGraveFilterControl {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 0.64rem;
+  font-weight: 600;
+}
+
+.availableGraveFilterControl .plotStatusSelect {
+  min-width: 110px;
+  min-height: 31px;
+  border-radius: 7px;
+  padding: 0 25px 0 9px;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.availableGraveFilterControl .plotStatusSelect:focus-visible {
+  border-color: var(--admin-gold-border);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--admin-gold-hover);
+}
+
+.availableGraveSearch {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 220px;
+  gap: 5px;
+  color: var(--admin-text-muted);
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+
+.availableGraveSearchField {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.availableGraveSearchField svg {
+  position: absolute;
+  left: 11px;
+  width: 16px;
+  height: 16px;
+  stroke: var(--admin-text-muted);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.availableGraveSearchField input {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--admin-input-border);
+  border-radius: 9px;
+  background: var(--admin-input-bg);
+  padding: 0 12px 0 35px;
+  color: var(--admin-text-main);
+  font: 0.76rem 'Jost', sans-serif;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.availableGraveSearchField input:focus-visible {
+  border-color: var(--admin-gold-border);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--admin-gold-hover);
+}
+
+.availableGraveList {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 0;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 1px 4px 6px 1px;
+  scrollbar-color: var(--admin-input-border) transparent;
+  scrollbar-width: thin;
+}
+
+.availableGraveItem {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  background: var(--admin-card-bg);
+  padding: 8px 9px;
+  box-shadow: 0 2px 6px rgba(26, 42, 33, 0.035);
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.availableGraveItem:hover {
+  border-color: var(--admin-input-border);
+  box-shadow: 0 4px 12px rgba(26, 42, 33, 0.07);
+  transform: translateY(-1px);
+}
+
+.availableGraveItemSelected {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+  box-shadow: 0 0 0 2px var(--admin-gold-hover);
+}
+
+.availableGraveItemInfo {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0;
+}
+
+.availableGraveItemStatus i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary-secondary);
+  box-shadow: 0 0 0 3px rgba(118, 196, 147, 0.16);
+}
+
+.availableGraveItemText {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.availableGraveItemText > strong {
+  overflow: hidden;
+  color: var(--admin-text-main);
+  font: 600 0.76rem 'DM Mono', monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.availableGraveItemStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--admin-text-muted);
+  font-size: 0.62rem;
+  line-height: 1;
+}
+
+.availableGraveItemStatus i {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+}
+
+.availableGraveItem[data-status='occupied'] .availableGraveItemStatus {
+  color: var(--status-err-text);
+}
+
+.availableGraveItem[data-status='occupied'] .availableGraveItemStatus i {
+  background: var(--status-err-dot);
+}
+
+.availableGraveItem[data-status='reserved'] .availableGraveItemStatus {
+  color: var(--status-warn-text);
+}
+
+.availableGraveItem[data-status='reserved'] .availableGraveItemStatus i,
+.availableGraveItem[data-status='maintenance'] .availableGraveItemStatus i {
+  background: var(--status-warn-dot);
+}
+
+.availableGraveItem[data-status='maintenance'] .availableGraveItemStatus {
+  color: var(--status-neutral-text);
+}
+
+.availableGraveActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.availableGraveActions button {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--admin-input-border);
+  border-radius: 7px;
+  background: var(--admin-panel-bg);
+  padding: 0 9px;
+  color: var(--admin-text-main);
+  cursor: pointer;
+  font: 500 0.67rem 'Jost', sans-serif;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.availableGraveActions button svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.availableGraveActions button:hover {
+  border-color: var(--admin-gold-border);
+  background: var(--admin-gold-hover);
+}
+
+.availableGraveActions button:focus-visible {
+  outline: 2px solid var(--admin-gold-border);
+  outline-offset: 2px;
+}
+
+.availableGraveActions .availableGraveAddButton {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--primary-text);
+}
+
+.availableGraveActions .availableGraveAddButton:hover {
+  border-color: var(--status-ok-border);
+  filter: brightness(0.96);
+}
+
+.availableGraveBrowseButton {
+  min-height: 32px;
+  border: 1px solid var(--admin-gold-border);
+  border-radius: 6px;
+  background: var(--admin-gold-hover);
+  padding: 0 9px;
+  color: var(--admin-header-text);
+  cursor: pointer;
+  font: 500 0.68rem 'Jost', sans-serif;
+}
+
+.availableGraveBrowseButton:hover {
+  border-color: var(--admin-gold-border);
+  filter: brightness(0.97);
+}
+
+.availableGraveBrowseButton:focus-visible {
+  outline: 2px solid var(--admin-gold-border);
+  outline-offset: 2px;
+}
+
+.availableGraveEmpty {
+  margin: auto 0;
+  border: 1px dashed var(--admin-input-border);
+  border-radius: 10px;
+  padding: 22px 12px;
+  color: var(--admin-text-muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+@container (max-width: 420px) {
+  .availableGraveToolbar {
+    gap: 8px;
+  }
+
+  .availableGraveFilterControl .plotStatusSelect {
+    min-width: 96px;
+  }
+}
+
+@container (max-width: 350px) {
+  .availableGraveToolbar {
+    flex-wrap: wrap;
+  }
+
+  .availableGraveSearch {
+    flex-basis: 100%;
+  }
+
+  .availableGraveFilterControl {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@container (max-width: 370px) {
+  .availableGraveItem {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .availableGraveActions {
+    justify-content: stretch;
+  }
+
+  .availableGraveActions button {
+    flex: 1 1 auto;
+  }
+}
+
 .selectedGraveHeader {
   display: flex;
   align-items: center;

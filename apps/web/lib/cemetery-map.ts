@@ -91,6 +91,14 @@ export const CEMETERY_SECTION_GRID_CELL_MIN_SIZE = 35;
 export const CEMETERY_SECTION_GRID_CELL_MAX_SIZE = 120;
 
 export function getDefaultSectionGridLabels(
+  _sectionIndex: number,
+  columnCount = CEMETERY_SECTION_GRID_COLUMNS,
+  rowCount = CEMETERY_SECTION_GRID_ROWS,
+): string[] {
+  return Array.from({ length: columnCount * rowCount }, () => '');
+}
+
+export function getLegacyDefaultSectionGridLabels(
   sectionIndex: number,
   columnCount = CEMETERY_SECTION_GRID_COLUMNS,
   rowCount = CEMETERY_SECTION_GRID_ROWS,
@@ -117,12 +125,11 @@ export function getCemeterySectionGridCellLabel(
   columnCount: number,
   rowCount: number,
 ): string {
-  const index = row * columnCount + column;
   const defaultLabel = getDefaultSectionGridLabels(
     sectionIndex,
     columnCount,
     rowCount,
-  )[index] ?? '';
+  )[row * columnCount + column] ?? '';
 
   if (Array.isArray(section.gridLabels)) {
     const legacyIndex = row * CEMETERY_SECTION_GRID_COLUMNS + column;
@@ -131,8 +138,8 @@ export function getCemeterySectionGridCellLabel(
       column >= CEMETERY_SECTION_GRID_COLUMNS
     ) return defaultLabel;
     const legacyLabel = section.gridLabels[legacyIndex];
-    const legacyDefault = getDefaultSectionGridLabels(sectionIndex)[legacyIndex];
-    return legacyLabel && legacyLabel !== legacyDefault ? legacyLabel : defaultLabel;
+    const legacyDefault = getLegacyDefaultSectionGridLabels(sectionIndex)[legacyIndex];
+    return legacyLabel && legacyLabel !== legacyDefault ? legacyLabel : '';
   }
 
   return section.gridLabels?.[`${row}:${column}`] ?? defaultLabel;
