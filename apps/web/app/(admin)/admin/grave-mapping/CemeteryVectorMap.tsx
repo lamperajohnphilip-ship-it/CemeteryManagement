@@ -182,6 +182,14 @@ const MIN_PLOT_WIDTH = 8;
 const MIN_PLOT_HEIGHT = 8;
 const MAX_PLOT_LAYERS = 100;
 const DEFAULT_NEW_PLOT_SIZE = { width: 24, height: 48 };
+const MAP_DISPLAY_LAYERS = [
+  { id: 'ground', label: 'Ground texture' },
+  { id: 'roads', label: 'Roads' },
+  { id: 'sections', label: 'Sections' },
+  { id: 'landmarks', label: 'Landmarks' },
+  { id: 'graves', label: 'Graves' },
+] as const;
+type MapDisplayLayer = typeof MAP_DISPLAY_LAYERS[number]['id'];
 
 function getDisplayPlotLabel(label: string): string {
   const trimmedLabel = label.trim();
@@ -400,6 +408,19 @@ function CemeteryVectorMapComponent({
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
+  const [graveReferenceFeedback, setGraveReferenceFeedback] = useState('');
+  const graveReferenceFeedbackTimeoutRef = useRef<number | null>(null);
+  const [isDisplayLayersOpen, setIsDisplayLayersOpen] = useState(false);
+  const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
+  const shortcutHelpTriggerRef = useRef<HTMLButtonElement>(null);
+  const shortcutHelpPanelRef = useRef<HTMLElement>(null);
+  const [mapDisplayLayers, setMapDisplayLayers] = useState<Record<MapDisplayLayer, boolean>>({
+    ground: true,
+    roads: true,
+    sections: true,
+    landmarks: true,
+    graves: true,
+  });
   const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
   const [layerMenuPosition, setLayerMenuPosition] = useState({ x: 0, y: 0 });
   const [plotWidthDraft, setPlotWidthDraft] = useState('');
@@ -504,6 +525,12 @@ function CemeteryVectorMapComponent({
     if (!isEditing) setIsGroundAdjusterOpen(false);
   }, [isEditing]);
 
+  useEffect(() => () => {
+    if (graveReferenceFeedbackTimeoutRef.current !== null) {
+      window.clearTimeout(graveReferenceFeedbackTimeoutRef.current);
+    }
+  }, []);
+
   useEffect(() => {
     if (editingPlotLabelId) plotLabelInputRef.current?.focus();
   }, [editingPlotLabelId]);
@@ -546,6 +573,46 @@ function CemeteryVectorMapComponent({
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [isLayerMenuOpen]);
+
+  useEffect(() => {
+    if (!isDisplayLayersOpen) return;
+    const closeDisplayLayers = (event: globalThis.PointerEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.closest('[data-map-display]')) {
+        setIsDisplayLayersOpen(false);
+      }
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setIsDisplayLayersOpen(false);
+    };
+    window.addEventListener('pointerdown', closeDisplayLayers);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeDisplayLayers);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isDisplayLayersOpen]);
+
+  useEffect(() => {
+    if (!isShortcutHelpOpen) return;
+    shortcutHelpPanelRef.current?.focus();
+    const closeShortcutHelp = (event: globalThis.PointerEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.closest('[data-shortcut-help]')) {
+        setIsShortcutHelpOpen(false);
+      }
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsShortcutHelpOpen(false);
+        shortcutHelpTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', closeShortcutHelp, true);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeShortcutHelp, true);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isShortcutHelpOpen]);
 
   const getMapPoint = useCallback((clientX: number, clientY: number) => {
     const map = mapRef.current;
@@ -1280,6 +1347,35 @@ function CemeteryVectorMapComponent({
 
   const closeContextMenu = () => setContextMenu(null);
 
+  const showGraveReferenceFeedback = (message: string) => {
+    if (graveReferenceFeedbackTimeoutRef.current !== null) {
+      window.clearTimeout(graveReferenceFeedbackTimeoutRef.current);
+    }
+    setGraveReferenceFeedback(message);
+    graveReferenceFeedbackTimeoutRef.current = window.setTimeout(() => {
+      setGraveReferenceFeedback('');
+      graveReferenceFeedbackTimeoutRef.current = null;
+    }, 2600);
+  };
+
+  const copyContextPlotReference = async () => {
+    if (!contextMenuPlot) return;
+    const reference = `${cemeteryName} - Grave ${getDisplayPlotLabel(contextMenuPlot.label)}`;
+    closeContextMenu();
+
+    if (!navigator.clipboard?.writeText) {
+      showGraveReferenceFeedback('Clipboard access is unavailable in this browser.');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(reference);
+      showGraveReferenceFeedback(`Copied ${reference}`);
+    } catch {
+      showGraveReferenceFeedback('Could not copy the grave reference. Check browser clipboard permissions.');
+    }
+  };
+
   const duplicateContextPlot = () => {
     if (!contextMenuPlot || contextMenuPlotIndex < 0) return;
     const position = contextMenuPlot.position ??
@@ -1328,7 +1424,7 @@ function CemeteryVectorMapComponent({
 
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [data-shortcut-help]')) return;
     if (target.closest('[data-grave-label-control]')) return;
 
     const plotElement = target.closest<HTMLElement>('[data-map-plot]');
@@ -1770,7 +1866,11 @@ function CemeteryVectorMapComponent({
       const target = event.target;
       if (
         target instanceof HTMLElement &&
-        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+        (
+          target.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+          target.closest('[data-shortcut-help]')
+        )
       ) {
         return;
       }
@@ -1831,7 +1931,10 @@ function CemeteryVectorMapComponent({
           onKeyDown={handleMapKeyDown}
         >
           <div className={styles.mapContent} style={mapContentStyle}>
-            <div className={styles.mapGround} aria-hidden="true">
+            <div
+              className={`${styles.mapGround} ${styles.mapLayerFade} ${!mapDisplayLayers.ground ? styles.mapLayerHidden : ''}`}
+              aria-hidden="true"
+            >
               <canvas ref={groundCanvasRef} className={styles.groundCanvas} />
               <svg
                 className={styles.terrainDetails}
@@ -1843,44 +1946,47 @@ function CemeteryVectorMapComponent({
                   <path d="M46 96 H868 M46 748 H868" />
                 </g>
               </svg>
-              <svg
-                className={styles.roadNetwork}
-                viewBox={`0 0 ${mapWidth} ${mapHeight}`}
-                preserveAspectRatio="none"
-              >
-                {displayedRoads.map(road => {
-                  const first = road.points[0];
-                  const last = road.points[road.points.length - 1];
-                  return (
-                    <g key={road.id}>
-                      {road.style === 'marked' ? (
-                        <>
-                          <path className={styles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
-                          <path className={styles.roadMarkings} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.3)} />
-                        </>
-                      ) : (
-                        <>
-                          <path className={styles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
-                          <path className={styles.roadEdges} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.56)} />
-                          {first && last && (
-                            <text
-                              className={styles.roadLabel}
-                              x={(first.x + last.x) / 2}
-                              y={Math.min(mapHeight - 4, (first.y + last.y) / 2 + 21)}
-                            >
-                              ROAD
-                            </text>
-                          )}
-                        </>
-                      )}
-                    </g>
-                  );
-                })}
-              </svg>
             </div>
 
+            <svg
+              className={`${styles.roadNetwork} ${styles.mapLayerFade} ${!mapDisplayLayers.roads ? styles.mapLayerHidden : ''}`}
+              viewBox={`0 0 ${mapWidth} ${mapHeight}`}
+              preserveAspectRatio="none"
+              aria-hidden={!mapDisplayLayers.roads}
+            >
+              {displayedRoads.map(road => {
+                const first = road.points[0];
+                const last = road.points[road.points.length - 1];
+                return (
+                  <g key={road.id}>
+                    {road.style === 'marked' ? (
+                      <>
+                        <path className={styles.roadBeds} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
+                        <path className={styles.roadMarkings} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.3)} />
+                      </>
+                    ) : (
+                      <>
+                        <path className={styles.roadOutlines} d={roadPath(road.points)} strokeWidth={road.width} strokeOpacity={road.surfaceOpacity ?? 1} />
+                        <path className={styles.roadEdges} d={roadPath(road.points)} strokeWidth={Math.max(2, road.width * 0.56)} />
+                        {first && last && (
+                          <text
+                            className={styles.roadLabel}
+                            x={(first.x + last.x) / 2}
+                            y={Math.min(mapHeight - 4, (first.y + last.y) / 2 + 21)}
+                          >
+                            ROAD
+                          </text>
+                        )}
+                      </>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
             <div
-              className={`${styles.sectionLayer} ${!isSectionGridVisible && !isEditing ? styles.sectionLayerGridHidden : ''}`}
+              className={`${styles.sectionLayer} ${styles.mapLayerFade} ${!mapDisplayLayers.sections ? styles.mapLayerHidden : ''} ${!isSectionGridVisible && !isEditing ? styles.sectionLayerGridHidden : ''}`}
+              aria-hidden={!mapDisplayLayers.sections}
               aria-label="Cemetery sections"
             >
               {displayedSections.map(section => {
@@ -1956,7 +2062,7 @@ function CemeteryVectorMapComponent({
                               {...(isEditing
                                 ? {
                                     role: 'button' as const,
-                                    tabIndex: 0,
+                                      tabIndex: mapDisplayLayers.sections ? 0 : -1,
                                     'aria-label': label
                                       ? `Rename grid ${label} in ${section.name}`
                                       : `Add a label to row ${row + 1}, column ${column + 1} in ${section.name}`,
@@ -2003,12 +2109,17 @@ function CemeteryVectorMapComponent({
               })}
             </div>
 
-            <div className={styles.landmarkLayer} aria-label="Cemetery landmarks">
+            <div
+              className={`${styles.landmarkLayer} ${styles.mapLayerFade} ${!mapDisplayLayers.landmarks ? styles.mapLayerHidden : ''}`}
+              aria-label="Cemetery landmarks"
+              aria-hidden={!mapDisplayLayers.landmarks}
+            >
               {displayedLandmarks.map(landmark => (
                 <button
                   key={landmark.id}
                   type="button"
                   className={`${styles.landmarkMarker} ${selectedLandmarkId === landmark.id ? styles.landmarkMarkerSelected : ''}`}
+                  disabled={!mapDisplayLayers.landmarks}
                   style={{
                     left: `${(landmark.x / mapWidth) * 100}%`,
                     top: `${(landmark.y / mapHeight) * 100}%`,
@@ -2109,7 +2220,7 @@ function CemeteryVectorMapComponent({
               </>
             )}
 
-            {isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isAddingLandmark && !isResizingPlot && (
+            {mapDisplayLayers.roads && isEditing && !isSaveDecisionOpen && !isAddingPlot && !isAddingRoad && !isAddingLandmark && !isResizingPlot && (
               <svg
                 className={styles.roadEditOverlay}
                 viewBox={`0 0 ${mapWidth} ${mapHeight}`}
@@ -2189,7 +2300,8 @@ function CemeteryVectorMapComponent({
                 top: `${(position.y / mapHeight) * 100}%`,
                 width: `${(position.width / mapWidth) * 100}%`,
                 height: `${(position.height / mapHeight) * 100}%`,
-                opacity: isVisible ? 1 : 0.18,
+                opacity: mapDisplayLayers.graves ? (isVisible ? 1 : 0.18) : 0,
+                pointerEvents: mapDisplayLayers.graves ? undefined : 'none',
                 zIndex: index + 1,
                 transform: `rotate(${position.rotation ?? 0}deg)`,
                 transformOrigin: 'center',
@@ -2210,9 +2322,10 @@ function CemeteryVectorMapComponent({
               return (
                 <Fragment key={plot.id}>
                 <div
-                  className={`${styles.plotFrame} ${isEditing ? styles.editablePlot : ''}`}
+                  className={`${styles.plotFrame} ${styles.mapLayerFade} ${isEditing ? styles.editablePlot : ''}`}
                   data-map-plot={plot.id}
                   style={plotFrameStyle}
+                  aria-hidden={!mapDisplayLayers.graves}
                   onPointerDown={event => handlePlotPointerDown(event, plot, position)}
                   onPointerMove={handlePlotPointerMove}
                   onPointerUp={handlePlotPointerUp}
@@ -2222,6 +2335,7 @@ function CemeteryVectorMapComponent({
                   <button
                     type="button"
                     className={plotClassName}
+                    disabled={!mapDisplayLayers.graves}
                     aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.peopleCount && plot.peopleCount > 1 ? `, ${plot.peopleCount} people` : ''}${plot.name ? `, ${plot.name}` : ''}${plot.restingCount ? `, ${plot.restingCount} resting` : ''}`}
                     title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
                     aria-pressed={multiSelected || selected}
@@ -2249,6 +2363,7 @@ function CemeteryVectorMapComponent({
                       type="button"
                       className={styles.rotateHandle}
                       data-rotate-handle="true"
+                      disabled={!mapDisplayLayers.graves}
                       aria-label={`Rotate ${getDisplayPlotLabel(plot.label)}`}
                       title="Drag or use [ and ] to rotate by 90 degrees"
                       style={{ top: '-24px' }}
@@ -2263,6 +2378,7 @@ function CemeteryVectorMapComponent({
                           className={`${styles.resizeHandle} ${styles[`resizeHandle_${corner}`]}`}
                           data-resize-handle="true"
                           data-resize-corner={corner}
+                          disabled={!mapDisplayLayers.graves}
                           aria-label={
                             selectedPlotIds.size > 1
                               ? `Resize all ${selectedPlotIds.size} selected graves from ${corner.toUpperCase()} corner`
@@ -2283,10 +2399,12 @@ function CemeteryVectorMapComponent({
                     <>
                       <input
                         ref={plotLabelInputRef}
-                        className={styles.inlinePlotLabelInput}
+                        className={`${styles.inlinePlotLabelInput} ${!mapDisplayLayers.graves ? styles.mapLayerHidden : ''}`}
                         style={labelStyle}
                         value={plotLabelDraft}
                         maxLength={120}
+                        disabled={!mapDisplayLayers.graves}
+                        aria-hidden={!mapDisplayLayers.graves}
                         aria-label={`Grave name for ${getDisplayPlotLabel(plot.label)}`}
                         aria-invalid={Boolean(plotLabelError)}
                         aria-describedby={plotLabelError ? `grave-label-error-${plot.id}` : undefined}
@@ -2310,9 +2428,10 @@ function CemeteryVectorMapComponent({
                       />
                       {plotLabelError && (
                         <span
-                          className={styles.inlinePlotLabelError}
+                          className={`${styles.inlinePlotLabelError} ${!mapDisplayLayers.graves ? styles.mapLayerHidden : ''}`}
                           id={`grave-label-error-${plot.id}`}
                           role="alert"
+                          aria-hidden={!mapDisplayLayers.graves}
                           style={{ ...labelStyle, top: `${(Math.max(0, position.y - 39) / mapHeight) * 100}%` }}
                         >
                           {plotLabelError}
@@ -2322,9 +2441,11 @@ function CemeteryVectorMapComponent({
                   ) : (
                     <button
                       type="button"
-                      className={styles.selectedPlotLabel}
+                      className={`${styles.selectedPlotLabel} ${!mapDisplayLayers.graves ? styles.mapLayerHidden : ''}`}
                       style={labelStyle}
                       data-grave-label-control="true"
+                      disabled={!mapDisplayLayers.graves}
+                      aria-hidden={!mapDisplayLayers.graves}
                       aria-label={`${getDisplayPlotLabel(plot.label)}; double-click to edit name`}
                       title="Double-click to edit grave name"
                       onPointerDown={event => event.stopPropagation()}
@@ -3059,6 +3180,71 @@ function CemeteryVectorMapComponent({
           </div>
         )}
 
+        <div
+          className={styles.mapDisplayControl}
+          data-map-display
+          data-map-control="true"
+          onPointerDown={event => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            className={`${styles.displayLayerTrigger} ${isDisplayLayersOpen ? styles.displayLayerTriggerActive : ''}`}
+            onClick={() => setIsDisplayLayersOpen(current => !current)}
+            aria-label="Map display layers"
+            aria-expanded={isDisplayLayersOpen}
+            aria-controls="map-display-layer-panel"
+            title={`Map display layers (${Object.values(mapDisplayLayers).filter(Boolean).length} visible)`}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+              <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+              <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
+            </svg>
+          </button>
+          {isDisplayLayersOpen && (
+            <div
+              id="map-display-layer-panel"
+              className={styles.displayLayerPanel}
+              role="group"
+              aria-label="Map display layers"
+            >
+              <div className={styles.displayLayerHeader}>
+                <span>MAP LAYERS</span>
+                <button
+                  type="button"
+                  onClick={() => setMapDisplayLayers({
+                    ground: true,
+                    roads: true,
+                    sections: true,
+                    landmarks: true,
+                    graves: true,
+                  })}
+                  disabled={Object.values(mapDisplayLayers).every(Boolean)}
+                >
+                  Show all
+                </button>
+              </div>
+              {MAP_DISPLAY_LAYERS.map(layer => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  className={`${styles.displayLayerOption} ${mapDisplayLayers[layer.id] ? styles.displayLayerOptionActive : ''}`}
+                  onClick={() => setMapDisplayLayers(current => ({
+                    ...current,
+                    [layer.id]: !current[layer.id],
+                  }))}
+                  aria-pressed={mapDisplayLayers[layer.id]}
+                >
+                  <span className={styles.displayLayerCheck} aria-hidden="true">
+                    {mapDisplayLayers[layer.id] ? '✓' : ''}
+                  </span>
+                  {layer.label}
+                </button>
+              ))}
+              <p className={styles.displayLayerHint}>Toggle details to make the map easier to inspect.</p>
+            </div>
+          )}
+        </div>
+
         <div className={styles.mapControls} data-map-control="true" aria-label="Map controls" onPointerDown={event => event.stopPropagation()}>
           <button type="button" className={styles.controlButton} onClick={() => zoomAt(1.25)} aria-label="Zoom in" title="Zoom in (+)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
@@ -3072,7 +3258,6 @@ function CemeteryVectorMapComponent({
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
           </button>
-          <span className={styles.controlDivider} />
           <button type="button" className={styles.controlButton} onClick={resetView} aria-label="Reset map view" title="Fit to screen (0)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="5" />
@@ -3105,9 +3290,53 @@ function CemeteryVectorMapComponent({
               </svg>
             )}
           </button>
+          <button
+            ref={shortcutHelpTriggerRef}
+            type="button"
+            className={`${styles.controlButton} ${styles.shortcutHelpButton}`}
+            data-shortcut-help
+            onClick={() => setIsShortcutHelpOpen(current => !current)}
+            aria-label="Show keyboard shortcuts"
+            aria-expanded={isShortcutHelpOpen}
+            aria-haspopup="dialog"
+            aria-controls="map-shortcut-help-panel"
+            title="Keyboard shortcuts"
+          >
+            ?
+          </button>
         </div>
+        {isShortcutHelpOpen && (
+          <section
+            ref={shortcutHelpPanelRef}
+            id="map-shortcut-help-panel"
+            className={styles.shortcutHelpPanel}
+            data-shortcut-help
+            role="dialog"
+            aria-labelledby="map-shortcut-help-title"
+            tabIndex={-1}
+            onPointerDown={event => event.stopPropagation()}
+          >
+            <h2 id="map-shortcut-help-title">Keyboard shortcuts</h2>
+            <dl className={styles.shortcutList}>
+              <div><dt><kbd>+</kbd> / <kbd>=</kbd></dt><dd>Zoom in</dd></div>
+              <div><dt><kbd>-</kbd></dt><dd>Zoom out</dd></div>
+              <div><dt><kbd>0</kbd></dt><dd>Fit map to screen</dd></div>
+              <div><dt><kbd>Ctrl/Cmd + Z</kbd></dt><dd>Undo while editing</dd></div>
+              <div><dt><kbd>Ctrl/Cmd + Shift + Z</kbd> or <kbd>Ctrl/Cmd + Y</kbd></dt><dd>Redo while editing</dd></div>
+              <div><dt><kbd>Arrow keys</kbd></dt><dd>Move selected grave by 1 unit</dd></div>
+              <div><dt><kbd>Shift + Arrow</kbd></dt><dd>Move selected grave by 10 units</dd></div>
+              <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Rotate selected grave by 90°</dd></div>
+            </dl>
+            <p>Movement and rotation shortcuts require edit mode and a selected grave.</p>
+          </section>
+        )}
 
         <div className={styles.mapAttribution}>Lower Cemetery · map based on site reference</div>
+        {graveReferenceFeedback && (
+          <div className={styles.mapActionFeedback} role="status">
+            {graveReferenceFeedback}
+          </div>
+        )}
       </div>
       {isLayerMenuOpen && (
         <div
@@ -3140,9 +3369,12 @@ function CemeteryVectorMapComponent({
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onPointerDown={event => event.stopPropagation()}
         >
-          <span className={styles.contextMenuLabel}>ARRANGE</span>
+          <span className={styles.contextMenuLabel}>
+            {contextMenu.kind === 'grave' ? 'GRAVE ACTIONS' : 'ROAD ACTIONS'}
+          </span>
           {contextMenu.kind === 'grave' ? (
             <>
+              <button type="button" role="menuitem" onClick={() => { void copyContextPlotReference(); }}>Copy grave reference</button>
               <button type="button" role="menuitem" onClick={duplicateContextPlot}>Duplicate grave</button>
               <button type="button" role="menuitem" onClick={() => { onReorderPlot(contextMenu.id, 'back'); closeContextMenu(); }} disabled={contextMenuPlotIndex === 0}>Send to back</button>
               <button type="button" role="menuitem" onClick={() => { onReorderPlot(contextMenu.id, 'front'); closeContextMenu(); }} disabled={contextMenuPlotIndex === plots.length - 1}>Bring to front</button>

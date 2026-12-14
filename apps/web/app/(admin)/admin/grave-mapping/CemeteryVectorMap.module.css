@@ -5,10 +5,11 @@
 .viewport {
   position: relative;
   display: grid;
-  height: clamp(600px, calc(100vh - 70px), 1100px);
+  height: clamp(620px, calc(100vh - 300px), 1000px);
+  height: clamp(620px, calc(100dvh - 300px), 1000px);
   place-items: center;
   overflow: hidden;
-  background: #cececc;
+  background: var(--bg-page);
   cursor: grab;
   overscroll-behavior: contain;
   touch-action: none;
@@ -37,7 +38,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: #cececc;
+  background-color: var(--bg-page);
   touch-action: none;
 }
 
@@ -54,6 +55,16 @@
   width: 100%;
   height: 100%;
   transform-origin: top left;
+  animation: mapCanvasIn 0.32s ease-out both;
+}
+
+.mapLayerFade {
+  transition: opacity 0.2s ease;
+}
+
+.mapLayerHidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .placingPlot {
@@ -847,7 +858,7 @@
   width: 140px;
   transform: translateX(-50%);
   border: 1px solid rgba(243, 202, 87, 0.9);
-  border-radius: 6px;
+  border-radius: 999px;
   outline: none;
   background: #1d1b14;
   box-shadow: 0 3px 8px rgba(20, 22, 16, 0.35);
@@ -899,25 +910,257 @@
   outline-offset: 2px;
 }
 
+.mapDisplayControl {
+  position: absolute;
+  z-index: 10012;
+  top: 12px;
+  right: 14px;
+  pointer-events: auto;
+}
+
+.displayLayerTrigger {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid rgba(200, 168, 75, 0.42);
+  border-radius: 50%;
+  background: rgba(252, 251, 245, 0.92);
+  color: #46513e;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(20, 34, 24, 0.14);
+  backdrop-filter: blur(12px);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.displayLayerTrigger svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.displayLayerTrigger:hover,
+.displayLayerTrigger:focus-visible,
+.displayLayerTriggerActive {
+  border-color: #c8a84b;
+  background: #f5edcf;
+  color: #354431;
+  transform: translateY(-1px);
+}
+
+.displayLayerTrigger:focus-visible,
+.displayLayerOption:focus-visible,
+.displayLayerHeader button:focus-visible {
+  outline: 2px solid #c8a84b;
+  outline-offset: 2px;
+}
+
+.displayLayerPanel {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  display: grid;
+  width: min(224px, calc(100vw - 24px));
+  gap: 5px;
+  box-sizing: border-box;
+  padding: 11px;
+  border: 1px solid rgba(200, 168, 75, 0.42);
+  border-radius: 15px;
+  background: rgba(252, 251, 245, 0.97);
+  color: #354431;
+  box-shadow: 0 16px 38px rgba(20, 34, 24, 0.24);
+  backdrop-filter: blur(16px);
+  animation: mapLayerPanelIn 0.18s ease-out both;
+}
+
+.displayLayerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 3px 7px;
+  border-bottom: 1px solid rgba(69, 81, 62, 0.13);
+}
+
+.displayLayerHeader > span {
+  color: #697462;
+  font: 700 0.61rem/1 'Jost', sans-serif;
+  letter-spacing: 0.12em;
+}
+
+.displayLayerHeader button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #536e47;
+  cursor: pointer;
+  font: 600 0.68rem 'Jost', sans-serif;
+  padding: 4px 7px;
+}
+
+.displayLayerHeader button:hover:not(:disabled) {
+  background: rgba(69, 107, 62, 0.1);
+}
+
+.displayLayerHeader button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.displayLayerOption {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #495344;
+  cursor: pointer;
+  font: 500 0.77rem 'Jost', sans-serif;
+  text-align: left;
+  padding: 0 7px;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.displayLayerOption:hover {
+  background: rgba(69, 107, 62, 0.08);
+}
+
+.displayLayerOptionActive {
+  border-color: rgba(69, 107, 62, 0.14);
+  background: rgba(69, 107, 62, 0.06);
+  color: #344a31;
+}
+
+.displayLayerCheck {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  border: 1px solid rgba(69, 81, 62, 0.28);
+  border-radius: 6px;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.displayLayerOptionActive .displayLayerCheck {
+  transform: scale(1.04);
+  border-color: #466c42;
+  background: #466c42;
+}
+
+.displayLayerHint {
+  margin: 3px 3px 0;
+  color: #798273;
+  font: 400 0.66rem/1.4 'Jost', sans-serif;
+}
+
 .mapControls {
   position: absolute;
   z-index: 10010;
-  top: 54px;
+  top: 60px;
   right: 14px;
   display: flex;
   width: max-content;
   flex-direction: column;
   align-items: center;
-  overflow: hidden;
-  border: 1px solid rgba(66, 75, 58, 0.28);
-  border-radius: 11px;
-  background: rgba(252, 251, 245, 0.96);
-  box-shadow: 0 3px 12px rgba(31, 41, 25, 0.24);
+  gap: 8px;
+  overflow: visible;
   pointer-events: none;
 }
 
 .mapControls button {
   pointer-events: auto;
+}
+
+.shortcutHelpButton {
+  font: 700 1rem 'Jost', sans-serif;
+}
+
+.shortcutHelpButton[aria-expanded='true'] {
+  border-color: #c8a84b;
+  background: #f5edcf;
+  color: #354431;
+}
+
+.shortcutHelpPanel {
+  position: absolute;
+  z-index: 10012;
+  top: 60px;
+  right: 62px;
+  width: min(270px, calc(100% - 78px));
+  max-height: calc(100% - 70px);
+  box-sizing: border-box;
+  overflow: auto;
+  border: 1px solid rgba(200, 168, 75, 0.42);
+  border-radius: 14px;
+  background: rgba(252, 251, 245, 0.97);
+  padding: 13px;
+  color: #354431;
+  box-shadow: 0 16px 38px rgba(20, 34, 24, 0.24);
+  backdrop-filter: blur(16px);
+  animation: mapToolPanelIn 0.18s ease-out both;
+}
+
+.shortcutHelpPanel:focus-visible {
+  outline: 2px solid #c8a84b;
+  outline-offset: 2px;
+}
+
+.shortcutHelpPanel h2 {
+  margin: 0 0 10px;
+  color: #354431;
+  font: 600 0.95rem 'Cinzel', serif;
+}
+
+.shortcutList {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.shortcutList > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid rgba(69, 81, 62, 0.1);
+  padding: 5px 0;
+}
+
+.shortcutList dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.shortcutList kbd {
+  border: 1px solid rgba(69, 81, 62, 0.18);
+  border-radius: 5px;
+  background: #fff;
+  padding: 2px 4px;
+  color: #354431;
+  font: 600 0.58rem 'DM Mono', monospace;
+}
+
+.shortcutList dd {
+  margin: 0;
+  color: #596452;
+  font: 500 0.65rem/1.35 'Jost', sans-serif;
+}
+
+.shortcutHelpPanel > p {
+  margin: 9px 0 0;
+  color: #798273;
+  font: 400 0.64rem/1.4 'Jost', sans-serif;
 }
 
 .groundAdjuster {
@@ -933,6 +1176,7 @@
   background: rgba(255, 255, 252, 0.98);
   box-shadow: 0 10px 28px rgba(31, 41, 25, 0.22);
   pointer-events: none;
+  animation: mapToolPanelIn 0.18s ease-out both;
 }
 
 .groundAdjuster button {
@@ -1036,7 +1280,7 @@
 .groundShrinkDown {
   width: 22px !important;
   height: 22px !important;
-  border-radius: 7px !important;
+  border-radius: 50% !important;
   font-size: 13px;
   font-weight: 800;
 }
@@ -1045,7 +1289,7 @@
 .groundShrinkLeft {
   width: 22px !important;
   height: 22px !important;
-  border-radius: 7px !important;
+  border-radius: 50% !important;
   font-size: 13px;
   font-weight: 800;
 }
@@ -1067,7 +1311,7 @@
   max-width: calc(100% - 135px);
   overflow: hidden;
   border: 1px solid rgba(205, 184, 116, 0.24);
-  border-radius: 12px;
+  border-radius: 16px;
   background: linear-gradient(155deg, rgba(35, 40, 35, 0.98), rgba(19, 23, 20, 0.98));
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
   backdrop-filter: blur(16px);
@@ -1104,6 +1348,7 @@
   border-radius: 8px;
   background: linear-gradient(145deg, #242722, #191c19);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.035);
+  animation: mapDecisionIn 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .saveDecisionBackdrop {
@@ -1114,6 +1359,7 @@
   backdrop-filter: grayscale(0.9) brightness(0.62);
   cursor: default;
   touch-action: none;
+  animation: mapDecisionBackdropIn 0.18s ease-out both;
 }
 
 .editorWorkspace {
@@ -1122,6 +1368,7 @@
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
+  animation: mapToolPanelIn 0.18s ease-out both;
 }
 
 .editorHeader {
@@ -1134,7 +1381,7 @@
   justify-content: space-between;
   gap: 10px;
   border: 1px solid rgba(205, 184, 116, 0.18);
-  border-radius: 8px;
+  border-radius: 12px;
   background: linear-gradient(155deg, rgba(35, 40, 35, 0.98), rgba(19, 23, 20, 0.98));
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
   padding: 6px 7px 6px 10px;
@@ -1219,7 +1466,7 @@
   flex-direction: column;
   gap: 3px;
   border: 1px solid rgba(220, 207, 165, 0.2);
-  border-radius: 9px;
+  border-radius: 13px;
   background: #111713;
   padding: 5px;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
@@ -1231,7 +1478,7 @@
   height: 40px;
   place-items: center;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 50%;
   background: transparent;
   color: #e0e5dc;
   cursor: pointer;
@@ -1314,7 +1561,7 @@
 .layerMenuPopover button {
   min-height: 32px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
   color: #ecebe3;
   cursor: pointer;
@@ -1362,7 +1609,7 @@
   width: 100%;
   min-height: 34px;
   border: 1px solid rgba(220, 207, 165, 0.3);
-  border-radius: 6px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: #f5f2e7;
   font: 500 0.75rem 'Jost', sans-serif;
@@ -1431,7 +1678,7 @@
 .inspectorButton {
   min-height: 30px;
   border: 1px solid rgba(229, 229, 218, 0.16);
-  border-radius: 7px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: #ecebe3;
   cursor: pointer;
@@ -1480,7 +1727,7 @@
   height: 26px;
   place-items: center;
   border: 1px solid rgba(220, 207, 165, 0.28);
-  border-radius: 6px;
+  border-radius: 50%;
   background: rgba(255, 255, 255, 0.08);
   color: #e3c66e;
   cursor: pointer;
@@ -1539,6 +1786,8 @@
   border-radius: 10px;
   background: rgba(27, 48, 37, 0.98);
   box-shadow: 0 14px 32px rgba(10, 20, 14, 0.38);
+  transform-origin: top left;
+  animation: mapToolPanelIn 0.16s ease-out both;
 }
 
 .contextMenuLabel {
@@ -1551,7 +1800,7 @@
 .objectContextMenu button {
   min-height: 32px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
   color: #ecebe3;
   cursor: pointer;
@@ -1577,7 +1826,7 @@
   gap: 6px;
   flex: 0 0 auto;
   border: 1px solid rgba(229, 229, 218, 0.17);
-  border-radius: 7px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: #ecebe3;
   cursor: pointer;
@@ -1722,7 +1971,7 @@
 .saveChangesButton {
   min-height: 38px;
   border-color: #c9a83f !important;
-  border-radius: 0;
+  border-radius: 999px;
   background: #d2b24c !important;
   color: #211d12;
   font-weight: 700;
@@ -1746,7 +1995,7 @@
 
 .discardChangesButton {
   border-color: rgba(208, 126, 116, 0.25) !important;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent !important;
   color: #dfa7a0 !important;
 }
@@ -1759,7 +2008,7 @@
 
 .continueEditingButton {
   border-color: rgba(255, 255, 255, 0.15) !important;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent !important;
   color: #d5d8d1 !important;
 }
@@ -1882,7 +2131,7 @@
   min-width: 0;
   height: 33px;
   border: 1px solid rgba(229, 229, 218, 0.13);
-  border-radius: 4px;
+  border-radius: 999px;
   background: rgba(4, 7, 5, 0.35);
   padding: 0 8px;
   color: #f0eee3;
@@ -1909,11 +2158,15 @@
   width: 40px;
   height: 40px;
   place-items: center;
-  border: 0;
-  background: transparent;
+  border: 1px solid rgba(200, 168, 75, 0.34);
+  border-radius: 50%;
+  background: rgba(252, 251, 245, 0.92);
   color: #46513e;
   cursor: pointer;
   font: 400 1.65rem/1 Arial, sans-serif;
+  box-shadow: 0 3px 10px rgba(20, 34, 24, 0.14);
+  backdrop-filter: blur(12px);
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 .controlButton svg {
@@ -1943,7 +2196,7 @@
   width: 68px;
   height: 29px;
   border: 1px solid rgba(220, 207, 165, 0.3);
-  border-radius: 5px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   padding: 0 7px;
   color: #f5f2e7;
@@ -1968,6 +2221,7 @@
 }
 
 .controlButton:hover {
+  border-color: rgba(200, 168, 75, 0.34);
   background: #edf0e7;
   color: #20291d;
 }
@@ -1975,8 +2229,9 @@
 .controlButton:focus-visible {
   position: relative;
   z-index: 1;
-  outline: 2px solid #3478d4;
-  outline-offset: -2px;
+  outline: 2px solid #c8a84b;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px rgba(200, 168, 75, 0.18);
 }
 
 .fitIcon,
@@ -2023,29 +2278,51 @@
 .zoomLevel {
   display: grid;
   width: 40px;
-  min-height: 24px;
+  height: 40px;
   place-items: center;
-  border-block: 1px solid rgba(66, 75, 58, 0.16);
-  color: #626b57;
-  font: 600 0.62rem 'Jost', sans-serif;
-}
-
-.controlDivider {
-  width: 24px;
-  height: 1px;
-  background: rgba(66, 75, 58, 0.2);
+  box-sizing: border-box;
+  border: 1px solid rgba(200, 168, 75, 0.34);
+  border-radius: 50%;
+  background: rgba(252, 251, 245, 0.92);
+  color: #58664f;
+  font: 700 0.62rem 'Jost', sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 10px rgba(20, 34, 24, 0.14);
+  backdrop-filter: blur(12px);
 }
 
 .mapAttribution {
   position: absolute;
   bottom: 0;
   left: 0;
-  padding: 4px 8px;
-  border-top-right-radius: 7px;
-  background: rgba(252, 251, 245, 0.88);
+  border: 1px solid rgba(200, 168, 75, 0.2);
+  border-radius: 0 12px 0 0;
+  background: rgba(252, 251, 245, 0.86);
+  padding: 5px 9px;
   color: #59614f;
   font: 0.64rem 'Jost', sans-serif;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 -3px 12px rgba(31, 41, 25, 0.08);
   pointer-events: none;
+}
+
+.mapActionFeedback {
+  position: absolute;
+  z-index: 20;
+  bottom: 36px;
+  left: 12px;
+  max-width: min(320px, calc(100% - 24px));
+  box-sizing: border-box;
+  border: 1px solid rgba(200, 168, 75, 0.42);
+  border-radius: 12px;
+  background: rgba(252, 251, 245, 0.97);
+  padding: 8px 12px;
+  color: #354431;
+  font: 600 0.72rem/1.35 'Jost', sans-serif;
+  box-shadow: 0 10px 24px rgba(20, 34, 24, 0.2);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  animation: mapToolPanelIn 0.18s ease-out both;
 }
 
 .mapError {
@@ -2072,7 +2349,7 @@
   }
 
   .mapControls {
-    top: 50px;
+    top: 58px;
     right: 10px;
   }
 }
@@ -2151,17 +2428,21 @@
   }
 
   .mapControls {
-    top: 48px;
+    top: 56px;
     right: 8px;
     width: max-content;
   }
 
-  .controlButton,
-  .zoomLevel {
-    width: 34px;
+  .shortcutHelpPanel {
+    top: 56px;
+    right: 50px;
+    width: min(270px, calc(100% - 66px));
+    max-height: calc(100% - 60px);
   }
 
-  .controlButton {
+  .controlButton,
+  .zoomLevel {
+    width: 36px;
     height: 36px;
   }
 
@@ -2176,4 +2457,80 @@
     transition: none;
   }
 
+}
+
+@keyframes mapCanvasIn {
+  from {
+    opacity: 0.72;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mapLayerPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mapDecisionBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mapDecisionIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 10px)) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes mapToolPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mapContent,
+  .displayLayerPanel,
+  .groundAdjuster,
+  .editToolbarDecision,
+  .saveDecisionBackdrop,
+  .editorWorkspace,
+  .objectContextMenu,
+  .shortcutHelpPanel {
+    animation: none;
+  }
+
+  .mapLayerFade,
+  .displayLayerTrigger,
+  .shortcutHelpButton,
+  .displayLayerOption,
+  .displayLayerCheck {
+    transition: none;
+  }
+
+  .shortcutHelpButton[aria-expanded='true'] {
+    transform: none;
+  }
 }
