@@ -212,40 +212,19 @@ const PublicPlotMarker = memo(function PublicPlotMarker({
         />
       </div>
       {isSelected && (
-        <>
-          <span
-            className={styles.locationMarker}
-            aria-hidden="true"
-            style={{
-              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((position.y + position.height / 2) / mapHeight) * 100}%`,
-              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
-            }}
-          >
-            <svg viewBox="0 0 48 64" focusable="false">
-              <ellipse cx="24" cy="59" rx="18" ry="3" fill="none" stroke="#a91419" strokeWidth="2.5" opacity="0.9" />
-              <g className={styles.locationPin}>
-                <path d="M24 2C12.4 2 3 11.4 3 23c0 14 21 36 21 36s21-22 21-36C45 11.4 35.6 2 24 2Z" fill="#ed292f" stroke="#a91419" strokeWidth="2" />
-                <path d="M24 5C14 5 6 13 6 23c0 2.5.8 5.3 2 8.2C9 19 14 9 25 6Z" fill="#ff6868" opacity="0.55" />
-                <circle cx="24" cy="23" r="8.5" fill="#551114" />
-                <circle cx="24" cy="23" r="6.5" fill="#151313" />
-              </g>
-            </svg>
-          </span>
-          <span
-            className={mapStyles.selectedPlotLabel}
-            style={{
-              left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
-              top: `${((position.y - 7 / zoom) / mapHeight) * 100}%`,
-              bottom: 'auto',
-              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
-              transformOrigin: 'bottom center',
-              zIndex: 10004,
-            }}
-          >
-            {getDisplayPlotLabel(plot.label)}
-          </span>
-        </>
+        <span
+          className={mapStyles.selectedPlotLabel}
+          style={{
+            left: `${((position.x + position.width / 2) / mapWidth) * 100}%`,
+            top: `${((position.y - 7 / zoom) / mapHeight) * 100}%`,
+            bottom: 'auto',
+            transform: `translate(-50%, -100%) scale(${1 / zoom})`,
+            transformOrigin: 'bottom center',
+            zIndex: 10004,
+          }}
+        >
+          {getDisplayPlotLabel(plot.label)}
+        </span>
       )}
     </Fragment>
   );
@@ -765,19 +744,6 @@ export default function Map2DView({
     setRouteSelectionError(null);
   };
 
-  const toggleRouteStartGraveSelection = () => {
-    if (isChoosingRouteStartGrave) {
-      setIsChoosingRouteStartGrave(false);
-      return;
-    }
-    setIsChoosingRouteStart(false);
-    setIsChoosingRouteStop(false);
-    setRouteStartPreview(null);
-    routeStartBeforePickingRef.current = null;
-    setRouteSelectionError(null);
-    setIsChoosingRouteStartGrave(true);
-  };
-
   const setRouteStartFromGrave = (plot: PublicGravePlot) => {
     if (routeStopPlotIds.includes(plot.id)) {
       setRouteSelectionError('Remove this grave from the destination list before using it as the starting point.');
@@ -1292,6 +1258,20 @@ export default function Map2DView({
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              <defs>
+                <marker
+                  id="public-route-direction-arrow"
+                  markerWidth="3"
+                  markerHeight="3"
+                  refX="8"
+                  refY="5"
+                  orient="auto"
+                  markerUnits="strokeWidth"
+                  viewBox="0 0 10 10"
+                >
+                  <path d="M0 0 10 5 0 10Z" fill="#f3bb43" stroke="#193225" strokeWidth="1.2" strokeLinejoin="round" />
+                </marker>
+              </defs>
               {walkingRoutes.map(({ stop, route }) => (
                 <g key={stop.plotId}>
                   {route.startConnectorPoints.length > 1 && (
@@ -1303,6 +1283,7 @@ export default function Map2DView({
                       <polyline
                         className={styles.routeConnector}
                         points={route.startConnectorPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                        markerEnd="url(#public-route-direction-arrow)"
                       />
                     </>
                   )}
@@ -1315,6 +1296,7 @@ export default function Map2DView({
                       <polyline
                         className={styles.routePath}
                         points={route.roadPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                        markerEnd="url(#public-route-direction-arrow)"
                       />
                     </>
                   )}
@@ -1327,6 +1309,7 @@ export default function Map2DView({
                       <polyline
                         className={styles.routeConnector}
                         points={route.gapPoints.map(point => `${point.x},${point.y}`).join(' ')}
+                        markerEnd="url(#public-route-direction-arrow)"
                       />
                     </>
                   )}
@@ -1617,35 +1600,30 @@ export default function Map2DView({
                           ? 'Add one or more graves as destinations to build your route.'
                           : routeIssue?.error
                             ? `Could not route to ${routeIssue.stop.label}: ${getRouteErrorMessage(routeIssue.error)}`
-                            : `Follow the highlighted route in order through ${routeStops.map(stop => stop.label).join(', ')}.`)}
+                            : `Start at ${isUsingNearestGate ? nearestGate?.name || 'the mapped gate' : routeStartPlot ? `grave ${getDisplayPlotLabel(routeStartPlot.label)}` : 'your map pin'}, then follow the arrows to stops ${routeStops.map((_, index) => index + 1).join(', ')} in order.`)}
                 </p>
               </div>
               <div className={styles.routeGuideActions}>
-              <div className={styles.routeActions}>
-                <button
-                  type="button"
-                  className={styles.routeStartButton}
-                  aria-pressed={isChoosingRouteStart}
-                  aria-label={isChoosingRouteStart ? 'Cancel starting point selection' : routeStart ? 'Remove starting point' : 'Set starting point'}
-                  onClick={toggleRouteStartSelection}
-                >
-                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    {routeStart ? (
-                      <>
-                        <path d="M10 17.5s5.5-4.2 5.5-9.2a5.5 5.5 0 1 0-11 0c0 5 5.5 9.2 5.5 9.2Z" />
-                        <path d="M7.5 8.5h5" />
-                      </>
-                    ) : isChoosingRouteStart ? (
-                      <path d="m6 6 8 8m0-8-8 8" />
-                    ) : (
-                      <>
-                        <path d="M10 18s6-4.5 6-10a6 6 0 1 0-12 0c0 5.5 6 10 6 10Z" />
-                        <circle cx="10" cy="8" r="2" />
-                      </>
-                    )}
-                  </svg>
-                  {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove' : 'Set start'}
-                </button>
+                <div className={styles.routeActions}>
+                  <button
+                    type="button"
+                    className={styles.routeStartButton}
+                    aria-pressed={isChoosingRouteStart}
+                    aria-label={isChoosingRouteStart ? 'Cancel starting point selection' : routeStart ? 'Remove starting point' : 'Set starting point'}
+                    onClick={toggleRouteStartSelection}
+                  >
+                    {isChoosingRouteStart ? 'Cancel' : routeStart ? 'Remove' : 'Set start'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.routeGraveButton}
+                    aria-pressed={isChoosingRouteStop}
+                    aria-label={isChoosingRouteStop ? 'Cancel destination selection' : 'Add a grave as the next route destination'}
+                    onClick={toggleRouteStopSelection}
+                  >
+                    {isChoosingRouteStop ? 'Cancel' : 'Add destination'}
+                  </button>
+                </div>
                 {routeStart && (
                   <button
                     type="button"
@@ -1662,33 +1640,6 @@ export default function Map2DView({
                     Reset
                   </button>
                 )}
-              </div>
-              <button
-                type="button"
-                className={styles.routeGraveButton}
-                aria-pressed={isChoosingRouteStartGrave}
-                aria-label={isChoosingRouteStartGrave ? 'Cancel starting grave selection' : 'Choose a grave as the route starting point'}
-                onClick={toggleRouteStartGraveSelection}
-              >
-                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M3 17.5h14M5 17.5V6.2c0-1.1.9-2 2-2h6c1.1 0 2 .9 2 2v11.3" />
-                  <path d="M8 8h4m-4 3h4" />
-                </svg>
-                {isChoosingRouteStartGrave ? 'Cancel grave selection' : 'Choose a grave as start'}
-              </button>
-              <button
-                type="button"
-                className={styles.routeGraveButton}
-                aria-pressed={isChoosingRouteStop}
-                aria-label={isChoosingRouteStop ? 'Cancel destination selection' : 'Add a grave as the next route destination'}
-                onClick={toggleRouteStopSelection}
-              >
-                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M3 17.5h14M5 17.5V6.2c0-1.1.9-2 2-2h6c1.1 0 2 .9 2 2v11.3" />
-                  <path d="M10 7v6m-3-3h6" />
-                </svg>
-                {isChoosingRouteStop ? 'Cancel destination selection' : 'Add destination'}
-              </button>
               {nearestGate && (
                 <button
                   type="button"

@@ -9,14 +9,36 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import { themeColors, Theme } from '../../App';
 
 interface ScreenProps {
   baseUrl: string;
   theme?: Theme;
+  initialInquiry?: { plot: string; notes: string } | null;
 }
 
-export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
+function normalizePhilippineNumber(phone: string): string {
+  let cleaned = phone.replace(/[\s\u00A0\-\u2013\u2014\(\)\.\,\/]/g, '').trim();
+  if (cleaned.startsWith('0063')) {
+    cleaned = cleaned.substring(4);
+    return cleaned.startsWith('0') ? cleaned : `0${cleaned}`;
+  }
+  if (cleaned.startsWith('+63')) {
+    cleaned = cleaned.substring(3);
+    return cleaned.startsWith('0') ? cleaned : `0${cleaned}`;
+  }
+  if (cleaned.startsWith('630') && cleaned.length === 13) return cleaned.substring(2);
+  if (cleaned.startsWith('63') && cleaned.length === 12) return `0${cleaned.substring(2)}`;
+  if (cleaned.startsWith('9') && cleaned.length === 10) return `0${cleaned}`;
+  return cleaned;
+}
+
+function isValidPhilippineNumber(phone: string): boolean {
+  return /^09\d{9}$/.test(normalizePhilippineNumber(phone));
+}
+
+export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: ScreenProps) {
   const colors = themeColors[theme];
   const styles = getStyles(colors);
   const [step, setStep] = useState(1);
@@ -33,10 +55,10 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
     smsInfo: false,
     reason: '',
     deceased: '',
-    plot: '',
+    plot: initialInquiry?.plot ?? '',
     preferredDate: '', // Format: YYYY-MM-DD
     preferredTime: '',
-    notes: ''
+    notes: initialInquiry?.notes ?? ''
   });
 
   const [errors, setErrors] = useState<Record<string, boolean>>({});
@@ -52,6 +74,16 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
   const [otpCode, setOtpCode] = useState('');
   const [otpMessage, setOtpMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [deathCertMethod, setDeathCertMethod] = useState<'UPLOAD' | 'PHYSICAL' | ''>('');
+  const [uploadedFile, setUploadedFile] = useState<{
+    name: string;
+    url: string;
+    mime: string;
+    size?: number;
+  } | null>(null);
+  const [physicalAgreed, setPhysicalAgreed] = useState(false);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -60,6 +92,16 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (!initialInquiry) return;
+    setFormData((previous) => ({
+      ...previous,
+      reason: 'Other Inquiries',
+      plot: initialInquiry.plot,
+      notes: initialInquiry.notes,
+    }));
+  }, [initialInquiry]);
 
   const handleSendOtp = async () => {
     const email = formData.email.trim();
@@ -154,6 +196,64 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
     setOtpMessage(null);
   };
 
+  const handlePickDeathCertificate = async () => {
+    setUploadError('');
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/jpeg', 'image/png'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const file = result.assets[0];
+      if (!file) return;
+
+      const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+      const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+      const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png'];
+      if (
+        !allowedTypes.includes((file.mimeType ?? '').toLowerCase()) &&
+        !allowedExtensions.includes(extension)
+      ) {
+        setUploadError('Please choose a PDF, JPG, or PNG document.');
+        return;
+      }
+      if (file.size && file.size > 15 * 1024 * 1024) {
+        setUploadError('File exceeds the 15MB size limit.');
+        return;
+      }
+
+      setIsUploadingFile(true);
+      const body = new FormData();
+      body.append('file', {
+        uri: file.uri,
+        name: file.name,
+        type: file.mimeType || 'application/octet-stream',
+      } as unknown as Blob);
+      const response = await fetch(`${baseUrl}/api/inquiries/upload`, {
+        method: 'POST',
+        body,
+      });
+      const resultData = await response.json();
+      if (!response.ok || !resultData.success) {
+        throw new Error(resultData.message || 'Failed to upload the document.');
+      }
+
+      setUploadedFile({
+        name: resultData.fileName,
+        url: resultData.url,
+        mime: resultData.mime,
+        size: resultData.size,
+      });
+      setDeathCertMethod('UPLOAD');
+      setPhysicalAgreed(false);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Could not upload the selected document.');
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
+
   // Feedback states on inquiry finish
   const [feedbackRating, setFeedbackRating] = useState(5);
   const [feedbackComment, setFeedbackComment] = useState('');
@@ -208,7 +308,7 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
     if (!formData.firstName.trim() || formData.firstName.trim().length < 2) newErrors.firstName = true;
     if (!formData.lastName.trim() || formData.lastName.trim().length < 2) newErrors.lastName = true;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) newErrors.email = true;
-    if (!/^[\d\s\-\+]{7,}$/.test(formData.phone.trim())) newErrors.phone = true;
+    if (!isValidPhilippineNumber(formData.phone.trim())) newErrors.phone = true;
     if (!formData.relation) newErrors.relation = true;
     if (!formData.smsInfo) newErrors.smsInfo = true;
     if (!isEmailVerified) {
@@ -226,6 +326,11 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
   const validateStep2 = () => {
     const newErrors: Record<string, boolean> = {};
     if (!formData.reason) newErrors.reason = true;
+    if (
+      !deathCertMethod ||
+      (deathCertMethod === 'UPLOAD' && !uploadedFile?.url) ||
+      (deathCertMethod === 'PHYSICAL' && !physicalAgreed)
+    ) newErrors.deathCert = true;
     if (!formData.preferredDate.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(formData.preferredDate.trim())) newErrors.preferredDate = true;
     if (!formData.preferredTime) newErrors.preferredTime = true;
 
@@ -260,7 +365,7 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
           APP_ID: ref,
           FAMILY_NAME: `${formData.firstName.trim()} ${formData.lastName.trim()}`,
           email: formData.email,
-          CONTACT: formData.phone,
+          CONTACT: normalizePhilippineNumber(formData.phone.trim()) || formData.phone.trim(),
           relationship: formData.relation,
           address: formData.address,
           reason: formData.reason,
@@ -268,7 +373,11 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
           REQUESTED_PLOT: formData.plot,
           BURIAL_DATE: formData.preferredDate,
           TIME: formData.preferredTime,
-          notes: formData.notes
+          notes: formData.notes,
+          deathCertificateMethod: deathCertMethod,
+          deathCertificateUrl: deathCertMethod === 'UPLOAD' ? uploadedFile?.url : undefined,
+          deathCertificateFileName: deathCertMethod === 'UPLOAD' ? uploadedFile?.name : undefined,
+          deathCertificateMime: deathCertMethod === 'UPLOAD' ? uploadedFile?.mime : undefined,
         }),
       });
 
@@ -347,6 +456,10 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
     setOtpCode('');
     setOtpMessage(null);
     setResendCooldown(0);
+    setDeathCertMethod('');
+    setUploadedFile(null);
+    setPhysicalAgreed(false);
+    setUploadError('');
     setStep(1);
     setIsSuccess(false);
   };
@@ -663,7 +776,12 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
                 value={formData.phone}
                 onChangeText={(val) => handleInputChange('phone', val)}
               />
-              {errors.phone && <Text style={styles.errMsg}>Please enter a valid contact number.</Text>}
+              {errors.phone && <Text style={styles.errMsg}>Please enter a valid Philippine mobile number.</Text>}
+              {!errors.phone && formData.phone.trim() && isValidPhilippineNumber(formData.phone.trim()) ? (
+                <Text style={[styles.validHint, { color: colors.gold }]}>
+                  ✓ Valid PH mobile · Approval SMS ready ({normalizePhilippineNumber(formData.phone)})
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.formGroup}>
@@ -762,6 +880,65 @@ export default function Inquiries({ baseUrl, theme = 'dark' }: ScreenProps) {
               ))}
             </View>
             {errors.reason && <Text style={[styles.errMsg, { marginTop: 10 }]}>Please select an inquiry category.</Text>}
+
+            <View style={styles.formGroup}>
+              <Text style={[styles.formLabel, { color: colors.textMuted }]}>
+                Death Certificate <Text style={[styles.req, { color: colors.gold }]}>*</Text>
+              </Text>
+              <Text style={[styles.sectionSubheading, { marginBottom: 10 }]}>
+                Upload a PDF or clear photo, or confirm that you will bring the document to the office.
+              </Text>
+              <TouchableOpacity
+                style={[
+                  styles.dropdownTrigger,
+                  { backgroundColor: colors.appBg, borderColor: deathCertMethod === 'UPLOAD' ? colors.gold : colors.inputBorder },
+                ]}
+                onPress={() => void handlePickDeathCertificate()}
+                disabled={isUploadingFile}
+              >
+                {isUploadingFile ? (
+                  <ActivityIndicator size="small" color={colors.gold} />
+                ) : (
+                  <Text style={[styles.dropdownTriggerText, { color: colors.text }]}>
+                    {uploadedFile ? `Uploaded: ${uploadedFile.name}` : 'Choose PDF, JPG, or PNG'}
+                  </Text>
+                )}
+                {!isUploadingFile && <Text style={[styles.dropdownTriggerArrow, { color: colors.gold }]}>UPLOAD</Text>}
+              </TouchableOpacity>
+              {uploadedFile ? (
+                <TouchableOpacity
+                  style={[styles.dropdownItem, { borderBottomColor: colors.divider }]}
+                  onPress={() => {
+                    setUploadedFile(null);
+                    setDeathCertMethod('');
+                  }}
+                >
+                  <Text style={[styles.dropdownItemText, { color: colors.textMuted }]}>
+                    Remove attachment{uploadedFile.size ? ` · ${(uploadedFile.size / 1024 / 1024).toFixed(2)} MB` : ''}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.consentBox, { marginTop: 12 }]}
+                onPress={() => {
+                  const agreed = !physicalAgreed;
+                  setPhysicalAgreed(agreed);
+                  setDeathCertMethod(agreed ? 'PHYSICAL' : '');
+                  if (agreed) setUploadedFile(null);
+                }}
+              >
+                <View style={[styles.checkbox, { borderColor: colors.gold }, physicalAgreed && { backgroundColor: colors.gold }]}>
+                  {physicalAgreed && <Text style={[styles.checkboxCheck, { color: colors.stone }]}>✓</Text>}
+                </View>
+                <Text style={[styles.consentText, { color: colors.boneMuted }]}>
+                  I will personally bring the Death Certificate to the Cemetery Office.
+                </Text>
+              </TouchableOpacity>
+              {uploadError ? <Text style={styles.errMsg}>{uploadError}</Text> : null}
+              {errors.deathCert ? (
+                <Text style={styles.errMsg}>Upload the certificate or confirm physical submission.</Text>
+              ) : null}
+            </View>
 
             <View style={styles.formGroup}>
               <Text style={[styles.formLabel, { color: colors.textMuted }]}>Name of Deceased</Text>
@@ -1114,6 +1291,10 @@ const getStyles = (colors: any) => StyleSheet.create({
   errMsg: {
     color: '#f87171',
     fontSize: 11,
+    marginTop: 4,
+  },
+  validHint: {
+    fontSize: 10,
     marginTop: 4,
   },
   btnNext: {

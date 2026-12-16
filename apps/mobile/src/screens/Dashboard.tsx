@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DASHBOARD_QUICK_ACTIONS, REMEMBRANCE_QUOTES } from '@repo/portal-shared';
 import {
   StyleSheet,
   View,
@@ -6,6 +8,7 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
+  Image,
   Modal,
   ActivityIndicator,
   Platform,
@@ -18,6 +21,7 @@ import { themeColors, Theme } from '../../App';
 interface ScreenProps {
   baseUrl: string;
   onLocateGrave?: (graveData: any) => void;
+  onNavigate?: (screen: 'inquiries' | 'mapping' | 'announcements') => void;
   theme?: Theme;
 }
 
@@ -64,7 +68,18 @@ const getContact = (record: any) => record.contact || record.phone || record.mob
 
 const nameFunc = (record: any) => record.deceased || record.name || record.fullName || 'Unknown';
 
-export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: ScreenProps) {
+const SHOWCASE_SLIDES = [
+  { image: 'public-cemetery-layout-cropped.png', alt: 'Overview of the public cemetery map', caption: 'Jasaan Public Cemetery' },
+  { image: 'cemetery-layout-reference.png', alt: 'Reference layout of the cemetery grounds', caption: 'Cemetery Layout' },
+  { image: 'cemetery-labeled-draft.png', alt: 'Labeled draft of cemetery grave plots', caption: 'Grave Plot Map' },
+];
+const TRIBUTE_STORAGE_KEYS = {
+  candle: 'cemetery_candle_lit',
+  flower: 'cemetery_flower_offered',
+  dedication: 'cemetery_dedication_name',
+};
+
+export default function Dashboard({ baseUrl, onLocateGrave, onNavigate, theme = 'light' }: ScreenProps) {
   const colors = themeColors[theme];
   const styles = getStyles(colors);
   const [searchTerm, setSearchTerm] = useState('');
@@ -74,6 +89,16 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<any | null>(null);
+  const [activeQuoteIndex, setActiveQuoteIndex] = useState(0);
+  const [candlesLit, setCandlesLit] = useState(384);
+  const [hasLitCandle, setHasLitCandle] = useState(false);
+  const [flowersOffered, setFlowersOffered] = useState(219);
+  const [hasOfferedFlower, setHasOfferedFlower] = useState(false);
+  const [dedication, setDedication] = useState('');
+  const [dedicationInput, setDedicationInput] = useState('');
+  const [dedicationOpen, setDedicationOpen] = useState(false);
+  const [tributeMessage, setTributeMessage] = useState('');
+  const [activeShowcaseIndex, setActiveShowcaseIndex] = useState(0);
 
 
   // Animation values
@@ -132,6 +157,29 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.multiGet(Object.values(TRIBUTE_STORAGE_KEYS))
+      .then((entries) => {
+        if (!active) return;
+        const saved = new Map(entries);
+        setHasLitCandle(saved.get(TRIBUTE_STORAGE_KEYS.candle) === 'true');
+        setHasOfferedFlower(saved.get(TRIBUTE_STORAGE_KEYS.flower) === 'true');
+        setDedication(saved.get(TRIBUTE_STORAGE_KEYS.dedication) ?? '');
+      })
+      .catch((error) => console.error('Could not restore memorial tributes:', error));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setActiveQuoteIndex((index) => (index + 1) % REMEMBRANCE_QUOTES.length);
+    }, 7000);
+    return () => clearInterval(timer);
+  }, []);
+
   const performSearch = (term: string) => {
     setSearchTerm(term);
     if (!term.trim()) {
@@ -144,10 +192,12 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
       const deceasedName = (record.deceased || record.name || record.fullName || '').toLowerCase();
       const payorName = (record.payor || record.payer || '').toLowerCase();
       const ref = (record.ref || record.reference || record.id || '').toLowerCase();
+      const plot = (record.remarks || record.plot || record.graveLocation || '').toLowerCase();
 
       return deceasedName.includes(lowerTerm) ||
         payorName.includes(lowerTerm) ||
-        ref.includes(lowerTerm);
+        ref.includes(lowerTerm) ||
+        plot.includes(lowerTerm);
     });
 
     setSearchResults(results);
@@ -181,6 +231,51 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
     setShowResults(false);
   };
 
+  const showTributeMessage = (message: string) => {
+    setTributeMessage(message);
+    setTimeout(() => setTributeMessage(''), 3500);
+  };
+
+  const lightCandle = () => {
+    if (!hasLitCandle) {
+      setHasLitCandle(true);
+      setCandlesLit((count) => count + 1);
+      void AsyncStorage.setItem(TRIBUTE_STORAGE_KEYS.candle, 'true')
+        .catch((error) => console.error('Could not save candle tribute:', error));
+      showTributeMessage('A candle has been lit in sacred remembrance.');
+      return;
+    }
+    showTributeMessage('Your candle continues to burn warmly in peaceful memory.');
+  };
+
+  const offerFlower = () => {
+    if (!hasOfferedFlower) {
+      setHasOfferedFlower(true);
+      setFlowersOffered((count) => count + 1);
+      void AsyncStorage.setItem(TRIBUTE_STORAGE_KEYS.flower, 'true')
+        .catch((error) => console.error('Could not save floral tribute:', error));
+      showTributeMessage('A white rose has been placed in loving honor.');
+      return;
+    }
+    showTributeMessage('Your floral tribute rests with dignity and peace.');
+  };
+
+  const saveDedication = () => {
+    const name = dedicationInput.trim();
+    if (!name) return;
+    setDedication(name);
+    setDedicationInput('');
+    setDedicationOpen(false);
+    void AsyncStorage.setItem(TRIBUTE_STORAGE_KEYS.dedication, name)
+      .catch((error) => console.error('Could not save memorial dedication:', error));
+    showTributeMessage(`Tribute dedicated with love for ${name}.`);
+  };
+
+  const clearDedication = () => {
+    setDedication('');
+    void AsyncStorage.removeItem(TRIBUTE_STORAGE_KEYS.dedication)
+      .catch((error) => console.error('Could not clear memorial dedication:', error));
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.appBg }]}>
@@ -200,11 +295,29 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
 
         {/* Hero Section */}
         <View style={styles.heroSection}>
-          <Text style={styles.heroEyebrow}>MUNICIPALITY OF JASAAN — CEMETERY MANAGEMENT</Text>
-          <Text style={styles.heroTitle}>
-            ETERNAL <Text style={styles.heroTitleGold}>REST</Text>
-          </Text>
-          <Text style={styles.heroSubtitle}>CEMETERY PORTAL</Text>
+          <Text style={styles.heroEyebrow}>MUNICIPALITY OF JASAAN · ETERNAL REST CEMETERY PORTAL</Text>
+          <Text style={styles.heroTitle}>Honoring Lives.</Text>
+          <Text style={[styles.heroTitle, styles.heroTitleGold]}>Preserving Memories.</Text>
+          <Text style={styles.heroSubtitle}>Preserving memory. Honoring lives. Guiding families.</Text>
+          <Text style={styles.heroTagline}>Proudly Serving Families with Dignity &amp; Respect</Text>
+
+          <View style={styles.quickActions}>
+            {DASHBOARD_QUICK_ACTIONS.map((item) => (
+              <TouchableOpacity
+                key={item.screen}
+                style={[styles.quickAction, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}
+                onPress={() => onNavigate?.(item.screen)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.quickActionIcon}>{item.mobileIcon}</Text>
+                <View style={styles.quickActionCopy}>
+                  <Text style={[styles.quickActionTitle, { color: colors.text }]}>{item.title}</Text>
+                  <Text style={[styles.quickActionSubtitle, { color: colors.textMuted }]}>{item.subtitle}</Text>
+                </View>
+                <Text style={[styles.quickActionArrow, { color: colors.gold }]}>›</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
 
           {/* Search Wrap */}
           <View style={styles.searchWrap}>
@@ -276,9 +389,195 @@ export default function Dashboard({ baseUrl, onLocateGrave, theme = 'dark' }: Sc
             )}
           </View>
 
-          <Text style={[styles.taglineFooter, { color: colors.boneDim }]}>Preserving memory. Honoring lives. Guiding families.</Text>
+          <Text style={[styles.taglineFooter, { color: colors.boneDim }]}>
+            Search records by deceased name, family name, or plot reference.
+          </Text>
+        </View>
+
+        <View style={styles.statsGrid} accessibilityLabel="Cemetery portal highlights">
+          {[
+            { value: deceasedRecords.length > 0 ? `${deceasedRecords.length.toLocaleString()}+` : '1,200+', label: 'Memorial Records' },
+            { value: '100%', label: 'Digitized Mapping' },
+            { value: '24 / 7', label: 'Public Portal' },
+            { value: 'Jasaan', label: 'Municipal Cemetery' },
+          ].map((item) => (
+            <View
+              key={item.label}
+              style={[styles.statCard, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}
+            >
+              <Text style={[styles.statValue, { color: colors.gold }]}>{item.value}</Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>{item.label}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={[styles.tributePavilion, { backgroundColor: colors.cardBg, borderColor: colors.goldBorder }]}>
+          <Text style={[styles.tributeEyebrow, { color: colors.gold }]}>WORDS OF REMEMBRANCE &amp; SOLACE</Text>
+          <View style={styles.quoteNavigation}>
+            <TouchableOpacity
+              style={[styles.quoteNavButton, { borderColor: colors.divider }]}
+              onPress={() => setActiveQuoteIndex((index) => (index - 1 + REMEMBRANCE_QUOTES.length) % REMEMBRANCE_QUOTES.length)}
+              accessibilityLabel="Previous remembrance quote"
+            >
+              <Text style={[styles.quoteNavText, { color: colors.gold }]}>‹</Text>
+            </TouchableOpacity>
+            <View style={styles.quoteContent}>
+              <Text style={[styles.quoteText, { color: colors.text }]}>
+                “{REMEMBRANCE_QUOTES[activeQuoteIndex]?.text}”
+              </Text>
+              <Text style={[styles.quoteAuthor, { color: colors.textMuted }]}>
+                — {REMEMBRANCE_QUOTES[activeQuoteIndex]?.author}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.quoteNavButton, { borderColor: colors.divider }]}
+              onPress={() => setActiveQuoteIndex((index) => (index + 1) % REMEMBRANCE_QUOTES.length)}
+              accessibilityLabel="Next remembrance quote"
+            >
+              <Text style={[styles.quoteNavText, { color: colors.gold }]}>›</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.quoteIndicators}>
+            {REMEMBRANCE_QUOTES.map((quote, index) => (
+              <TouchableOpacity
+                key={quote.author}
+                onPress={() => setActiveQuoteIndex(index)}
+                style={[
+                  styles.quoteIndicator,
+                  { backgroundColor: index === activeQuoteIndex ? colors.gold : colors.divider },
+                ]}
+                accessibilityLabel={`Show remembrance quote ${index + 1}`}
+              />
+            ))}
+          </View>
+          {dedication ? (
+            <TouchableOpacity
+              style={[styles.dedicationRibbon, { backgroundColor: colors.goldHover }]}
+              onPress={clearDedication}
+            >
+              <Text style={[styles.dedicationText, { color: colors.text }]}>
+                🕯️ Dedicated with eternal love for: {dedication}  ×
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          <View style={styles.tributeActions}>
+            <TouchableOpacity
+              style={[styles.tributeButton, { borderColor: colors.goldBorder }]}
+              onPress={lightCandle}
+            >
+              <Text style={styles.tributeIcon}>🕯️</Text>
+              <Text style={[styles.tributeButtonText, { color: colors.text }]}>
+                {hasLitCandle ? 'Candle Burning Warmly' : 'Light a Memorial Candle'}
+              </Text>
+              <Text style={[styles.tributeCount, { color: colors.gold }]}>{candlesLit.toLocaleString()}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tributeButton, { borderColor: colors.goldBorder }]}
+              onPress={offerFlower}
+            >
+              <Text style={styles.tributeIcon}>🤍</Text>
+              <Text style={[styles.tributeButtonText, { color: colors.text }]}>Offer a White Rose</Text>
+              <Text style={[styles.tributeCount, { color: colors.gold }]}>{flowersOffered.toLocaleString()}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tributeButton, { borderColor: colors.goldBorder }]}
+              onPress={() => {
+                setDedicationInput(dedication);
+                setDedicationOpen(true);
+              }}
+            >
+              <Text style={styles.tributeIcon}>🕊️</Text>
+              <Text style={[styles.tributeButtonText, { color: colors.text }]}>Dedicate a Tribute</Text>
+              <Text style={[styles.tributeCount, { color: colors.gold }]}>+</Text>
+            </TouchableOpacity>
+          </View>
+          {tributeMessage ? (
+            <Text style={[styles.tributeMessage, { color: colors.gold }]}>{tributeMessage}</Text>
+          ) : null}
+        </View>
+
+        <View style={[styles.showcaseSection, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}>
+          <Text style={[styles.tributeEyebrow, { color: colors.gold }]}>A PLACE OF REMEMBRANCE</Text>
+          <Text style={[styles.showcaseTitle, { color: colors.text }]}>Cemetery Showcase</Text>
+          <Text style={[styles.showcaseDescription, { color: colors.textMuted }]}>
+            Explore the cemetery grounds and grave plot map.
+          </Text>
+          <View style={styles.showcaseImageWrap}>
+            <Image
+              source={{ uri: `${baseUrl}/${SHOWCASE_SLIDES[activeShowcaseIndex]?.image}` }}
+              style={styles.showcaseImage}
+              resizeMode="cover"
+              accessibilityLabel={SHOWCASE_SLIDES[activeShowcaseIndex]?.alt}
+            />
+            <View style={styles.showcaseCaption}>
+              <Text style={styles.showcaseCaptionText}>{SHOWCASE_SLIDES[activeShowcaseIndex]?.caption}</Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.showcaseControl, styles.showcasePrevious]}
+              onPress={() => setActiveShowcaseIndex((index) => (index - 1 + SHOWCASE_SLIDES.length) % SHOWCASE_SLIDES.length)}
+              accessibilityLabel="Show previous cemetery image"
+            >
+              <Text style={styles.showcaseControlText}>‹</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.showcaseControl, styles.showcaseNext]}
+              onPress={() => setActiveShowcaseIndex((index) => (index + 1) % SHOWCASE_SLIDES.length)}
+              accessibilityLabel="Show next cemetery image"
+            >
+              <Text style={styles.showcaseControlText}>›</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.quoteIndicators}>
+            {SHOWCASE_SLIDES.map((slide, index) => (
+              <TouchableOpacity
+                key={slide.image}
+                onPress={() => setActiveShowcaseIndex(index)}
+                style={[
+                  styles.quoteIndicator,
+                  { backgroundColor: index === activeShowcaseIndex ? colors.gold : colors.divider },
+                ]}
+                accessibilityLabel={`Show ${slide.caption}`}
+              />
+            ))}
+          </View>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={dedicationOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDedicationOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.dedicationModal, { backgroundColor: colors.modalBg, borderColor: colors.goldBorder }]}>
+            <Text style={[styles.dedicationTitle, { color: colors.text }]}>Dedicate a Memorial Tribute</Text>
+            <Text style={[styles.dedicationHint, { color: colors.textMuted }]}>
+              Enter the name of the person you wish to remember.
+            </Text>
+            <TextInput
+              style={[styles.dedicationInput, { backgroundColor: colors.appBg, borderColor: colors.inputBorder, color: colors.text }]}
+              placeholder="Name to remember"
+              placeholderTextColor={colors.boneDim}
+              value={dedicationInput}
+              onChangeText={setDedicationInput}
+              maxLength={100}
+            />
+            <View style={styles.dedicationModalActions}>
+              <TouchableOpacity onPress={() => setDedicationOpen(false)}>
+                <Text style={[styles.dedicationCancel, { color: colors.textMuted }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.dedicationSave, { backgroundColor: colors.gold }]}
+                onPress={saveDedication}
+                disabled={!dedicationInput.trim()}
+              >
+                <Text style={[styles.dedicationSaveText, { color: colors.stone }]}>Save Dedication</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Profile Details Modal */}
       {selectedProfile && (
@@ -409,22 +708,56 @@ const getStyles = (colors: any) => StyleSheet.create({
     color: colors.gold,
   },
   heroSubtitle: {
-    fontSize: 26,
-    color: colors.text,
-    fontWeight: '600',
-    letterSpacing: 2,
+    fontSize: 14,
+    color: colors.textMuted,
     textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 40,
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
+    lineHeight: 21,
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  heroTagline: {
+    fontSize: 10,
+    color: colors.boneDim,
+    letterSpacing: 1.1,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+    marginBottom: 22,
+  },
+  quickActions: {
+    width: '100%',
+    gap: 9,
+    marginBottom: 22,
+  },
+  quickAction: {
+    minHeight: 62,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+  },
+  quickActionIcon: {
+    fontSize: 22,
+  },
+  quickActionCopy: {
+    flex: 1,
+  },
+  quickActionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  quickActionSubtitle: {
+    fontSize: 10,
+    marginTop: 3,
+  },
+  quickActionArrow: {
+    fontSize: 24,
   },
   searchWrap: {
     width: '100%',
     maxWidth: 500,
-    marginBottom: 40,
+    marginBottom: 22,
     zIndex: 2,
   },
   searchBox: {
@@ -524,11 +857,239 @@ const getStyles = (colors: any) => StyleSheet.create({
     marginTop: 20,
     fontStyle: 'italic',
   },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 9,
+    marginHorizontal: 18,
+    marginBottom: 18,
+  },
+  statCard: {
+    width: '47%',
+    minHeight: 72,
+    borderWidth: 1,
+    borderRadius: 9,
+    padding: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statValue: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  statLabel: {
+    fontSize: 9,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  tributePavilion: {
+    marginHorizontal: 18,
+    marginBottom: 28,
+    padding: 18,
+    borderWidth: 1,
+    borderRadius: 12,
+  },
+  tributeEyebrow: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  quoteNavigation: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quoteNavButton: {
+    width: 34,
+    height: 34,
+    borderWidth: 1,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quoteNavText: {
+    fontSize: 23,
+    lineHeight: 26,
+  },
+  quoteContent: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  quoteText: {
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    fontStyle: 'italic',
+  },
+  quoteAuthor: {
+    fontSize: 10,
+    marginTop: 8,
+  },
+  quoteIndicators: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 7,
+    marginVertical: 13,
+  },
+  quoteIndicator: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  dedicationRibbon: {
+    padding: 10,
+    borderRadius: 7,
+    marginBottom: 10,
+  },
+  dedicationText: {
+    fontSize: 11,
+    textAlign: 'center',
+  },
+  tributeActions: {
+    gap: 8,
+  },
+  tributeButton: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  tributeIcon: {
+    fontSize: 17,
+  },
+  tributeButtonText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  tributeCount: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  tributeMessage: {
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  dedicationModal: {
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 20,
+  },
+  dedicationTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  dedicationHint: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 7,
+    marginBottom: 14,
+  },
+  dedicationInput: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderRadius: 7,
+    paddingHorizontal: 12,
+  },
+  dedicationModalActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 18,
+    marginTop: 16,
+  },
+  dedicationCancel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  dedicationSave: {
+    minHeight: 40,
+    borderRadius: 7,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dedicationSaveText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  showcaseSection: {
+    marginHorizontal: 18,
+    marginBottom: 30,
+    padding: 16,
+    borderWidth: 1,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  showcaseTitle: {
+    fontSize: 21,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  showcaseDescription: {
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 6,
+    marginBottom: 14,
+  },
+  showcaseImageWrap: {
+    width: '100%',
+    height: 190,
+    borderRadius: 9,
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+  },
+  showcaseImage: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
+  },
+  showcaseCaption: {
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  showcaseCaptionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  showcaseControl: {
+    position: 'absolute',
+    top: '42%',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  showcasePrevious: {
+    left: 8,
+  },
+  showcaseNext: {
+    right: 8,
+  },
+  showcaseControlText: {
+    color: '#FFFFFF',
+    fontSize: 25,
+    lineHeight: 28,
+  },
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+    backgroundColor: 'rgba(0,0,0,0.58)',
   },
   profileCard: {
     borderWidth: 1,

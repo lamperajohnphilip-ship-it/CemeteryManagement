@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import styles from './Navigation.module.css';
 import { ThemeHeaderControls } from './ThemeCustomizer';
+import { PORTAL_NAV_ITEMS } from '@repo/portal-shared';
 
 export default function Navigation() {
   const pathname = usePathname();
@@ -89,14 +90,7 @@ export default function Navigation() {
     return null;
   }
 
-  const navItems = [
-    { name: 'DASHBOARD', path: '/dashboard' },
-    { name: 'INQUIRIES', path: '/inquiries' },
-    { name: 'GRAVE MAPPING', path: '/grave-mapping' },
-    { name: 'ANNOUNCEMENTS', path: '/announcements' },
-    { name: 'ABOUT US', path: '/about-us' },
-    { name: 'CONTACT US', path: '/contact-us' },
-  ];
+  const navItems = PORTAL_NAV_ITEMS.map(({ label, path }) => ({ name: label, path }));
 
   const isItemActive = (itemPath: string) => {
     if (itemPath === '/dashboard') {

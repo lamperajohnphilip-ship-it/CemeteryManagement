@@ -9,35 +9,8 @@ import {
   CornerFloralSprig,
   WhiteRoseIcon,
 } from '../../../components/FloralAccents';
+import { DASHBOARD_QUICK_ACTIONS, REMEMBRANCE_QUOTES } from '@repo/portal-shared';
 import styles from './page.module.css';
-
-// Curated words of solace, comfort & timeless remembrance
-const REMEMBRANCE_QUOTES = [
-  {
-    text: "Those we love never truly leave us. They live on in the kindness they shared and the memories we cherish.",
-    author: "Timeless Remembrance"
-  },
-  {
-    text: "To live in hearts we leave behind is not to die.",
-    author: "Thomas Campbell"
-  },
-  {
-    text: "What we have once enjoyed deeply we can never lose; all that we love deeply becomes a part of us.",
-    author: "Helen Keller"
-  },
-  {
-    text: "In the quiet garden of memory, love remains eternal, pure, and everlasting.",
-    author: "Words of Solace"
-  },
-  {
-    text: "May their memory be a guiding light, a silent blessing, and an everlasting peace.",
-    author: "Memorial Blessing"
-  },
-  {
-    text: "Grief is the price we pay for love, and love endures beyond the horizon of time.",
-    author: "Words of Peace"
-  }
-];
 
 // Utility functions
 const calculateAge = (birthDate: string, deathDate: string) => {
@@ -460,8 +433,8 @@ export default function Home() {
                 </svg>
               </div>
               <div className={styles.actionCardContent}>
-                <span className={styles.actionCardTitle}>Locate a Grave</span>
-                <span className={styles.actionCardSub}>Interactive Cemetery Map</span>
+                <span className={styles.actionCardTitle}>{DASHBOARD_QUICK_ACTIONS[0].title}</span>
+                <span className={styles.actionCardSub}>{DASHBOARD_QUICK_ACTIONS[0].subtitle}</span>
               </div>
             </button>
 
@@ -476,8 +449,8 @@ export default function Home() {
                 </svg>
               </div>
               <div className={styles.actionCardContent}>
-                <span className={styles.actionCardTitle}>Submit Inquiry</span>
-                <span className={styles.actionCardSub}>Burial Assistance &amp; Help</span>
+                <span className={styles.actionCardTitle}>{DASHBOARD_QUICK_ACTIONS[1].title}</span>
+                <span className={styles.actionCardSub}>{DASHBOARD_QUICK_ACTIONS[1].subtitle}</span>
               </div>
             </button>
 
@@ -493,8 +466,8 @@ export default function Home() {
                 </svg>
               </div>
               <div className={styles.actionCardContent}>
-                <span className={styles.actionCardTitle}>Announcements</span>
-                <span className={styles.actionCardSub}>Public Notices &amp; Guidelines</span>
+                <span className={styles.actionCardTitle}>{DASHBOARD_QUICK_ACTIONS[2].title}</span>
+                <span className={styles.actionCardSub}>{DASHBOARD_QUICK_ACTIONS[2].subtitle}</span>
               </div>
             </button>
           </div>

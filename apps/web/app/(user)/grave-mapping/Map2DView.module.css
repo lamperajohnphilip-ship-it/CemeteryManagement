@@ -251,12 +251,12 @@
 .routeGuide {
   position: absolute;
   z-index: 12000;
-  top: 66px;
-  left: 14px;
+  top: 50%;
+  left: 50%;
   display: grid;
   box-sizing: border-box;
   width: min(370px, calc(100% - 28px));
-  max-height: calc(100% - 66px);
+  max-height: calc(100% - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
   gap: 10px;
@@ -267,6 +267,7 @@
   box-shadow: 0 16px 38px rgba(22, 35, 27, 0.25);
   color: #21362c;
   backdrop-filter: blur(12px);
+  transform: translate(-50%, -50%);
 }
 
 .routeGuideLong {
@@ -701,10 +702,9 @@
 }
 
 .routeActions {
-  display: flex;
+  display: grid;
   width: 100%;
-  flex-wrap: nowrap;
-  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
 }
 
@@ -749,8 +749,7 @@
   outline-offset: 2px;
 }
 
-.routeGateButton svg,
-.routeGraveButton svg {
+.routeGateButton svg {
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
@@ -760,14 +759,10 @@
   stroke-width: 1.6;
 }
 
-.routeGraveButton {
-  margin-top: 2px;
-}
-
 .routeStartButton {
   display: inline-flex;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 0;
   min-height: 40px;
   align-items: center;
   justify-content: center;
@@ -784,16 +779,6 @@
   transition: background 0.16s ease, transform 0.16s ease;
 }
 
-.routeStartButton svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.6;
-}
-
 .routeStartButton:hover {
   background: #154c3e;
   transform: translateY(-1px);
@@ -806,8 +791,8 @@
 
 .routeResetButton {
   display: inline-flex;
+  width: 100%;
   min-width: 0;
-  flex: 1 1 0;
   min-height: 40px;
   align-items: center;
   justify-content: center;
@@ -855,50 +840,6 @@
   animation: publicSelectedPlotPulse 1.8s ease-out infinite;
 }
 
-.locationMarker {
-  position: absolute;
-  z-index: 10003;
-  display: block;
-  inline-size: 24px;
-  block-size: 32px;
-  min-inline-size: 24px;
-  max-inline-size: 24px;
-  min-block-size: 32px;
-  max-block-size: 32px;
-  pointer-events: none;
-  filter: drop-shadow(0 3px 4px rgba(30, 12, 12, 0.48));
-  transform-origin: center;
-}
-
-.locationMarker svg {
-  display: block;
-  inline-size: 24px;
-  block-size: 32px;
-  overflow: visible;
-}
-
-.locationPin {
-  transform-origin: 24px 59px;
-  animation: locationPinFloat 1.8s ease-in-out infinite;
-}
-
-@keyframes locationPinFloat {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-2px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .locationPin {
-    animation: none;
-  }
-}
-
 @keyframes publicSelectedPlotPulse {
   0%,
   100% {
@@ -923,8 +864,7 @@
 }
 
 @media (hover: none) and (pointer: coarse) {
-  .publicSelectedPlot,
-  .locationPin {
+  .publicSelectedPlot {
     animation: none;
   }
 }
@@ -937,15 +877,16 @@
 
 @media (max-width: 640px) {
   .routeGuide {
-    top: auto;
+    top: 50%;
     right: auto;
-    bottom: 10px;
-    left: 10px;
+    bottom: auto;
+    left: 50%;
     width: min(340px, calc(100% - 68px));
     max-height: calc(100% - 20px);
     gap: 10px;
     padding: 12px;
     border-radius: 15px;
+    transform: translate(-50%, -50%);
   }
 
   .routeGuideLong {

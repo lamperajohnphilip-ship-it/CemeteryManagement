@@ -2557,14 +2557,31 @@ function CemeteryVectorMapComponent({
             <div className={styles.editorWorkspace}>
               <div className={styles.editorHeader}>
                 <div className={styles.editorIdentity}>
-                  <span className={styles.editorEyebrow}>LAYOUT EDITOR</span>
-                  <span
-                    className={`${styles.draftStatus} ${hasDraftChanges ? styles.draftStatusChanged : ''}`}
-                    aria-label={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
-                    title={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
-                  >
-                    <i aria-hidden="true" />
-                    {hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                  <div className={styles.editorIdentityMeta}>
+                    <span className={styles.editorEyebrow}>LAYOUT EDITOR</span>
+                    <span
+                      className={`${styles.draftStatus} ${hasDraftChanges ? styles.draftStatusChanged : ''}`}
+                      aria-label={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                      title={hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                    >
+                      <i aria-hidden="true" />
+                      {hasDraftChanges ? 'Unsaved draft' : 'Draft mode'}
+                    </span>
+                  </div>
+                  <span className={styles.editorInstruction} role="status" aria-live="polite">
+                    {isAddingPlot
+                      ? 'Click the map to place a grave.'
+                      : isAddingRoad
+                        ? 'Click the map to draw a road.'
+                        : isAddingLandmark
+                          ? 'Click the map to place a landmark.'
+                          : isAddingSection
+                            ? 'Mark out a cemetery section on the map.'
+                            : isResizingPlot
+                              ? 'Drag a grave edge to resize it.'
+                              : isGroundAdjusterOpen
+                                ? 'Use the ground controls to adjust the map.'
+                                : 'Select a grave to edit it, or choose a map tool.'}
                   </span>
                 </div>
                 <button
