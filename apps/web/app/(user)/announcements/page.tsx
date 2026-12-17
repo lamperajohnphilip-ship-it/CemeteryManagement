@@ -213,7 +213,9 @@ export default function AnnouncementsPage() {
                   </div>
                 </div>
 
-                <div className={styles.announcementContent} dangerouslySetInnerHTML={{ __html: ann.content }}></div>
+                <div className={styles.announcementContent} style={{ whiteSpace: 'pre-wrap' }}>
+                  {ann.content}
+                </div>
               </div>
             );
           })

@@ -14,12 +14,16 @@ import {
   addDeceasedRecord,
   getDeceasedRecords,
   updateDeceasedRecord,
-  archiveDeceasedRecord,
   markDeceasedRecordVerified,
   runDataIntegrityAudit,
-  bulkImportDeceasedRecords,
   getExistingPayorsForSelect,
+  type BulkImportSummary,
 } from '../../../actions/deceased';
+import {
+  parseSpreadsheetBuffer,
+  type ParsedSpreadsheetFile,
+} from '../../../../lib/deceased-import';
+import DeceasedImportModal from './DeceasedImportModal';
 import {
   calculateAgeAtDeath,
   formatDateDisplay,
@@ -27,6 +31,10 @@ import {
   GRAVE_STATUSES,
   KNOWN_SECTIONS,
 } from '../../../../lib/records-normalizer';
+import {
+  evaluateDeceasedDueStatus,
+  type DueDateStatus,
+} from '../../../../lib/due-date-monitor';
 
 interface PaymentHistoryItem {
   id: string;
@@ -72,10 +80,18 @@ interface DeceasedInventoryItem {
   createdAt: string;
   payments: PaymentHistoryItem[];
   smsCount: number;
+  dueDate: string | null;
+  dueDateDisplay: string;
+  dueStatus: DueDateStatus;
+  daysRemaining: number | null;
+  daysRemainingLabel: string;
+  dueAmount: number;
+  isUpcomingWithin7Days: boolean;
+  isOverdue: boolean;
 }
 
-type QuickFilter = 'all' | 'verified' | 'review' | 'occupied' | 'needsVerification' | 'unassignedPayor';
-type SortField = 'newest' | 'name' | 'burialDate' | 'deathDate' | 'lotNumber' | 'ref' | 'review';
+type QuickFilter = 'all' | 'verified' | 'review' | 'unassignedPayor';
+type SortField = 'newest' | 'name' | 'burialDate' | 'deathDate' | 'dueDate' | 'lotNumber' | 'ref' | 'review';
 type SortDir = 'asc' | 'desc';
 
 function fmtNum(n: number) {
@@ -100,10 +116,124 @@ function getGenderTagClass(gender: string) {
   return styles.genderTag;
 }
 
+function getDueStatusBadgeClass(status: DueDateStatus): string {
+  switch (status) {
+    case 'Overdue':
+      return `${styles.dueBadge} ${styles.dueBadgeOverdue}`;
+    case 'Due Today':
+      return `${styles.dueBadge} ${styles.dueBadgeToday}`;
+    case 'Due Soon':
+      return `${styles.dueBadge} ${styles.dueBadgeSoon}`;
+    case 'Due in 7 Days':
+      return `${styles.dueBadge} ${styles.dueBadge7Days}`;
+    case 'Paid':
+      return `${styles.dueBadge} ${styles.dueBadgePaid}`;
+    case 'No Due Date':
+    default:
+      return `${styles.dueBadge} ${styles.dueBadgeNone}`;
+  }
+}
+
 function extractYear(isoDate: string): string | null {
   if (!isoDate || isoDate.length < 4) return null;
   const yr = isoDate.slice(0, 4);
   return /^\d{4}$/.test(yr) ? yr : null;
+}
+
+function mapRawDeceasedRecord(r: any): DeceasedInventoryItem {
+  const realPayments: PaymentHistoryItem[] = Array.isArray(r.payments)
+    ? r.payments
+        .filter(
+          (p: any) =>
+            !p.isPlaceholder &&
+            p.paymentType !== 'BALANCE_RESET' &&
+            ((parseFloat(p.PAID as any) || 0) > 0 || Boolean(p.OR_NO))
+        )
+        .map((p: any) => ({
+          id: p.id,
+          ref: p.REF_NO,
+          date: p.DATE_PAID || formatDateISO(p.createdAt),
+          amount: parseFloat(p.PAID as any) || 0,
+          or: p.OR_NO || '',
+          method: p.METHOD || 'Cash',
+          remarks: p.REMARKS || '',
+        }))
+    : [];
+
+  const birthDate = formatDateISO(r.DATE_OF_BIRTH);
+  const deathDate = formatDateISO(r.DATE_OF_DEATH);
+  const burialDate = formatDateISO(r.burialDate);
+  const computedAge =
+    r.ageAtDeath !== null && r.ageAtDeath !== undefined
+      ? r.ageAtDeath
+      : calculateAgeAtDeath(birthDate, deathDate);
+
+  const dueInfo =
+    r.dueInfo && typeof r.dueInfo.status === 'string'
+      ? r.dueInfo
+      : evaluateDeceasedDueStatus(r, Array.isArray(r.payments) ? r.payments : []);
+
+  const totalPaid = realPayments.reduce((sum, p) => sum + p.amount, 0) || (parseFloat(r.PAID as any) || 0);
+  const balance =
+    dueInfo.isOverdue && typeof dueInfo.outstandingBalance === 'number'
+      ? Math.max(0, dueInfo.outstandingBalance)
+      : typeof r.BALANCE === 'number'
+        ? Math.max(0, r.BALANCE)
+        : 0;
+  const totalDue = Math.max(parseFloat(r.TOTAL_DUE as any) || 0, totalPaid + balance);
+
+  let paymentStatus: 'paid' | 'partial' | 'unpaid' = 'paid';
+  if (balance <= 0.005) {
+    paymentStatus = 'paid';
+  } else if (totalPaid > 0.005) {
+    paymentStatus = 'partial';
+  } else {
+    paymentStatus = 'unpaid';
+  }
+
+  return {
+    id: r.id,
+    ref: r.REF_NO,
+    payorId: r.payorId || null,
+    payor: r.payor?.name || (r.PAYORS_NAME || '').trim() || 'Unassigned',
+    contact: r.payor?.contactNo || (r.CONTACT_NO || '').trim() || 'N/A',
+    address: r.payor?.address || (r.ADDRESS || '').trim() || '—',
+    deceased: (r.NAME_OF_DECEASED || '').trim(),
+    gender: r.gender || '',
+    ageAtDeath: computedAge,
+    birthDate,
+    deathDate,
+    burialDate,
+    civilStatus: r.civilStatus || '',
+    nationality: r.nationality || '',
+    causeOfDeath: r.causeOfDeath || '',
+    sectionBlock: r.sectionBlock || '',
+    lotNumber: r.lotNumber || '',
+    graveLocation: r.graveLocation || '',
+    graveStatus: r.graveStatus || 'Needs Verification',
+    additionalInfo: r.additionalInfo || '',
+    remarks: r.REMARKS || '',
+    relationship: r.relationship || '',
+    totalAmount: totalDue,
+    amountPaid: totalPaid,
+    balance,
+    paymentStatus,
+    annualRentalRate: r.annualRentalRate || 500,
+    needsReview: Boolean(r.needsReview),
+    reviewFlags: Array.isArray(r.reviewFlags) ? r.reviewFlags : [],
+    dataVerified: Boolean(r.dataVerified),
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : '',
+    payments: realPayments,
+    smsCount: r._count?.smsNotifications ?? 0,
+    dueDate: dueInfo.dueDate ?? null,
+    dueDateDisplay: dueInfo.dueDateDisplay || '—',
+    dueStatus: (dueInfo.status as DueDateStatus) || 'No Due Date',
+    daysRemaining: typeof dueInfo.daysRemaining === 'number' ? dueInfo.daysRemaining : null,
+    daysRemainingLabel: dueInfo.daysRemainingLabel || '',
+    dueAmount: Number(dueInfo.amountDue) || 0,
+    isUpcomingWithin7Days: Boolean(dueInfo.isUpcomingWithin7Days),
+    isOverdue: Boolean(dueInfo.isOverdue),
+  };
 }
 
 export default function DeceasedInformationPage() {
@@ -149,6 +279,7 @@ export default function DeceasedInformationPage() {
     syncedLinks: number;
   } | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [importParsedFile, setImportParsedFile] = useState<ParsedSpreadsheetFile | null>(null);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -241,6 +372,10 @@ export default function DeceasedInformationPage() {
       const sp = new URLSearchParams(window.location.search);
       const q = sp.get('search');
       if (q) setSearchQuery(q);
+      if (sp.get('sort') === 'dueDate') {
+        setSortField('dueDate');
+        setSortDir('asc');
+      }
     }
     loadInventory();
   }, []);
@@ -254,6 +389,18 @@ export default function DeceasedInformationPage() {
       }
     } catch {
       // Non-fatal
+    }
+  };
+
+  const syncCrossModuleCaches = (nextInventory?: DeceasedInventoryItem[]) => {
+    invalidateAdminClientCache('overview:*', 'payments:*', 'sms:*', 'archive:list');
+    if (nextInventory) {
+      setAdminClientCache('deceased:list', nextInventory);
+    } else {
+      invalidateAdminClientCache('deceased:list');
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eternalrest:deceased-updated'));
     }
   };
 
@@ -272,91 +419,17 @@ export default function DeceasedInformationPage() {
     }
 
     try {
-      const res = await getDeceasedRecords();
+      const res = await getDeceasedRecords({ bypassCache: force });
 
       if (res.success && res.records) {
-        const mapped: DeceasedInventoryItem[] = res.records.map((r: any) => {
-          const totalDue = parseFloat(r.TOTAL_DUE as any) || 0;
-          const totalPaid = parseFloat(r.PAID as any) || 0;
-          const balance =
-            typeof r.BALANCE === 'number'
-              ? Math.max(0, r.BALANCE)
-              : Math.max(0, totalDue - totalPaid);
-          const rawStatus = (r.STATUS || '').toUpperCase();
-          let paymentStatus: 'paid' | 'partial' | 'unpaid' = 'unpaid';
-          if (rawStatus === 'PAID' || (balance === 0 && (totalDue > 0 || totalPaid > 0))) {
-            paymentStatus = 'paid';
-          } else if (rawStatus === 'PARTIAL' || (totalPaid > 0 && balance > 0)) {
-            paymentStatus = 'partial';
-          } else {
-            paymentStatus = 'unpaid';
-          }
-
-          const realPayments: PaymentHistoryItem[] = Array.isArray(r.payments)
-            ? r.payments
-              .filter(
-                (p: any) =>
-                  !p.isPlaceholder && ((parseFloat(p.PAID as any) || 0) > 0 || Boolean(p.OR_NO))
-              )
-              .map((p: any) => ({
-                id: p.id,
-                ref: p.REF_NO,
-                date: p.DATE_PAID || formatDateISO(p.createdAt),
-                amount: parseFloat(p.PAID as any) || 0,
-                or: p.OR_NO || '',
-                method: p.METHOD || 'Cash',
-                remarks: p.REMARKS || '',
-              }))
-            : [];
-
-          const birthDate = formatDateISO(r.DATE_OF_BIRTH);
-          const deathDate = formatDateISO(r.DATE_OF_DEATH);
-          const burialDate = formatDateISO(r.burialDate);
-          const computedAge =
-            r.ageAtDeath !== null && r.ageAtDeath !== undefined
-              ? r.ageAtDeath
-              : calculateAgeAtDeath(birthDate, deathDate);
-
-          return {
-            id: r.id,
-            ref: r.REF_NO,
-            payorId: r.payorId || null,
-            payor: r.payor?.name || r.PAYORS_NAME || 'Unassigned',
-            contact: r.payor?.contactNo || r.CONTACT_NO || 'N/A',
-            address: r.payor?.address || r.ADDRESS || '—',
-            deceased: r.NAME_OF_DECEASED,
-            gender: r.gender || 'Unknown',
-            ageAtDeath: computedAge,
-            birthDate,
-            deathDate,
-            burialDate,
-            civilStatus: r.civilStatus || '',
-            nationality: r.nationality || 'Filipino',
-            causeOfDeath: r.causeOfDeath || '',
-            sectionBlock: r.sectionBlock || '',
-            lotNumber: r.lotNumber || '',
-            graveLocation: r.graveLocation || r.REMARKS || 'Unassigned Plot',
-            graveStatus: r.graveStatus || 'Occupied',
-            additionalInfo: r.additionalInfo || '',
-            remarks: r.REMARKS || '',
-            relationship: r.relationship || 'Relative',
-            totalAmount: totalDue,
-            amountPaid: totalPaid,
-            balance,
-            paymentStatus,
-            annualRentalRate: r.annualRentalRate || 500,
-            needsReview: Boolean(r.needsReview),
-            reviewFlags: Array.isArray(r.reviewFlags) ? r.reviewFlags : [],
-            dataVerified: Boolean(r.dataVerified),
-            createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : '',
-            payments: realPayments,
-            smsCount: r._count?.smsNotifications ?? 0,
-          };
-        });
+        const mapped: DeceasedInventoryItem[] = res.records.map(mapRawDeceasedRecord);
 
         setInventory(mapped);
         setAdminClientCache('deceased:list', mapped);
         setDetailRecord((prev) => (prev ? mapped.find((m) => m.id === prev.id) || null : null));
+      } else if (!res.success) {
+        console.error('Failed to load deceased records:', res.error);
+        showToast(res.error || 'Failed to load deceased records. Please refresh.', true);
       }
     } catch (e) {
       console.error('Failed to load deceased records:', e);
@@ -407,13 +480,6 @@ export default function DeceasedInformationPage() {
 
         if (quickFilter === 'verified' && r.needsReview) return false;
         if (quickFilter === 'review' && !r.needsReview) return false;
-        if (quickFilter === 'occupied' && r.graveStatus.toLowerCase() !== 'occupied') return false;
-        if (
-          quickFilter === 'needsVerification' &&
-          r.graveStatus.toLowerCase() !== 'needs verification'
-        ) {
-          return false;
-        }
         if (
           quickFilter === 'unassignedPayor' &&
           r.payorId &&
@@ -442,6 +508,10 @@ export default function DeceasedInformationPage() {
           cmp = (a.burialDate || '').localeCompare(b.burialDate || '');
         } else if (sortField === 'deathDate') {
           cmp = (a.deathDate || '').localeCompare(b.deathDate || '');
+        } else if (sortField === 'dueDate') {
+          const da = a.dueDate || '9999-12-31';
+          const db = b.dueDate || '9999-12-31';
+          cmp = da.localeCompare(db);
         } else if (sortField === 'lotNumber') {
           const lotA = a.lotNumber || a.graveLocation || '';
           const lotB = b.lotNumber || b.graveLocation || '';
@@ -490,22 +560,36 @@ export default function DeceasedInformationPage() {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
-      setSortDir(field === 'name' || field === 'ref' || field === 'lotNumber' ? 'asc' : 'desc');
+      setSortDir(
+        field === 'name' || field === 'ref' || field === 'lotNumber' || field === 'dueDate'
+          ? 'asc'
+          : 'desc'
+      );
     }
   };
 
-  // Summary metrics
-  const totalRecs = inventory.length;
-  const verifiedRecs = inventory.filter((r) => !r.needsReview).length;
-  const reviewRecs = inventory.filter((r) => r.needsReview).length;
-  const occupiedRecs = inventory.filter((r) => r.graveStatus.toLowerCase() === 'occupied').length;
-  const verifyGraveRecs = inventory.filter(
-    (r) => r.graveStatus.toLowerCase() === 'needs verification'
-  ).length;
-  const unassignedPayorRecs = inventory.filter(
-    (r) => !r.payorId || r.payor.toLowerCase() === 'unassigned'
-  ).length;
-  const assignedPayorRecs = totalRecs - unassignedPayorRecs;
+  // Dynamic record quality counts for filter pills
+  const { totalRecs, verifiedRecs, reviewRecs, unassignedPayorRecs } = useMemo(() => {
+    let verified = 0;
+    let review = 0;
+    let unassignedPayor = 0;
+
+    for (const r of inventory) {
+      if (r.needsReview) review++;
+      else verified++;
+
+      if (!r.payorId || r.payor.toLowerCase() === 'unassigned') {
+        unassignedPayor++;
+      }
+    }
+
+    return {
+      totalRecs: inventory.length,
+      verifiedRecs: verified,
+      reviewRecs: review,
+      unassignedPayorRecs: unassignedPayor,
+    };
+  }, [inventory]);
 
   // Pagination
   const totalPages = Math.max(1, Math.ceil(displayData.length / rowsPerPage));
@@ -518,12 +602,20 @@ export default function DeceasedInformationPage() {
 
   const getPageNumbers = () => {
     const pages: (number | '...')[] = [];
-    if (totalPages <= 5) {
+    if (totalPages <= 7) {
       for (let i = 1; i <= totalPages; i++) pages.push(i);
-    } else if (safePage <= 3) {
-      pages.push(1, 2, 3, 4, '...', totalPages);
-    } else if (safePage >= totalPages - 2) {
-      pages.push(1, '...', totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+    } else if (safePage <= 4) {
+      pages.push(1, 2, 3, 4, 5, '...', totalPages);
+    } else if (safePage >= totalPages - 3) {
+      pages.push(
+        1,
+        '...',
+        totalPages - 4,
+        totalPages - 3,
+        totalPages - 2,
+        totalPages - 1,
+        totalPages
+      );
     } else {
       pages.push(1, '...', safePage - 1, safePage, safePage + 1, '...', totalPages);
     }
@@ -575,24 +667,61 @@ export default function DeceasedInformationPage() {
     if (archiveTargetIds.length === 0) return;
     setArchiveLoading(true);
     try {
-      for (const id of archiveTargetIds) {
-        await archiveDeceasedRecord(id, archiveReason);
+      const response = await fetch('/api/admin/deceased/archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'archive',
+          ids: archiveTargetIds,
+          reason: archiveReason,
+        }),
+      });
+      const res = await response.json().catch(() => null);
+
+      if (response.status === 401) {
+        showToast(
+          res?.error || 'Your admin session has expired. Please sign in again.',
+          true
+        );
+        if (typeof window !== 'undefined') {
+          window.location.href = '/admin-log?reason=expired&redirect=/admin/deceased-information';
+        }
+        return;
+      }
+
+      if (!response.ok || !res?.success) {
+        showToast(res?.error || 'Failed to archive selected record(s).', true);
+        return;
+      }
+
+      const archivedIds: string[] = Array.isArray(res.archivedIds)
+        ? res.archivedIds
+        : archiveTargetIds;
+      const archivedCount = typeof res.count === 'number' ? res.count : archivedIds.length;
+
+      if (archivedIds.length > 0) {
+        const archivedSet = new Set(archivedIds);
+        setInventory((prev) => {
+          const next = prev.filter((item) => !archivedSet.has(item.id));
+          syncCrossModuleCaches(next);
+          return next;
+        });
       }
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        for (const id of archiveTargetIds) next.delete(id);
+        for (const id of archivedIds) next.delete(id);
         return next;
       });
       setShowArchiveModal(false);
       setShowDetailModal(false);
       await loadInventory(true);
       showToast(
-        archiveTargetIds.length === 1
+        archivedCount === 1
           ? 'Deceased record archived. Payment and SMS history preserved.'
-          : `${archiveTargetIds.length} deceased records archived.`
+          : `${archivedCount} deceased records archived.`
       );
     } catch (err: any) {
-      showToast(err?.message || 'Failed to archive record(s).', true);
+      showToast(err?.message || 'Failed to archive record(s). Please try again.', true);
     } finally {
       setArchiveLoading(false);
     }
@@ -627,7 +756,7 @@ export default function DeceasedInformationPage() {
       contact: '',
       address: 'Jasaan, Misamis Oriental',
       annualRentalRate: '500',
-      totalAmount: '550',
+      totalAmount: '0',
       amountPaid: '0',
       additionalInfo: '',
     });
@@ -668,17 +797,17 @@ export default function DeceasedInformationPage() {
       ageAtDeath: r.ageAtDeath !== null && r.ageAtDeath !== undefined ? String(r.ageAtDeath) : '',
       ageManuallyEdited: r.ageAtDeath !== null && computedFromDates === null,
       civilStatus: r.civilStatus || '',
-      nationality: r.nationality || 'Filipino',
+      nationality: r.nationality || '',
       causeOfDeath: r.causeOfDeath || '',
       burialDate: r.burialDate || '',
       sectionBlock: r.sectionBlock || '',
       lotNumber: r.lotNumber || '',
-      graveStatus: r.graveStatus || 'Occupied',
-      payor: r.payor || '',
+      graveStatus: r.graveStatus || 'Needs Verification',
+      payor: isUnassigned ? '' : r.payor || '',
       payorId: r.payorId || matchPayor?.id || '',
-      relationship: r.relationship || 'Relative',
-      contact: r.contact || '',
-      address: r.address || '',
+      relationship: r.relationship || '',
+      contact: r.contact && r.contact !== 'N/A' ? r.contact : '',
+      address: r.address && r.address !== '—' ? r.address : '',
       annualRentalRate: (r.annualRentalRate ?? 500).toString(),
       totalAmount: r.totalAmount?.toString() || '0',
       amountPaid: r.amountPaid?.toString() || '0',
@@ -705,8 +834,12 @@ export default function DeceasedInformationPage() {
     const todayIso = new Date().toISOString().split('T')[0] || '';
 
     if (step === 1) {
-      if (!formState.deceased?.trim() || formState.deceased.trim().length < 2) {
+      const trimmedName = formState.deceased?.trim() || '';
+      const editingMissingName = Boolean(formState.id && !editingOriginal?.deceased);
+      if (!editingMissingName && trimmedName.length < 2) {
         stepErrors.deceased = 'Full name of the deceased is required (at least 2 characters).';
+      } else if (trimmedName.length > 0 && trimmedName.length < 2) {
+        stepErrors.deceased = 'Full name must be at least 2 characters.';
       }
       if (formState.birthDate && formState.birthDate > todayIso) {
         stepErrors.birthDate = 'Date of Birth cannot be in the future.';
@@ -730,10 +863,10 @@ export default function DeceasedInformationPage() {
       if (formState.deathDate && formState.burialDate && formState.burialDate < formState.deathDate) {
         stepErrors.burialDate = 'Burial Date cannot be earlier than Date of Death.';
       }
-      if (!formState.sectionBlock?.trim()) {
+      if (!formState.id && !formState.sectionBlock?.trim()) {
         stepErrors.sectionBlock = 'Section / Block is required.';
       }
-      if (!formState.lotNumber?.trim()) {
+      if (!formState.id && !formState.lotNumber?.trim()) {
         stepErrors.lotNumber = 'Grave / Lot Number is required.';
       }
     }
@@ -845,27 +978,33 @@ export default function DeceasedInformationPage() {
         PAYORS_NAME: resolvedPayorName,
         payorId: payorSelectMode === 'new' ? undefined : resolvedPayorId,
         CONTACT_NO:
-          payorSelectMode === 'unassigned' ? 'N/A' : formState.contact?.trim() || 'N/A',
+          payorSelectMode === 'unassigned'
+            ? formState.id
+              ? ''
+              : 'N/A'
+            : formState.contact?.trim() || (formState.id ? '' : 'N/A'),
         ADDRESS:
           payorSelectMode === 'unassigned'
-            ? 'Jasaan, Misamis Oriental'
-            : formState.address?.trim() || 'Jasaan, Misamis Oriental',
+            ? formState.id
+              ? ''
+              : 'Jasaan, Misamis Oriental'
+            : formState.address?.trim() || (formState.id ? '' : 'Jasaan, Misamis Oriental'),
         NAME_OF_DECEASED: formState.deceased.trim(),
         DATE_OF_BIRTH: formState.birthDate || null,
         DATE_OF_DEATH: formState.deathDate || null,
         ageAtDeath: parsedAge,
         burialDate: formState.burialDate || null,
-        gender: formState.gender || 'Unknown',
+        gender: formState.gender && formState.gender !== 'Unknown' ? formState.gender : formState.id ? '' : 'Unknown',
         civilStatus: formState.civilStatus || '',
-        nationality: formState.nationality?.trim() || 'Filipino',
+        nationality: formState.nationality?.trim() || (formState.id ? '' : 'Filipino'),
         causeOfDeath: formState.causeOfDeath?.trim() || null,
         sectionBlock: secClean,
         lotNumber: lotClean,
-        graveLocation: combinedLocation,
-        graveStatus: formState.graveStatus || 'Occupied',
-        relationship: formState.relationship?.trim() || 'Relative',
+        graveLocation: combinedLocation ?? '',
+        graveStatus: formState.graveStatus || (secClean && lotClean ? 'Occupied' : 'Needs Verification'),
+        relationship: formState.relationship?.trim() || (formState.id ? '' : 'Relative'),
         additionalInfo: formState.additionalInfo?.trim() || '',
-        annualRentalRate: Number.isFinite(rentalRateNum) && rentalRateNum > 0 ? rentalRateNum : 500,
+        annualRentalRate: Number.isFinite(rentalRateNum) && rentalRateNum >= 0 ? rentalRateNum : 500,
         TOTAL_DUE: dueNum,
       };
 
@@ -884,8 +1023,25 @@ export default function DeceasedInformationPage() {
       }
 
       const wasEdit = Boolean(formState.id);
-      const savedRef = (res as any).record?.REF_NO || '';
-      const savedPayor = (res as any).record?.PAYORS_NAME || resolvedPayorName;
+      const savedRaw = (res as any).record;
+      const savedRef = savedRaw?.REF_NO || '';
+      const savedPayor = savedRaw?.PAYORS_NAME || resolvedPayorName;
+
+      // Immediately reflect the added/updated record in local state so Total Deceased & KPIs update right away
+      if (savedRaw) {
+        const mappedSaved = mapRawDeceasedRecord(savedRaw);
+        setInventory((prev) => {
+          const next = wasEdit
+            ? prev.map((item) => (item.id === mappedSaved.id ? mappedSaved : item))
+            : [mappedSaved, ...prev.filter((item) => item.id !== mappedSaved.id)];
+          syncCrossModuleCaches(next);
+          return next;
+        });
+        setDetailRecord((prev) => (prev && prev.id === mappedSaved.id ? mappedSaved : prev));
+      } else {
+        syncCrossModuleCaches();
+      }
+
       setShowRecordModal(false);
       setEditingOriginal(null);
       if (!wasEdit) {
@@ -893,6 +1049,7 @@ export default function DeceasedInformationPage() {
         setCurrentPage(1);
       }
       await loadInventory(true);
+      loadPayorsIfNeeded(true);
       showToast(
         wasEdit
           ? `Updated "${formState.deceased.trim()}" and synced linked Payment Records & SMS.`
@@ -975,97 +1132,29 @@ export default function DeceasedInformationPage() {
     reader.onload = async (ev) => {
       setIsImporting(true);
       try {
+        const rawResult = ev.target?.result;
+        if (!(rawResult instanceof ArrayBuffer)) {
+          showToast('Unable to read the selected file.', true);
+          return;
+        }
         const XLSX = await import('xlsx');
-        const wb = XLSX.read(ev.target?.result, { type: 'array' });
-        const sheetName = wb.SheetNames[0];
-        if (!sheetName) {
-          showToast('Invalid Excel/CSV file: No sheets found.', true);
-          return;
-        }
-        const ws = wb.Sheets[sheetName];
-        if (!ws) {
-          showToast('Invalid Excel/CSV file: Empty worksheet.', true);
+        const parsed = parseSpreadsheetBuffer(rawResult, file.name, XLSX);
+
+        if (parsed.sheets.length === 0) {
+          showToast('Invalid Excel/CSV file: No readable worksheets found.', true);
           return;
         }
 
-        const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: '' });
-        if (jsonRows.length === 0) {
-          showToast('No records found in uploaded file.', true);
+        const totalNonEmptyAcrossSheets = parsed.sheets.reduce(
+          (sum, s) => sum + s.nonEmptyRowCount,
+          0
+        );
+        if (totalNonEmptyAcrossSheets === 0) {
+          showToast('The uploaded file contains only blank rows.', true);
           return;
         }
 
-        const pickField = (row: Record<string, any>, aliases: string[]) => {
-          const keys = Object.keys(row);
-          for (const alias of aliases) {
-            const match = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === alias);
-            if (match && row[match] !== '' && row[match] !== undefined) return row[match];
-          }
-          return '';
-        };
-
-        const structuredRows = jsonRows
-          .map((row) => {
-            const deceasedName = String(
-              pickField(row, ['nameofdeceased', 'deceased', 'fullname', 'deceasedname', 'name'])
-            ).trim();
-            if (!deceasedName) return null;
-
-            return {
-              REF_NO:
-                String(pickField(row, ['refno', 'deceasedid', 'ref', 'id'])).trim() || undefined,
-              NAME_OF_DECEASED: deceasedName,
-              PAYORS_NAME:
-                String(
-                  pickField(row, ['payorsname', 'payorname', 'payor', 'responsiblepayor'])
-                ).trim() || 'Unassigned',
-              CONTACT_NO:
-                String(pickField(row, ['contactno', 'contact', 'phone', 'mobile'])).trim() || 'N/A',
-              ADDRESS:
-                String(pickField(row, ['address', 'residence'])).trim() ||
-                'Jasaan, Misamis Oriental',
-              DATE_OF_BIRTH: pickField(row, ['dateofbirth', 'birthdate', 'dob', 'born']) || null,
-              DATE_OF_DEATH: pickField(row, ['dateofdeath', 'deathdate', 'dod', 'died']) || null,
-              burialDate: pickField(row, ['burialdate', 'dateburied', 'burial']) || null,
-              gender: String(pickField(row, ['gender', 'sex'])).trim() || 'Unknown',
-              civilStatus:
-                String(pickField(row, ['civilstatus', 'maritalstatus'])).trim() || undefined,
-              causeOfDeath:
-                String(pickField(row, ['causeofdeath', 'cause_of_death', 'cause'])).trim() ||
-                undefined,
-              sectionBlock:
-                String(pickField(row, ['sectionblock', 'section', 'block'])).trim() || undefined,
-              lotNumber:
-                String(pickField(row, ['lotnumber', 'gravelotnumber', 'lot', 'plot'])).trim() ||
-                undefined,
-              graveLocation:
-                String(pickField(row, ['gravelocation', 'location', 'grave'])).trim() || undefined,
-              graveStatus: String(pickField(row, ['gravestatus'])).trim() || undefined,
-              TOTAL_DUE: Number(pickField(row, ['totaldue', 'amountdue', 'fee', 'due'])) || 0,
-              PAID: Number(pickField(row, ['paid', 'amountpaid'])) || 0,
-              additionalInfo:
-                String(
-                  pickField(row, ['additionalinformation', 'additionalinfo', 'notes'])
-                ).trim() || undefined,
-              REMARKS: String(pickField(row, ['remarks'])).trim() || undefined,
-            };
-          })
-          .filter(Boolean) as Array<Record<string, any>>;
-
-        if (structuredRows.length === 0) {
-          showToast('No rows with a valid Deceased Full Name column were found.', true);
-          return;
-        }
-
-        const res = await bulkImportDeceasedRecords(structuredRows);
-        if (res.success) {
-          await loadInventory(true);
-          showToast(
-            `Import complete: ${res.imported} imported, ${res.skippedDuplicates} duplicates skipped` +
-            (res.errors && res.errors.length > 0 ? `, ${res.errors.length} warnings.` : '.')
-          );
-        } else {
-          showToast(res.error || 'Import failed.', true);
-        }
+        setImportParsedFile(parsed);
       } catch (err: any) {
         showToast('Failed to parse file: ' + (err?.message || 'Invalid format'), true);
       } finally {
@@ -1074,6 +1163,44 @@ export default function DeceasedInformationPage() {
       }
     };
     reader.readAsArrayBuffer(file);
+  };
+
+  const handleImportComplete = async (payload: {
+    importedRecords: unknown[];
+    summary: BulkImportSummary;
+    totalDeceased?: number;
+  }) => {
+    const importedList: DeceasedInventoryItem[] = payload.importedRecords.map(mapRawDeceasedRecord);
+
+    if (importedList.length > 0) {
+      setInventory((prev) => {
+        const existingIds = new Set(prev.map((item) => item.id));
+        const freshItems = importedList.filter((item) => !existingIds.has(item.id));
+        const next = [...freshItems, ...prev];
+        syncCrossModuleCaches(next);
+        return next;
+      });
+      resetAllFilters();
+      setCurrentPage(1);
+      loadPayorsIfNeeded(true);
+    } else {
+      syncCrossModuleCaches();
+    }
+
+    await loadInventory(true);
+
+    const s = payload.summary;
+    const totalAfter =
+      typeof payload.totalDeceased === 'number'
+        ? ` Total Deceased: ${payload.totalDeceased.toLocaleString()}.`
+        : '';
+    showToast(
+      `Import complete: ${s.imported} imported (${s.incompleteImported} incomplete flagged), ` +
+        `${s.emptyRowsSkipped} empty skipped, ${s.skippedDuplicates} duplicates skipped` +
+        (s.failedCount > 0 ? `, ${s.failedCount} failed.` : '.') +
+        totalAfter,
+      s.imported === 0 && s.failedCount > 0
+    );
   };
 
   const toggleSelectAll = (checked: boolean) => {
@@ -1097,15 +1224,8 @@ export default function DeceasedInformationPage() {
       <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           <h3>Deceased Information</h3>
-          <p>
-            Master registry of deceased persons, vital dates, burial locations, and connected payor
-            &amp; payment records
-          </p>
         </div>
         <div className={styles.headerActions}>
-          <Link href="/admin/payment-records" className={styles.btnOutline}>
-            Payment Records →
-          </Link>
           <button type="button" className={styles.btnGold} onClick={openNewRecord}>
             + Add Deceased Record
           </button>
@@ -1145,34 +1265,6 @@ export default function DeceasedInformationPage() {
           </button>
         </div>
       )}
-
-      {/* 4 Clean KPI Cards */}
-      <div className={styles.kpiGrid}>
-        <div className={`${styles.kpiCard} ${styles.kpiGold}`}>
-          <div className={styles.kpiLabel}>Total Deceased</div>
-          <div className={styles.kpiValue}>{totalRecs}</div>
-          <div className={styles.kpiSub}>{occupiedRecs} occupied burial plots</div>
-        </div>
-        <div className={`${styles.kpiCard} ${styles.kpiGreen}`}>
-          <div className={styles.kpiLabel}>Verified Records</div>
-          <div className={styles.kpiValue}>{verifiedRecs}</div>
-          <div className={styles.kpiSub}>Complete &amp; validated profiles</div>
-        </div>
-        <div className={`${styles.kpiCard} ${styles.kpiAmber}`}>
-          <div className={styles.kpiLabel}>Alert</div>
-          <div className={styles.kpiValue}>{reviewRecs}</div>
-          <div className={styles.kpiSub}>{verifyGraveRecs} plots awaiting verification</div>
-        </div>
-        <div className={`${styles.kpiCard} ${styles.kpiBlue}`}>
-          <div className={styles.kpiLabel}>Connected Payors</div>
-          <div className={styles.kpiValue}>{assignedPayorRecs}</div>
-          <div className={styles.kpiSub}>
-            {unassignedPayorRecs === 0
-              ? 'All records linked to a payor'
-              : `${unassignedPayorRecs} unassigned payor`}
-          </div>
-        </div>
-      </div>
 
       {/* Unified Search, Filters, Sorting & Utility Toolbar */}
       <div className={styles.toolbarCard}>
@@ -1266,6 +1358,8 @@ export default function DeceasedInformationPage() {
               }}
             >
               <option value="newest:desc">Newest Added</option>
+              <option value="dueDate:asc">Due Date (Soonest First)</option>
+              <option value="dueDate:desc">Due Date (Latest First)</option>
               <option value="name:asc">Full Name (A–Z)</option>
               <option value="name:desc">Full Name (Z–A)</option>
               <option value="burialDate:desc">Burial Date (Latest)</option>
@@ -1290,35 +1384,21 @@ export default function DeceasedInformationPage() {
               className={`${styles.filterPill} ${quickFilter === 'all' ? styles.filterPillActive : ''}`}
               onClick={() => setQuickFilter('all')}
             >
-              All <span className={styles.pillCount}>({totalRecs})</span>
-            </button>
-            <button
-              type="button"
-              className={`${styles.filterPill} ${quickFilter === 'occupied' ? styles.filterPillActive : ''}`}
-              onClick={() => setQuickFilter('occupied')}
-            >
-              Occupied <span className={styles.pillCount}>({occupiedRecs})</span>
-            </button>
-            <button
-              type="button"
-              className={`${styles.filterPill} ${quickFilter === 'needsVerification' ? styles.filterPillActive : ''}`}
-              onClick={() => setQuickFilter('needsVerification')}
-            >
-              Needs Verification <span className={styles.pillCount}>({verifyGraveRecs})</span>
+              All <span className={styles.pillCount}>({totalRecs.toLocaleString()})</span>
             </button>
             <button
               type="button"
               className={`${styles.filterPill} ${quickFilter === 'verified' ? styles.filterPillActive : ''}`}
               onClick={() => setQuickFilter('verified')}
             >
-              Verified <span className={styles.pillCount}>({verifiedRecs})</span>
+              Verified <span className={styles.pillCount}>({verifiedRecs.toLocaleString()})</span>
             </button>
             <button
               type="button"
               className={`${styles.filterPill} ${quickFilter === 'review' ? styles.filterPillActive : ''}`}
               onClick={() => setQuickFilter('review')}
             >
-              Alert <span className={styles.pillCount}>({reviewRecs})</span>
+              Alert <span className={styles.pillCount}>({reviewRecs.toLocaleString()})</span>
             </button>
             {unassignedPayorRecs > 0 && (
               <button
@@ -1326,7 +1406,7 @@ export default function DeceasedInformationPage() {
                 className={`${styles.filterPill} ${quickFilter === 'unassignedPayor' ? styles.filterPillActive : ''}`}
                 onClick={() => setQuickFilter('unassignedPayor')}
               >
-                Unassigned Payor <span className={styles.pillCount}>({unassignedPayorRecs})</span>
+                Unassigned Payor <span className={styles.pillCount}>({unassignedPayorRecs.toLocaleString()})</span>
               </button>
             )}
           </div>
@@ -1346,13 +1426,6 @@ export default function DeceasedInformationPage() {
               onClick={handleExport}
             >
               Export CSV
-            </button>
-            <button
-              type="button"
-              className={`${styles.btnGold} ${styles.btnCompact}`}
-              onClick={openNewRecord}
-            >
-              + Manual Record
             </button>
             <button
               type="button"
@@ -1397,11 +1470,6 @@ export default function DeceasedInformationPage() {
         <div className={styles.panelHead}>
           <div className={styles.panelHeadTitle}>
             <h4>Registered Deceased Persons</h4>
-            <p>
-              Showing {showingStart}–{showingEnd} of {displayData.length} record
-              {displayData.length === 1 ? '' : 's'} · Click any row to view full profile, payor &amp;
-              payment summary
-            </p>
           </div>
         </div>
 
@@ -1421,39 +1489,30 @@ export default function DeceasedInformationPage() {
                   />
                 </th>
                 <th
-                  className={`${styles.th} ${styles.colId} ${styles.thSortable}`}
-                  onClick={() => handleHeaderSort('ref')}
-                >
-                  Deceased ID{renderSortArrow('ref')}
-                </th>
-                <th
-                  className={`${styles.th} ${styles.colName} ${styles.thSortable}`}
+                  className={`${styles.th} ${styles.colPerson} ${styles.thSortable}`}
                   onClick={() => handleHeaderSort('name')}
                 >
-                  Full Name{renderSortArrow('name')}
+                  Deceased Person{renderSortArrow('name')}
                 </th>
-                <th className={`${styles.th} ${styles.colDob}`}>Date of Birth</th>
+                <th className={`${styles.th} ${styles.colPayor}`}>Payor</th>
                 <th
-                  className={`${styles.th} ${styles.colDod} ${styles.thSortable}`}
+                  className={`${styles.th} ${styles.colDates} ${styles.thSortable}`}
                   onClick={() => handleHeaderSort('deathDate')}
                 >
-                  Date of Death{renderSortArrow('deathDate')}
-                </th>
-                <th className={`${styles.th} ${styles.colAge} ${styles.thCenter}`}>Age at Death</th>
-                <th className={`${styles.th} ${styles.colGender}`}>Gender</th>
-                <th
-                  className={`${styles.th} ${styles.colBurial} ${styles.thSortable}`}
-                  onClick={() => handleHeaderSort('burialDate')}
-                >
-                  Burial Date{renderSortArrow('burialDate')}
+                  Vital Dates{renderSortArrow('deathDate')}
                 </th>
                 <th
-                  className={`${styles.th} ${styles.colLot} ${styles.thSortable}`}
+                  className={`${styles.th} ${styles.colLocation} ${styles.thSortable}`}
                   onClick={() => handleHeaderSort('lotNumber')}
                 >
-                  Grave / Lot No.{renderSortArrow('lotNumber')}
+                  Grave Location{renderSortArrow('lotNumber')}
                 </th>
-                <th className={`${styles.th} ${styles.colSection}`}>Section / Block</th>
+                <th
+                  className={`${styles.th} ${styles.colDueDate} ${styles.thSortable}`}
+                  onClick={() => handleHeaderSort('dueDate')}
+                >
+                  Due Date{renderSortArrow('dueDate')}
+                </th>
                 <th className={`${styles.th} ${styles.colStatus}`}>Status</th>
                 <th className={`${styles.th} ${styles.colActions} ${styles.thCenter}`}>Actions</th>
               </tr>
@@ -1461,7 +1520,7 @@ export default function DeceasedInformationPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={12} className={styles.loadingCell}>
+                  <td colSpan={8} className={styles.loadingCell}>
                     Loading deceased records…
                   </td>
                 </tr>
@@ -1473,6 +1532,17 @@ export default function DeceasedInformationPage() {
                     (r.graveLocation && r.graveLocation !== 'Unassigned Plot'
                       ? r.graveLocation
                       : '');
+                  const cleanSection =
+                    r.sectionBlock &&
+                    (!lotLabel || !lotLabel.toLowerCase().includes(r.sectionBlock.toLowerCase()))
+                      ? r.sectionBlock
+                      : '';
+                  const hasPayor = Boolean(r.payor && r.payor.toLowerCase() !== 'unassigned');
+                  const hasContact = Boolean(r.contact && r.contact !== 'N/A' && r.contact !== '—');
+                  const bioParts = [
+                    r.gender && r.gender !== 'Unknown' ? r.gender : '',
+                    r.ageAtDeath !== null ? `${r.ageAtDeath} yrs` : '',
+                  ].filter(Boolean);
 
                   return (
                     <tr
@@ -1489,7 +1559,7 @@ export default function DeceasedInformationPage() {
                       >
                         <input
                           type="checkbox"
-                          aria-label={`Select ${r.deceased}`}
+                          aria-label={`Select ${r.deceased || r.ref}`}
                           checked={isSelected}
                           onChange={(e) => {
                             const next = new Set(selectedIds);
@@ -1500,81 +1570,117 @@ export default function DeceasedInformationPage() {
                         />
                       </td>
 
-                      <td className={`${styles.td} ${styles.colId}`} title={r.ref}>
-                        <span className={styles.refBadge}>{r.ref}</span>
-                      </td>
-
-                      <td className={`${styles.td} ${styles.colName}`} title={r.deceased}>
+                      <td
+                        className={`${styles.td} ${styles.colPerson}`}
+                        title={`${r.deceased || 'Missing Full Name'} (${r.ref})`}
+                      >
                         <div className={styles.nameCell}>
-                          <span className={styles.namePrimary}>{r.deceased}</span>
-                          <span className={styles.nameMeta}>
-                            Payor: {r.payor || 'Unassigned'}
-                          </span>
+                          {r.deceased ? (
+                            <span className={styles.namePrimary}>{r.deceased}</span>
+                          ) : (
+                            <span className={styles.importMissingName}>
+                              Missing Full Name (Incomplete)
+                            </span>
+                          )}
+                          <div className={styles.personSubRow}>
+                            <span className={styles.refInline}>{r.ref}</span>
+                            {bioParts.length > 0 && (
+                              <span className={styles.bioMeta}>· {bioParts.join(' · ')}</span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
-                      <td className={`${styles.td} ${styles.colDob} ${styles.tdNumeric}`}>
-                        {r.birthDate ? (
-                          formatDateDisplay(r.birthDate)
-                        ) : (
-                          <span className={styles.mutedText}>—</span>
-                        )}
-                      </td>
-
-                      <td className={`${styles.td} ${styles.colDod} ${styles.tdNumeric}`}>
-                        {r.deathDate ? (
-                          formatDateDisplay(r.deathDate)
-                        ) : (
-                          <span className={styles.mutedText}>—</span>
-                        )}
+                      <td
+                        className={`${styles.td} ${styles.colPayor}`}
+                        title={hasPayor ? `${r.payor}${hasContact ? ` · ${r.contact}` : ''}` : 'Unassigned Payor'}
+                      >
+                        <div className={styles.stackCell}>
+                          {hasPayor ? (
+                            <span className={styles.payorPrimary}>{r.payor}</span>
+                          ) : (
+                            <span className={styles.mutedText}>Unassigned</span>
+                          )}
+                          {hasContact && <span className={styles.subMeta}>{r.contact}</span>}
+                        </div>
                       </td>
 
                       <td
-                        className={`${styles.td} ${styles.colAge} ${styles.tdCenter} ${styles.tdNumeric}`}
+                        className={`${styles.td} ${styles.colDates} ${styles.tdNumeric}`}
+                        title={`Born: ${r.birthDate ? formatDateDisplay(r.birthDate) : '—'} · Died: ${r.deathDate ? formatDateDisplay(r.deathDate) : '—'} · Buried: ${r.burialDate ? formatDateDisplay(r.burialDate) : '—'}`}
                       >
-                        {r.ageAtDeath !== null ? (
-                          <span className={styles.ageBadge}>{r.ageAtDeath} yrs</span>
-                        ) : (
-                          <span className={styles.mutedText}>—</span>
-                        )}
-                      </td>
-
-                      <td className={`${styles.td} ${styles.colGender}`}>
-                        <span className={getGenderTagClass(r.gender)}>
-                          {r.gender || 'Unknown'}
-                        </span>
-                      </td>
-
-                      <td className={`${styles.td} ${styles.colBurial} ${styles.tdNumeric}`}>
-                        {r.burialDate ? (
-                          formatDateDisplay(r.burialDate)
-                        ) : (
-                          <span className={styles.mutedText}>—</span>
-                        )}
+                        <div className={styles.datesCell}>
+                          <div className={styles.dateRow}>
+                            <span className={styles.dateMicroLabel}>Died</span>
+                            <span className={styles.datePrimaryVal}>
+                              {r.deathDate ? formatDateDisplay(r.deathDate) : '—'}
+                            </span>
+                          </div>
+                          {r.burialDate ? (
+                            <div className={styles.dateRow}>
+                              <span className={styles.dateMicroLabel}>Buried</span>
+                              <span className={styles.dateSecondaryVal}>
+                                {formatDateDisplay(r.burialDate)}
+                              </span>
+                            </div>
+                          ) : r.birthDate ? (
+                            <div className={styles.dateRow}>
+                              <span className={styles.dateMicroLabel}>Born</span>
+                              <span className={styles.dateSecondaryVal}>
+                                {formatDateDisplay(r.birthDate)}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
                       </td>
 
                       <td
-                        className={`${styles.td} ${styles.colLot}`}
-                        title={lotLabel || 'Unassigned'}
+                        className={`${styles.td} ${styles.colLocation}`}
+                        title={
+                          lotLabel || r.sectionBlock
+                            ? [lotLabel, cleanSection].filter(Boolean).join(' · ')
+                            : 'Unassigned Plot'
+                        }
                       >
-                        {lotLabel ? (
-                          <span className={styles.lotBadge}>{lotLabel}</span>
-                        ) : (
-                          <span className={`${styles.lotBadge} ${styles.lotUnassigned}`}>
-                            Unassigned
+                        <div className={styles.stackCell}>
+                          {lotLabel ? (
+                            <span className={styles.lotBadge}>{lotLabel}</span>
+                          ) : (
+                            <span className={`${styles.lotBadge} ${styles.lotUnassigned}`}>
+                              Unassigned
+                            </span>
+                          )}
+                          {cleanSection && (
+                            <span className={styles.subMeta}>{cleanSection}</span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td
+                        className={`${styles.td} ${styles.colDueDate} ${styles.tdNumeric}`}
+                        title={
+                          r.dueDate
+                            ? `Annual Rental Due: ${r.dueDateDisplay} · ${r.dueStatus}${
+                                r.daysRemainingLabel ? ` (${r.daysRemainingLabel})` : ''
+                              }`
+                            : 'No valid rental due date'
+                        }
+                      >
+                        <div className={styles.dueCell}>
+                          <span className={styles.dueDateText}>
+                            {r.dueDate ? r.dueDateDisplay : '—'}
                           </span>
-                        )}
-                      </td>
-
-                      <td
-                        className={`${styles.td} ${styles.colSection}`}
-                        title={r.sectionBlock || 'Unassigned'}
-                      >
-                        {r.sectionBlock ? (
-                          <span className={styles.sectionText}>{r.sectionBlock}</span>
-                        ) : (
-                          <span className={styles.mutedText}>—</span>
-                        )}
+                          <div className={styles.dueStatusRow}>
+                            <span className={getDueStatusBadgeClass(r.dueStatus)}>
+                              {r.dueStatus}
+                            </span>
+                            {r.daysRemainingLabel &&
+                              r.dueStatus !== 'Paid' &&
+                              r.dueStatus !== 'No Due Date' && (
+                                <span className={styles.dueDaysHint}>{r.daysRemainingLabel}</span>
+                              )}
+                          </div>
+                        </div>
                       </td>
 
                       <td className={`${styles.td} ${styles.colStatus}`}>
@@ -1638,7 +1744,10 @@ export default function DeceasedInformationPage() {
                               type="button"
                               className={`${styles.rowBtn} ${styles.rowBtnDanger}`}
                               onClick={() =>
-                                openArchiveDialog([r.id], `${r.deceased} (${r.ref})`)
+                                openArchiveDialog(
+                                  [r.id],
+                                  `${r.deceased || 'Incomplete Record'} (${r.ref})`
+                                )
                               }
                               title="Archive deceased record"
                             >
@@ -1681,13 +1790,20 @@ export default function DeceasedInformationPage() {
         {displayData.length > 0 && (
           <div className={styles.panelFooter}>
             <div className={styles.paginationInfo}>
-              Showing <strong>{showingStart}</strong>–<strong>{showingEnd}</strong> of{' '}
-              <strong>{displayData.length}</strong> records
+              <span>
+                Showing <strong>{showingStart.toLocaleString()}</strong>–
+                <strong>{showingEnd.toLocaleString()}</strong> of{' '}
+                <strong>{displayData.length.toLocaleString()}</strong> records
+              </span>
+              <span className={styles.pageIndicatorBadge}>
+                Page {safePage} of {totalPages}
+              </span>
             </div>
             <div className={styles.paginationControls}>
               <div className={styles.rowsPerPage}>
-                <span>Rows:</span>
+                <label htmlFor="deceased-rows-select">Rows:</label>
                 <select
+                  id="deceased-rows-select"
                   value={rowsPerPage}
                   onChange={(e) => {
                     setRowsPerPage(Number(e.target.value));
@@ -1701,22 +1817,24 @@ export default function DeceasedInformationPage() {
                   <option value={100}>100</option>
                 </select>
               </div>
-              <div className={styles.pageButtons}>
+              <div className={styles.pageButtons} role="navigation" aria-label="Pagination">
                 <button
                   type="button"
-                  className={styles.pageBtn}
+                  className={`${styles.pageBtn} ${styles.pageBtnNav}`}
                   onClick={() => setCurrentPage(1)}
                   disabled={safePage === 1}
                   title="First Page"
+                  aria-label="First Page"
                 >
                   «
                 </button>
                 <button
                   type="button"
-                  className={styles.pageBtn}
+                  className={`${styles.pageBtn} ${styles.pageBtnNav}`}
                   onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
                   disabled={safePage === 1}
                   title="Previous Page"
+                  aria-label="Previous Page"
                 >
                   ‹
                 </button>
@@ -1731,6 +1849,7 @@ export default function DeceasedInformationPage() {
                       type="button"
                       className={`${styles.pageBtn} ${safePage === pg ? styles.pageBtnActive : ''}`}
                       onClick={() => setCurrentPage(pg as number)}
+                      aria-current={safePage === pg ? 'page' : undefined}
                     >
                       {pg}
                     </button>
@@ -1738,23 +1857,43 @@ export default function DeceasedInformationPage() {
                 )}
                 <button
                   type="button"
-                  className={styles.pageBtn}
+                  className={`${styles.pageBtn} ${styles.pageBtnNav}`}
                   onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
                   disabled={safePage === totalPages}
                   title="Next Page"
+                  aria-label="Next Page"
                 >
                   ›
                 </button>
                 <button
                   type="button"
-                  className={styles.pageBtn}
+                  className={`${styles.pageBtn} ${styles.pageBtnNav}`}
                   onClick={() => setCurrentPage(totalPages)}
                   disabled={safePage === totalPages}
                   title="Last Page"
+                  aria-label="Last Page"
                 >
                   »
                 </button>
               </div>
+              {totalPages > 5 && (
+                <div className={styles.pageJumpWrap}>
+                  <label htmlFor="deceased-page-jump">Go to:</label>
+                  <select
+                    id="deceased-page-jump"
+                    className={styles.rowsSelect}
+                    value={safePage}
+                    onChange={(e) => setCurrentPage(Number(e.target.value))}
+                    aria-label="Jump to page"
+                  >
+                    {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+                      <option key={pageNum} value={pageNum}>
+                        Page {pageNum}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1773,7 +1912,9 @@ export default function DeceasedInformationPage() {
           <div className={`${styles.modalContent} ${styles.modalDetail}`}>
             <div className={styles.modalHeader}>
               <div className={styles.modalHeaderTitle}>
-                <h3>{detailRecord.deceased}</h3>
+                <h3>
+                  {detailRecord.deceased || 'Missing Deceased Full Name (Incomplete)'}
+                </h3>
                 <div className={styles.modalHeaderMeta}>
                   <span className={styles.refBadge}>{detailRecord.ref}</span>
                   <span
@@ -1861,11 +2002,21 @@ export default function DeceasedInformationPage() {
                   </div>
                   <div className={styles.detailItem}>
                     <div className={styles.detailLabel}>Full Name</div>
-                    <div className={styles.detailValue}>{detailRecord.deceased}</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.deceased ? (
+                        detailRecord.deceased
+                      ) : (
+                        <span className={styles.importMissingName}>
+                          Missing Full Name — Edit to complete
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className={styles.detailItem}>
                     <div className={styles.detailLabel}>Gender</div>
-                    <div className={styles.detailValue}>{detailRecord.gender || 'Unknown'}</div>
+                    <div className={styles.detailValue}>
+                      {detailRecord.gender || 'Not Provided'}
+                    </div>
                   </div>
                   <div className={styles.detailItem}>
                     <div className={styles.detailLabel}>Age at Death</div>
@@ -2065,6 +2216,22 @@ export default function DeceasedInformationPage() {
                 </div>
 
                 <div className={styles.paymentKpiRow}>
+                  <div className={styles.paymentKpiBox}>
+                    <div className={styles.detailLabel}>Rental Due Date</div>
+                    <div className={styles.paymentKpiVal}>
+                      {detailRecord.dueDate ? detailRecord.dueDateDisplay : 'No Due Date'}
+                    </div>
+                    <div className={styles.dueDetailMeta}>
+                      <span className={getDueStatusBadgeClass(detailRecord.dueStatus)}>
+                        {detailRecord.dueStatus}
+                      </span>
+                      {detailRecord.daysRemainingLabel && detailRecord.dueStatus !== 'No Due Date' && (
+                        <span className={styles.dueDaysHint}>
+                          {detailRecord.daysRemainingLabel}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                   <div className={styles.paymentKpiBox}>
                     <div className={styles.detailLabel}>Total Assessment Due</div>
                     <div className={styles.paymentKpiVal}>
@@ -3126,7 +3293,9 @@ export default function DeceasedInformationPage() {
                       >
                         <div className={styles.editPickerMain}>
                           <div className={styles.editPickerTop}>
-                            <span className={styles.editPickerName}>{r.deceased}</span>
+                            <span className={styles.editPickerName}>
+                              {r.deceased || 'Missing Full Name (Incomplete)'}
+                            </span>
                             <span className={styles.refBadge}>{r.ref}</span>
                           </div>
                           <div className={styles.editPickerSub}>
@@ -3165,6 +3334,21 @@ export default function DeceasedInformationPage() {
           </div>
         );
       })()}
+
+      {/* Dynamic Import Preview & Column Mapping Modal */}
+      {importParsedFile && (
+        <DeceasedImportModal
+          parsedFile={importParsedFile}
+          onClose={() => setImportParsedFile(null)}
+          onImportComplete={handleImportComplete}
+          onReviewIncomplete={() => {
+            setImportParsedFile(null);
+            resetAllFilters();
+            setQuickFilter('review');
+            setCurrentPage(1);
+          }}
+        />
+      )}
     </div>
   );
 }

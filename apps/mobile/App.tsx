@@ -283,7 +283,7 @@ export default function App() {
           {/* Drawer Body Nav Items */}
           <View style={styles.drawerBody}>
             {[
-              { screen: 'dashboard',     icon: 'layout',   label: 'DASHBOARD' },
+              { screen: 'dashboard',     icon: 'home',     label: 'HOME' },
               { screen: 'inquiries',     icon: 'clock',    label: 'INQUIRIES' },
               { screen: 'mapping',       icon: 'map',      label: 'GRAVE MAPPING' },
               { screen: 'announcements', icon: 'bell',     label: 'ANNOUNCEMENTS' },

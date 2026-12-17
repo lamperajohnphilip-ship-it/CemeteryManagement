@@ -46,9 +46,8 @@ export async function GET(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('[API /api/admin/sms/history Error]', error);
-    return NextResponse.json(
-      { success: false, error: error?.message || 'Failed to fetch SMS history.' },
-      { status: 500 }
-    );
+    const msg = error?.message || 'Failed to fetch SMS history.';
+    const status = msg.startsWith('Unauthorized') ? 401 : msg.startsWith('Forbidden') ? 403 : 500;
+    return NextResponse.json({ success: false, error: msg }, { status });
   }
 }

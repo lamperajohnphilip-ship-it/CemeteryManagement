@@ -5,6 +5,15 @@ import { addDeceasedRecord, updateDeceasedRecord } from '../../actions/deceased'
 
 export async function GET(request: Request) {
   try {
+    try {
+      await requireAdmin();
+    } catch (authErr: any) {
+      return NextResponse.json(
+        { success: false, error: authErr?.message || 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const search = searchParams.get('search')?.trim();
     const status = searchParams.get('status')?.trim();

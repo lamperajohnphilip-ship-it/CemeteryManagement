@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getFeedback, saveFeedback, deleteFeedback } from '../../actions/feedback';
+import { requireAdmin } from '../../../lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,15 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    try {
+      await requireAdmin();
+    } catch (authErr: any) {
+      return NextResponse.json(
+        { success: false, error: authErr?.message || 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const idStr = searchParams.get('id');
 

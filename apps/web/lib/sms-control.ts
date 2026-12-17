@@ -44,12 +44,19 @@ function clampThreshold(val: unknown): number {
   return Math.max(1, Math.min(100000, Math.floor(parsed)));
 }
 
+export function invalidateSmsRuntimeConfigCache() {
+  invalidateServerCache('sms', 'settings');
+}
+
 /**
  * Reads persisted global SMS settings from PostgreSQL (SystemSetting id = 'default').
- * Guaranteed to persist across page reloads, server restarts, and serverless deployments.
+ * Pass `{ bypassCache: true }` before dispatching outgoing SMS so global OFF toggles
+ * take effect immediately even across multiple server instances.
  */
-export async function getSmsRuntimeConfig(): Promise<SmsRuntimeConfig> {
-  return getOrSetServerCache('sms:runtime-config', 20_000, ['settings', 'sms'], async () => {
+export async function getSmsRuntimeConfig(options?: {
+  bypassCache?: boolean;
+}): Promise<SmsRuntimeConfig> {
+  const loadFresh = async (): Promise<SmsRuntimeConfig> => {
     let settings = await prisma.systemSetting.findUnique({
       where: { id: 'default' },
       select: {
@@ -102,7 +109,13 @@ export async function getSmsRuntimeConfig(): Promise<SmsRuntimeConfig> {
       lowCreditThreshold,
       updatedAt: settings.updatedAt ? new Date(settings.updatedAt).toISOString() : null,
     };
-  });
+  };
+
+  if (options?.bypassCache) {
+    return loadFresh();
+  }
+
+  return getOrSetServerCache('sms:runtime-config', 20_000, ['settings', 'sms'], loadFresh);
 }
 
 /**
@@ -161,7 +174,7 @@ export async function updateSmsRuntimeConfig(
   }
 
   invalidateServerCache('settings', 'sms', 'notifications');
-  const after = await getSmsRuntimeConfig();
+  const after = await getSmsRuntimeConfig({ bypassCache: true });
   const actorLabel = actor.name || actor.email || 'Administrator';
 
   const changeParts: string[] = [];

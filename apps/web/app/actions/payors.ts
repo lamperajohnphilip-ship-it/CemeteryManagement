@@ -3,6 +3,8 @@
 import { prisma } from '../../lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '../../lib/auth';
+import { invalidateServerCache } from '../../lib/server-cache';
+import { syncDueDateNotifications } from '../../lib/due-date-notifications';
 import {
   calculateAgeAtDeath,
   evaluateDeceasedDataQuality,
@@ -16,8 +18,37 @@ import {
   type EnrichedPaymentHistoryItem,
 } from '../../lib/rental-timeline';
 
-const CURRENT_YEAR = new Date().getFullYear();
+const getCurrentYear = () => new Date().getFullYear();
 const DEFAULT_ANNUAL_RENTAL_RATE = 500;
+
+async function generateRentalRefNo(txClient: any = prisma): Promise<string> {
+  const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  for (let i = 0; i < 20; i++) {
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    const refNo = `RENT-${dateStr}-${rand}`;
+    const exists = await txClient.paymentRecord.findUnique({ where: { REF_NO: refNo } });
+    if (!exists) return refNo;
+  }
+  return `RENT-${dateStr}-${Date.now().toString().slice(-5)}`;
+}
+
+function getLatestGenuinePaymentDate(
+  paymentHistory: Array<{ datePaid?: string | null; paymentType?: string | null; amountPaid?: number }>
+): Date | null {
+  let maxIso = '';
+  for (const item of paymentHistory) {
+    if (item.paymentType === 'BALANCE_RESET') continue;
+    if ((item.amountPaid ?? 0) <= 0) continue;
+    const raw = (item.datePaid || '').trim();
+    if (!raw) continue;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      const iso = parsed.toISOString();
+      if (!maxIso || iso > maxIso) maxIso = iso;
+    }
+  }
+  return maxIso ? new Date(maxIso) : null;
+}
 
 export interface DeceasedRelativeItem {
   id: string;
@@ -151,11 +182,11 @@ function computeDeceasedRentalStatus(d: any, payments: any[]): DeceasedRelativeI
     needsReview: Boolean(d.needsReview) || tl.startDateMissing || tl.unallocatedPayments.length > 0,
     reviewFlags,
     dataVerified: Boolean(d.dataVerified) && !tl.startDateMissing && tl.unallocatedPayments.length === 0,
-    burialYear: tl.rentalStartYear || d.YEAR || CURRENT_YEAR,
+    burialYear: tl.rentalStartYear || d.YEAR || getCurrentYear(),
     annualRentalRate: tl.annualRentalRate,
-    lastPaymentYear: summary.lastFullyPaidYear || d.lastPaymentYear || tl.rentalStartYear || CURRENT_YEAR,
+    lastPaymentYear: summary.lastFullyPaidYear || d.lastPaymentYear || tl.rentalStartYear || getCurrentYear(),
     lastPaymentDate: lastDatePaidStr,
-    totalDue: summary.totalRentalFees,
+    totalDue: summary.totalFeesDueToDate,
     recordedBalance: summary.totalOutstandingBalance,
     totalPaid: summary.totalAmountPaid,
     unpaidYearsCount: summary.unsettledYearsCount,
@@ -181,20 +212,8 @@ export async function getPayorSummaryStats() {
   try {
     await requireAdmin();
 
-    const [payors, allActiveDeceased] = await Promise.all([
-      prisma.payor.findMany({
-        include: {
-          deceasedRecords: {
-            where: { NOT: { isArchived: true } },
-            include: {
-              payments: {
-                where: { NOT: { isArchived: true } },
-                orderBy: { createdAt: 'desc' },
-              },
-            },
-          },
-        },
-      }),
+    const [totalPayors, allActiveDeceased] = await Promise.all([
+      prisma.payor.count(),
       prisma.deceasedRecord.findMany({
         where: { NOT: { isArchived: true } },
         include: {
@@ -207,11 +226,10 @@ export async function getPayorSummaryStats() {
       }),
     ]);
 
-    const totalPayors = payors.length;
     const totalDeceasedPersons = allActiveDeceased.length;
     let assignedDeceasedCount = 0;
     let unassignedDeceasedCount = 0;
-    let overduePayorsCount = 0;
+    const overduePayorIds = new Set<string>();
     let flaggedForReviewCount = 0;
     let totalOutstandingRentalBalances = 0;
     let totalRentalCollected = 0;
@@ -227,22 +245,18 @@ export async function getPayorSummaryStats() {
       const computed = computeDeceasedRentalStatus(d, d.payments || []);
       totalOutstandingRentalBalances += computed.outstandingBalance;
       totalRentalCollected += computed.totalPaid;
-      if (computed.paymentStatus === 'Paid') paidRecordsCount++;
-      else if (computed.paymentStatus === 'Partially Paid') partialRecordsCount++;
-      else unpaidRecordsCount++;
+      if (computed.paymentStatus === 'Paid') {
+        paidRecordsCount++;
+      } else if (computed.paymentStatus === 'Partially Paid') {
+        partialRecordsCount++;
+        if (d.payorId) overduePayorIds.add(d.payorId);
+      } else {
+        unpaidRecordsCount++;
+        if (d.payorId) overduePayorIds.add(d.payorId);
+      }
     }
 
-    for (const p of payors) {
-      let payorHasOverdue = false;
-      for (const d of p.deceasedRecords) {
-        const computed = computeDeceasedRentalStatus(d, d.payments || []);
-        if (computed.paymentStatus === 'Unpaid' || computed.paymentStatus === 'Partially Paid') {
-          payorHasOverdue = true;
-          break;
-        }
-      }
-      if (payorHasOverdue) overduePayorsCount++;
-    }
+    const overduePayorsCount = overduePayorIds.size;
 
     return {
       success: true,
@@ -309,7 +323,12 @@ export async function getPayors(options?: {
             orderBy: { NAME_OF_DECEASED: 'asc' },
           },
           paymentRecords: {
-            where: { NOT: { isArchived: true }, isPlaceholder: false },
+            where: {
+              NOT: { isArchived: true },
+              isPlaceholder: false,
+              PAID: { gt: 0 },
+              paymentType: { not: 'BALANCE_RESET' },
+            },
             include: { deceasedRecord: true },
             orderBy: { createdAt: 'desc' },
           },
@@ -397,7 +416,7 @@ export async function getPayors(options?: {
         totalOutstandingBalance,
         totalPaid,
         totalUnpaidYears,
-        latestPaymentYear: latestPaymentYear || CURRENT_YEAR,
+        latestPaymentYear: latestPaymentYear || getCurrentYear(),
         lastPaymentDate: latestPaymentDate,
         paymentStatus: overallStatus,
         paymentHistory,
@@ -470,76 +489,94 @@ export async function recordPayorRentalPayment(data: {
       throw new Error('Official Receipt (OR) number is required.');
     }
     const cleanOR = data.orNo.trim();
-    const amount = parseFloat(data.amountPaid as any) || 0;
-    if (amount <= 0) {
-      throw new Error('Payment amount must be greater than zero.');
+    const amount = Number(data.amountPaid);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Payment amount must be a valid number greater than zero.');
     }
 
     const payor = await prisma.payor.findUnique({ where: { id: data.payorId } });
     if (!payor) throw new Error('Payor not found.');
 
-    const deceased = await prisma.deceasedRecord.findUnique({
+    const deceasedInitial = await prisma.deceasedRecord.findUnique({
       where: { id: data.deceasedRecordId },
-      include: {
-        payments: {
-          where: { NOT: { isArchived: true } },
-          orderBy: { createdAt: 'asc' },
-        },
-      },
     });
-    if (!deceased) throw new Error('Deceased record not found.');
+    if (!deceasedInitial) throw new Error('Deceased record not found.');
 
-    const existingOR = await prisma.paymentRecord.findFirst({
-      where: { OR_NO: cleanOR, NOT: { isArchived: true } },
-    });
-    if (existingOR) {
-      throw new Error(`Official Receipt (OR) #${cleanOR} is already recorded in the system.`);
-    }
-
-    const annualRate = deceased.annualRentalRate || DEFAULT_ANNUAL_RENTAL_RATE;
+    const annualRate = deceasedInitial.annualRentalRate || DEFAULT_ANNUAL_RENTAL_RATE;
     const yearStart =
       data.yearCoveredStart && Number.isInteger(data.yearCoveredStart)
         ? data.yearCoveredStart
-        : Math.max(1900, Math.round(data.yearPaid || CURRENT_YEAR));
+        : Math.max(1900, Math.round(data.yearPaid || getCurrentYear()));
     const yearsCount =
       data.yearCoveredEnd && data.yearCoveredEnd >= yearStart
         ? data.yearCoveredEnd - yearStart + 1
         : data.yearsCovered && data.yearsCovered > 0
           ? Math.round(data.yearsCovered)
           : 1;
+    if (yearsCount > 50) {
+      throw new Error('Payment coverage period cannot exceed 50 years in a single transaction.');
+    }
     const yearEnd =
       data.yearCoveredEnd && data.yearCoveredEnd >= yearStart
         ? data.yearCoveredEnd
         : yearStart + yearsCount - 1;
 
-    // Duplicate protection: check current timeline to block paying an already-fully-paid period
-    const preTimeline = buildDeceasedRentalTimeline(deceased, deceased.payments || []);
-    const selectedRangeDue = Array.from({ length: yearsCount }, (_, idx) => yearStart + idx).reduce(
-      (sum, yr) => {
-        const existingRow = preTimeline.timeline.find((r) => r.year === yr);
-        return sum + (existingRow ? existingRow.balance : annualRate);
-      },
-      0
-    );
-
-    if (selectedRangeDue <= 0.005) {
-      const periodText = yearStart === yearEnd ? `Rental Year ${yearStart}` : `Rental Years ${yearStart}–${yearEnd}`;
-      throw new Error(
-        `Duplicate payment prevented: ${periodText} is already fully paid for ${deceased.NAME_OF_DECEASED}.`
-      );
-    }
-
-    const periodBalanceAfter = Math.max(0, Math.round((selectedRangeDue - amount) * 100) / 100);
-    const txStatus = periodBalanceAfter <= 0.005 ? 'PAID' : 'PARTIAL';
-
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    const refNo = `RENT-${dateStr}-${rand}`;
     const paymentDateStr = data.paymentDate || new Date().toISOString().split('T')[0] || '';
     const recordedByName = admin.name || admin.email || 'Administrator';
     const periodLabel = yearStart === yearEnd ? `${yearStart}` : `${yearStart}–${yearEnd}`;
 
     const result = await prisma.$transaction(async (tx) => {
+      const existingOR = await tx.paymentRecord.findFirst({
+        where: { OR_NO: cleanOR, NOT: { isArchived: true } },
+      });
+      if (existingOR) {
+        throw new Error(`Official Receipt (OR) #${cleanOR} is already recorded in the system.`);
+      }
+
+      const deceased = await tx.deceasedRecord.findUnique({
+        where: { id: data.deceasedRecordId },
+        include: {
+          payments: {
+            where: { NOT: { isArchived: true } },
+            orderBy: { createdAt: 'asc' },
+          },
+        },
+      });
+      if (!deceased) throw new Error('Deceased record not found.');
+
+      // Duplicate protection: block if any year in the selected range is already fully paid
+      const preTimeline = buildDeceasedRentalTimeline(deceased, deceased.payments || []);
+      const coveredYears = Array.from({ length: yearsCount }, (_, idx) => yearStart + idx);
+      const alreadyPaidYears = coveredYears.filter((yr) => {
+        const existingRow = preTimeline.timeline.find((r) => r.year === yr);
+        return Boolean(existingRow && existingRow.balance <= 0.005);
+      });
+      if (alreadyPaidYears.length > 0) {
+        const periodText =
+          alreadyPaidYears.length === 1
+            ? `Rental Year ${alreadyPaidYears[0]}`
+            : `Rental Years ${alreadyPaidYears.join(', ')}`;
+        throw new Error(
+          `Duplicate payment prevented: ${periodText} is already fully paid for ${deceased.NAME_OF_DECEASED}.`
+        );
+      }
+
+      const selectedRangeDue = coveredYears.reduce((sum, yr) => {
+        const existingRow = preTimeline.timeline.find((r) => r.year === yr);
+        return sum + (existingRow ? existingRow.balance : annualRate);
+      }, 0);
+
+      if (selectedRangeDue <= 0.005) {
+        const periodText = yearStart === yearEnd ? `Rental Year ${yearStart}` : `Rental Years ${yearStart}–${yearEnd}`;
+        throw new Error(
+          `Duplicate payment prevented: ${periodText} is already fully paid for ${deceased.NAME_OF_DECEASED}.`
+        );
+      }
+
+      const periodBalanceAfter = Math.max(0, Math.round((selectedRangeDue - amount) * 100) / 100);
+      const txStatus = periodBalanceAfter <= 0.005 ? 'PAID' : 'PARTIAL';
+      const refNo = await generateRentalRefNo(tx);
+
       const payment = await tx.paymentRecord.create({
         data: {
           REF_NO: refNo,
@@ -583,16 +620,17 @@ export async function recordPayorRentalPayment(data: {
       const s = postTimeline.summary;
       const dbStatus =
         s.overallStatus === 'Paid' ? 'PAID' : s.overallStatus === 'Partially Paid' ? 'PARTIAL' : 'UNPAID';
+      const latestDate = getLatestGenuinePaymentDate(postTimeline.paymentHistory) ?? new Date(paymentDateStr);
 
       const updatedDeceased = await tx.deceasedRecord.update({
         where: { id: deceased.id },
         data: {
-          TOTAL_DUE: s.totalRentalFees,
+          TOTAL_DUE: s.totalFeesDueToDate,
           PAID: s.totalAmountPaid,
           BALANCE: s.totalOutstandingBalance,
           STATUS: dbStatus,
-          lastPaymentYear: s.lastFullyPaidYear ?? deceased.lastPaymentYear,
-          lastPaymentDate: new Date(paymentDateStr),
+          lastPaymentYear: s.lastFullyPaidYear ?? null,
+          lastPaymentDate: latestDate,
         },
       });
 
@@ -605,7 +643,7 @@ export async function recordPayorRentalPayment(data: {
         const { buildPaymentConfirmationSms } = await import('../../lib/sms-utils');
         const smsMsg = buildPaymentConfirmationSms({
           payorName: payor.name,
-          deceasedName: deceased.NAME_OF_DECEASED,
+          deceasedName: deceasedInitial.NAME_OF_DECEASED,
           amountPaid: amount,
           paymentDate: paymentDateStr,
           remainingBalance: result.remainingBalance,
@@ -617,7 +655,7 @@ export async function recordPayorRentalPayment(data: {
           message: smsMsg,
           type: 'PAYMENT_RECEIVED',
           sentBy: recordedByName,
-          deceasedRecordId: deceased.id,
+          deceasedRecordId: deceasedInitial.id,
           payorId: payor.id,
           paymentRecordId: result.payment.id,
         });
@@ -626,9 +664,11 @@ export async function recordPayorRentalPayment(data: {
       }
     }
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
 
     return { success: true, record: result.payment };
@@ -650,13 +690,16 @@ export async function allocatePaymentToYears(
   try {
     await requireAdmin();
 
-    if (!Number.isInteger(yearCoveredStart) || yearCoveredStart < 1900 || yearCoveredStart > CURRENT_YEAR + 15) {
+    if (!Number.isInteger(yearCoveredStart) || yearCoveredStart < 1900 || yearCoveredStart > getCurrentYear() + 15) {
       throw new Error('Please enter a valid starting rental year.');
     }
     const cleanEnd =
       Number.isInteger(yearCoveredEnd) && yearCoveredEnd >= yearCoveredStart
         ? yearCoveredEnd
         : yearCoveredStart;
+    if (cleanEnd - yearCoveredStart + 1 > 50) {
+      throw new Error('Payment coverage period cannot exceed 50 years.');
+    }
 
     const existing = await prisma.paymentRecord.findUnique({ where: { id: paymentId } });
     if (!existing) throw new Error('Payment transaction not found.');
@@ -688,19 +731,21 @@ export async function allocatePaymentToYears(
           await tx.deceasedRecord.update({
             where: { id: deceased.id },
             data: {
-              TOTAL_DUE: s.totalRentalFees,
+              TOTAL_DUE: s.totalFeesDueToDate,
               PAID: s.totalAmountPaid,
               BALANCE: s.totalOutstandingBalance,
               STATUS: dbStatus,
-              lastPaymentYear: s.lastFullyPaidYear ?? deceased.lastPaymentYear,
+              lastPaymentYear: s.lastFullyPaidYear ?? null,
             },
           });
         }
       }
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
@@ -741,16 +786,18 @@ export async function setDeceasedRentalStartDate(deceasedRecordId: string, buria
       data: {
         burialDate: parsed,
         YEAR: deceased.YEAR || parsed.getUTCFullYear(),
-        TOTAL_DUE: s.totalRentalFees,
+        TOTAL_DUE: s.totalFeesDueToDate,
         PAID: s.totalAmountPaid,
         BALANCE: s.totalOutstandingBalance,
         STATUS: dbStatus,
-        lastPaymentYear: s.lastFullyPaidYear ?? deceased.lastPaymentYear,
+        lastPaymentYear: s.lastFullyPaidYear ?? null,
       },
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
@@ -851,9 +898,10 @@ export async function updatePayor(
       return p;
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true, payor: updated };
   } catch (error: any) {
@@ -943,8 +991,11 @@ export async function updateDeceasedGraveAndRelationship(
       return dec;
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/dashboard');
+    revalidatePath('/admin/sms');
     return { success: true, record: updated };
   } catch (error: any) {
     console.error('Error updating grave and relationship:', error);
@@ -987,9 +1038,11 @@ export async function createPayor(data: {
       },
     });
 
-    revalidatePath('/admin/cemetery-overview');
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/sms');
     return { success: true, payor };
   } catch (error: any) {
     console.error('Error creating payor:', error);
@@ -1012,7 +1065,7 @@ export async function deletePayor(payorId: string) {
     await prisma.$transaction(async (tx) => {
       await tx.deceasedRecord.updateMany({
         where: { payorId },
-        data: { payorId: null, PAYORS_NAME: 'Unassigned', needsReview: true },
+        data: { payorId: null, PAYORS_NAME: 'Unassigned', needsReview: true, dataVerified: false },
       });
       await tx.paymentRecord.updateMany({
         where: { payorId },
@@ -1021,9 +1074,11 @@ export async function deletePayor(payorId: string) {
       await tx.payor.delete({ where: { id: payorId } });
     });
 
-    revalidatePath('/admin/cemetery-overview');
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
     console.error('Error deleting payor:', error);
@@ -1114,9 +1169,10 @@ export async function linkExistingDeceasedToPayor(data: {
       });
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
@@ -1209,9 +1265,11 @@ export async function unlinkDeceasedFromPayor(deceasedRecordId: string) {
       },
     });
 
+    invalidateServerCache('payors', 'deceased', 'payments', 'overview', 'sms', 'notifications');
     revalidatePath('/admin/deceased-information');
     revalidatePath('/admin/payment-records');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
+    revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
     console.error('Error unlinking deceased from payor:', error);

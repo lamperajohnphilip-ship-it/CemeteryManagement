@@ -270,7 +270,9 @@ export function evaluateDeceasedDataQuality(record: {
   const flags: string[] = [];
 
   const name = (record.NAME_OF_DECEASED || '').trim();
-  if (!name || name.length < 4) {
+  if (!name) {
+    flags.push('Missing Deceased Full Name');
+  } else if (name.length < 4) {
     flags.push('Incomplete Deceased Full Name');
   }
 
@@ -336,7 +338,7 @@ export function evaluateDeceasedDataQuality(record: {
   // Keep any explicit historical import/audit warning notes if not already resolved
   if (Array.isArray(record.existingFlags)) {
     for (const f of record.existingFlags) {
-      if (f.startsWith('Legacy:') && !flags.includes(f)) {
+      if ((f.startsWith('Legacy:') || f.startsWith('Import:')) && !flags.includes(f)) {
         flags.push(f);
       }
     }

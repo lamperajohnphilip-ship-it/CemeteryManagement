@@ -14,6 +14,8 @@ import {
   sendInquirySms,
   retryInquiryApprovalSms,
   refreshInquirySmsStatuses,
+  deleteInquiry,
+  deleteAllInquiries,
 } from '../../../actions/inquiry';
 import { getDeceasedOptionsForSelect } from '../../../actions/deceased';
 import {
@@ -29,6 +31,7 @@ import {
   isValidPhilippineNumber,
   normalizePhilippineNumber,
 } from '../../../../lib/sms-utils';
+import { isSafeDeathCertificateUrl } from '../../../../lib/death-cert-url';
 
 interface InquiryEmailItem {
   id: string;
@@ -204,6 +207,13 @@ export default function InquiriesPage() {
     id: null,
     reason: '',
   });
+  const [deleteModal, setDeleteModal] = useState<{ open: boolean; id: number | null }>({
+    open: false,
+    id: null,
+  });
+  const [deleteAllModalOpen, setDeleteAllModalOpen] = useState(false);
+  const [deleteCategory, setDeleteCategory] = useState<string>('ALL');
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [statusModal, setStatusModal] = useState<{ open: boolean; id: number | null; selected: string }>({
     open: false,
     id: null,
@@ -432,19 +442,6 @@ export default function InquiriesPage() {
     setTypeFilter('all');
     setDocFilter('all');
   };
-
-  // Counts
-  const counts = useMemo(
-    () => ({
-      all: inquiries.length,
-      pending: inquiries.filter((i) => i.status === 'pending').length,
-      approved: inquiries.filter((i) => i.status === 'approved').length,
-      completed: inquiries.filter((i) => i.status === 'completed').length,
-      rejected: inquiries.filter((i) => i.status === 'rejected').length,
-      pendingDocs: inquiries.filter((i) => i.documentStatus === 'Pending Verification').length,
-    }),
-    [inquiries]
-  );
 
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filteredInquiries.length / rowsPerPage));
@@ -771,8 +768,58 @@ export default function InquiriesPage() {
     }
   };
 
+  const handleDeleteConfirm = async () => {
+    if (!deleteModal.id || processingId !== null) return;
+    const target = inquiries.find((i) => i.id === deleteModal.id);
+    if (!target) {
+      setDeleteModal({ open: false, id: null });
+      return;
+    }
+    setProcessingId(deleteModal.id);
+    try {
+      const res: any = await deleteInquiry(deleteModal.id);
+      if (res.success) {
+        setDeleteModal({ open: false, id: null });
+        if (viewModalId === target.id) {
+          setViewModalId(null);
+        }
+        invalidateAdminClientCache('inquiries');
+        await loadInquiries(true);
+        showToast(res.message || `Inquiry ${target.ref} deleted.`, 'success');
+      } else {
+        showToast(res.message || 'Failed to delete inquiry.', 'warning');
+      }
+    } catch (e: any) {
+      showToast(e?.message || 'Error deleting inquiry.', 'warning');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleDeleteAllConfirm = async () => {
+    if (isDeletingAll || processingId !== null) return;
+    setIsDeletingAll(true);
+    try {
+      const res: any = await deleteAllInquiries(deleteCategory);
+      if (res.success) {
+        setDeleteAllModalOpen(false);
+        setDeleteCategory('ALL');
+        setViewModalId(null);
+        invalidateAdminClientCache('inquiries');
+        await loadInquiries(true);
+        showToast(res.message || 'Selected inquiries have been deleted.', 'success');
+      } else {
+        showToast(res.message || 'Failed to delete inquiries.', 'warning');
+      }
+    } catch (e: any) {
+      showToast(e?.message || 'Error deleting inquiries.', 'warning');
+    } finally {
+      setIsDeletingAll(false);
+    }
+  };
+
   const handleRejectConfirm = async () => {
-    if (!rejectModal.id) return;
+    if (!rejectModal.id || processingId !== null) return;
     const target = inquiries.find((i) => i.id === rejectModal.id);
     if (!target) return;
     setProcessingId(rejectModal.id);
@@ -805,8 +852,7 @@ export default function InquiriesPage() {
         showToast(
           parts.join(' '),
           hasFailure ? 'warning' : 'success',
-          !res.emailSent && target.email ? { id: target.id, type: 'rejection' } : undefined,
-          target.phone && !res.smsSent ? target.id : undefined
+          !res.emailSent && target.email ? { id: target.id, type: 'rejection' } : undefined
         );
       } else {
         showToast(res.message || 'Failed to reject inquiry.', 'warning');
@@ -819,6 +865,7 @@ export default function InquiriesPage() {
   };
 
   const handleMarkCompleted = async (id: number) => {
+    if (processingId !== null) return;
     const target = inquiries.find((i) => i.id === id);
     if (!target) return;
     setProcessingId(id);
@@ -838,7 +885,7 @@ export default function InquiriesPage() {
   };
 
   const handleStatusModalSave = async () => {
-    if (!statusModal.id) return;
+    if (!statusModal.id || processingId !== null) return;
     const target = inquiries.find((i) => i.id === statusModal.id);
     if (!target) return;
     setProcessingId(statusModal.id);
@@ -853,7 +900,7 @@ export default function InquiriesPage() {
           res.message || `Status updated to ${getStatusLabel(statusModal.selected)}.`,
           smsFailed || emailFailed ? 'warning' : 'success',
           undefined,
-          smsFailed ? target.id : undefined
+          smsFailed && statusModal.selected === 'approved' ? target.id : undefined
         );
       } else {
         showToast(res.message || 'Failed to update status.', 'warning');
@@ -1078,6 +1125,25 @@ export default function InquiriesPage() {
     () => (rejectModal.id !== null ? inquiries.find((i) => i.id === rejectModal.id) || null : null),
     [rejectModal.id, inquiries]
   );
+
+  const deleteApp = useMemo(
+    () => (deleteModal.id !== null ? inquiries.find((i) => i.id === deleteModal.id) || null : null),
+    [deleteModal.id, inquiries]
+  );
+  const deleteCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of inquiries) {
+      const key = (item.reason || '').trim().toLowerCase();
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [inquiries]);
+
+  const deleteTargetCount = useMemo(() => {
+    if (deleteCategory === 'ALL') return inquiries.length;
+    return deleteCategoryCounts[deleteCategory.trim().toLowerCase()] || 0;
+  }, [deleteCategory, deleteCategoryCounts, inquiries.length]);
+
   const statusApp = useMemo(
     () => (statusModal.id !== null ? inquiries.find((i) => i.id === statusModal.id) || null : null),
     [statusModal.id, inquiries]
@@ -1101,30 +1167,18 @@ export default function InquiriesPage() {
       <div className={styles.headerRow}>
         <div className={styles.titleBlock}>
           <h3>Inquiry Management</h3>
-          <p>
-            Review inquiries, verify Death Certificate requirements, and manage status updates with
-            automated email &amp; SMS notifications
-          </p>
         </div>
         <div className={styles.headerActions}>
           <button
             type="button"
-            className={styles.btnGhost}
+            className={styles.btnDanger}
+            disabled={inquiries.length === 0 || isDeletingAll || processingId !== null}
             onClick={() => {
-              setEmailLogsModal(true);
-              loadEmailLogs();
+              setDeleteCategory('ALL');
+              setDeleteAllModalOpen(true);
             }}
           >
-            Email Logs
-          </button>
-          <button type="button" className={styles.btnGhost} onClick={exportCSV}>
-            Export CSV
-          </button>
-          <button type="button" className={styles.btnOutline} onClick={() => loadInquiries(true)}>
-            Refresh
-          </button>
-          <button type="button" className={styles.btnGold} onClick={openNewInquiryModal}>
-            + Log New Inquiry
+            Delete All
           </button>
         </div>
       </div>
@@ -1180,55 +1234,6 @@ export default function InquiriesPage() {
           </div>
         </div>
       )}
-
-      {/* 5 Summary KPI Cards */}
-      <div className={styles.kpiGrid}>
-        <button
-          type="button"
-          className={`${styles.kpiCard} ${styles.kpiGold} ${statusFilter === 'all' ? styles.kpiCardActive : ''}`}
-          onClick={() => setStatusFilter('all')}
-        >
-          <div className={styles.kpiLabel}>Total Inquiries</div>
-          <div className={styles.kpiValue}>{counts.all}</div>
-          <div className={styles.kpiSub}>{counts.pendingDocs} docs pending verification</div>
-        </button>
-        <button
-          type="button"
-          className={`${styles.kpiCard} ${styles.kpiAmber} ${statusFilter === 'pending' ? styles.kpiCardActive : ''}`}
-          onClick={() => setStatusFilter('pending')}
-        >
-          <div className={styles.kpiLabel}>Pending</div>
-          <div className={styles.kpiValue}>{counts.pending}</div>
-          <div className={styles.kpiSub}>Awaiting admin review</div>
-        </button>
-        <button
-          type="button"
-          className={`${styles.kpiCard} ${styles.kpiGreen} ${statusFilter === 'approved' ? styles.kpiCardActive : ''}`}
-          onClick={() => setStatusFilter('approved')}
-        >
-          <div className={styles.kpiLabel}>Approved</div>
-          <div className={styles.kpiValue}>{counts.approved}</div>
-          <div className={styles.kpiSub}>Accepted &amp; notified</div>
-        </button>
-        <button
-          type="button"
-          className={`${styles.kpiCard} ${styles.kpiBlue} ${statusFilter === 'completed' ? styles.kpiCardActive : ''}`}
-          onClick={() => setStatusFilter('completed')}
-        >
-          <div className={styles.kpiLabel}>Completed</div>
-          <div className={styles.kpiValue}>{counts.completed}</div>
-          <div className={styles.kpiSub}>Fulfilled requests</div>
-        </button>
-        <button
-          type="button"
-          className={`${styles.kpiCard} ${styles.kpiRed} ${statusFilter === 'rejected' ? styles.kpiCardActive : ''}`}
-          onClick={() => setStatusFilter('rejected')}
-        >
-          <div className={styles.kpiLabel}>Rejected</div>
-          <div className={styles.kpiValue}>{counts.rejected}</div>
-          <div className={styles.kpiSub}>Declined submissions</div>
-        </button>
-      </div>
 
       {/* Unified Search & Filter Toolbar */}
       <div className={styles.toolbarCard}>
@@ -1316,30 +1321,6 @@ export default function InquiriesPage() {
             </button>
           )}
         </div>
-
-        <div className={styles.toolbarBottom}>
-          <div className={styles.pillGroup}>
-            {[
-              { key: 'all', label: 'All', count: counts.all },
-              { key: 'pending', label: 'Pending', count: counts.pending },
-              { key: 'approved', label: 'Approved', count: counts.approved },
-              { key: 'completed', label: 'Completed', count: counts.completed },
-              { key: 'rejected', label: 'Rejected', count: counts.rejected },
-            ].map((pill) => (
-              <button
-                key={pill.key}
-                type="button"
-                className={`${styles.filterPill} ${statusFilter === pill.key ? styles.filterPillActive : ''}`}
-                onClick={() => setStatusFilter(pill.key as any)}
-              >
-                {pill.label} <span className={styles.pillCount}>({pill.count})</span>
-              </button>
-            ))}
-          </div>
-          <span className={styles.mutedText}>
-            Showing {showingStart}–{showingEnd} of {filteredInquiries.length} inquiries
-          </span>
-        </div>
       </div>
 
       {/* Main 9-Column Inquiry Table */}
@@ -1347,10 +1328,6 @@ export default function InquiriesPage() {
         <div className={styles.panelHead}>
           <div className={styles.panelHeadTitle}>
             <h4>Inquiry Submissions</h4>
-            <p>
-              Inquiry Status and Death Certificate Verification are tracked independently · Click
-              any row to view details &amp; verify documents
-            </p>
           </div>
         </div>
 
@@ -1427,7 +1404,7 @@ export default function InquiriesPage() {
                         className={`${styles.td} ${styles.colCert}`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {app.deathCertificateUrl ? (
+                        {isSafeDeathCertificateUrl(app.deathCertificateUrl) ? (
                           <div className={styles.certCell}>
                             {imgDoc ? (
                               <button
@@ -1578,6 +1555,16 @@ export default function InquiriesPage() {
                               Status
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            className={`${styles.rowBtn} ${styles.rowBtnReject}`}
+                            disabled={isBusy}
+                            onClick={() => setDeleteModal({ open: true, id: app.id })}
+                            title="Delete inquiry record"
+                          >
+                            Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1634,16 +1621,36 @@ export default function InquiriesPage() {
                 >
                   ‹
                 </button>
-                {Array.from({ length: Math.min(totalPages, 7) }).map((_, i) => (
-                  <button
-                    key={i + 1}
-                    type="button"
-                    className={`${styles.pageBtn} ${safePage === i + 1 ? styles.pageBtnActive : ''}`}
-                    onClick={() => setCurrentPage(i + 1)}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
+                {(() => {
+                  const items: Array<number | 'ellipsis'> = [];
+                  if (totalPages <= 7) {
+                    for (let p = 1; p <= totalPages; p++) items.push(p);
+                  } else {
+                    items.push(1);
+                    const start = Math.max(2, safePage - 1);
+                    const end = Math.min(totalPages - 1, safePage + 1);
+                    if (start > 2) items.push('ellipsis');
+                    for (let p = start; p <= end; p++) items.push(p);
+                    if (end < totalPages - 1) items.push('ellipsis');
+                    items.push(totalPages);
+                  }
+                  return items.map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span key={`el-${idx}`} className={styles.pageBtn} aria-hidden="true" style={{ pointerEvents: 'none', opacity: 0.6 }}>
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        className={`${styles.pageBtn} ${safePage === item ? styles.pageBtnActive : ''}`}
+                        onClick={() => setCurrentPage(item)}
+                      >
+                        {item}
+                      </button>
+                    )
+                  );
+                })()}
                 <button
                   type="button"
                   className={styles.pageBtn}
@@ -1873,24 +1880,32 @@ export default function InquiriesPage() {
                             Expand Image
                           </button>
                         )}
-                        <a
-                          href={viewApp.deathCertificateUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`${styles.btnGhost} ${styles.btnCompact}`}
-                        >
-                          Open Tab ↗
-                        </a>
-                        <a
-                          href={viewApp.deathCertificateUrl}
-                          download={viewApp.deathCertificateFileName || 'Death_Certificate'}
-                          className={`${styles.btnOutline} ${styles.btnCompact}`}
-                        >
-                          Download
-                        </a>
+                        {isSafeDeathCertificateUrl(viewApp.deathCertificateUrl) ? (
+                          <>
+                            <a
+                              href={viewApp.deathCertificateUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`${styles.btnGhost} ${styles.btnCompact}`}
+                            >
+                              Open Tab ↗
+                            </a>
+                            <a
+                              href={viewApp.deathCertificateUrl}
+                              download={viewApp.deathCertificateFileName || 'Death_Certificate'}
+                              className={`${styles.btnOutline} ${styles.btnCompact}`}
+                            >
+                              Download
+                            </a>
+                          </>
+                        ) : null}
                       </div>
                     </div>
-                    {isImageDoc(viewApp.deathCertificateUrl, viewApp.deathCertificateMime) ? (
+                    {!isSafeDeathCertificateUrl(viewApp.deathCertificateUrl) ? (
+                      <div className={styles.missingNoticeBox}>
+                        Attachment URL failed security validation and was blocked from rendering.
+                      </div>
+                    ) : isImageDoc(viewApp.deathCertificateUrl, viewApp.deathCertificateMime) ? (
                       <div
                         className={styles.docPreviewWrap}
                         onClick={() =>
@@ -2174,6 +2189,17 @@ export default function InquiriesPage() {
                       Resend Email
                     </button>
                   )}
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  disabled={processingId !== null}
+                  onClick={() => {
+                    setViewModalId(null);
+                    setDeleteModal({ open: true, id: viewApp.id });
+                  }}
+                >
+                  Delete
+                </button>
                 {viewApp.status === 'approved' &&
                   !viewApp.smsNotifications.some(
                     (s) =>
@@ -2440,6 +2466,27 @@ export default function InquiriesPage() {
                       onChange={(e) => setNewForm((p) => ({ ...p, burialDate: e.target.value }))}
                     />
                   </div>
+                  <div className={styles.formGroup}>
+                    <label className={styles.fieldLabel} htmlFor="new-inq-time">
+                      Preferred Time Slot (Optional)
+                    </label>
+                    <select
+                      id="new-inq-time"
+                      className={styles.formControl}
+                      value={newForm.preferredTime}
+                      onChange={(e) => setNewForm((p) => ({ ...p, preferredTime: e.target.value }))}
+                    >
+                      <option value="">— No specific slot —</option>
+                      <option value="8:00 AM – 9:00 AM">8:00 AM – 9:00 AM</option>
+                      <option value="9:00 AM – 10:00 AM">9:00 AM – 10:00 AM</option>
+                      <option value="10:00 AM – 11:00 AM">10:00 AM – 11:00 AM</option>
+                      <option value="11:00 AM – 12:00 PM">11:00 AM – 12:00 PM</option>
+                      <option value="1:00 PM – 2:00 PM">1:00 PM – 2:00 PM</option>
+                      <option value="2:00 PM – 3:00 PM">2:00 PM – 3:00 PM</option>
+                      <option value="3:00 PM – 4:00 PM">3:00 PM – 4:00 PM</option>
+                      <option value="4:00 PM – 5:00 PM">4:00 PM – 5:00 PM</option>
+                    </select>
+                  </div>
                 </div>
                 <div className={styles.formGroup}>
                   <label className={styles.fieldLabel} htmlFor="new-inq-notes">
@@ -2609,11 +2656,21 @@ export default function InquiriesPage() {
               </button>
             </div>
             <div className={styles.modalBody}>
-              {rejectApp.email && (
+              {(rejectApp.email || rejectApp.phone) && (
                 <div className={styles.missingNoticeBox}>
-                  A rejection notification will be sent automatically to{' '}
-                  <strong>{rejectApp.email}</strong>
-                  {rejectApp.phone ? ` and via SMS to ${rejectApp.phone}` : ''}.
+                  A rejection notification will be sent automatically
+                  {rejectApp.email ? (
+                    <>
+                      {' '}to <strong>{rejectApp.email}</strong>
+                    </>
+                  ) : null}
+                  {rejectApp.phone ? (
+                    <>
+                      {rejectApp.email ? ' and via SMS to ' : ' via SMS to '}
+                      <strong>{rejectApp.phone}</strong>
+                    </>
+                  ) : null}
+                  .
                 </div>
               )}
               <div className={styles.formGroup}>
@@ -2647,6 +2704,191 @@ export default function InquiriesPage() {
                   onClick={handleRejectConfirm}
                 >
                   {processingId !== null ? 'Rejecting…' : 'Confirm Reject'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================
+          DELETE INQUIRY CONFIRMATION MODAL
+         ================================================================ */}
+      {deleteModal.open && deleteApp && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && processingId === null) {
+              setDeleteModal({ open: false, id: null });
+            }
+          }}
+        >
+          <div className={styles.modalContent} style={{ maxWidth: 460 }}>
+            <div className={styles.modalHeader}>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Delete Inquiry</h3>
+                <div className={styles.modalHeaderMeta}>
+                  <span>{deleteApp.fullName}</span>
+                  <span className={styles.metaDot}>•</span>
+                  <span className={styles.refCode}>{deleteApp.ref}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={processingId !== null}
+                onClick={() => setDeleteModal({ open: false, id: null })}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <div className={styles.modalBody}>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.6, color: 'var(--text-secondary)' }}>
+                Are you sure you want to permanently delete inquiry{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>{deleteApp.ref}</strong> submitted by{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>{deleteApp.fullName}</strong>? This action cannot be undone.
+              </p>
+            </div>
+            <div className={styles.modalFooter}>
+              <div className={styles.modalFooterRight}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  disabled={processingId !== null}
+                  onClick={() => setDeleteModal({ open: false, id: null })}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  disabled={processingId !== null}
+                  onClick={handleDeleteConfirm}
+                >
+                  {processingId !== null ? 'Deleting…' : 'Confirm Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================
+          DELETE ALL / BY CATEGORY INQUIRIES CONFIRMATION MODAL
+         ================================================================ */}
+      {deleteAllModalOpen && (
+        <div
+          className={styles.modalOverlay}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDeletingAll) {
+              setDeleteAllModalOpen(false);
+            }
+          }}
+        >
+          <div className={styles.modalContent} style={{ maxWidth: 480 }}>
+            <div className={styles.modalHeader}>
+              <div className={styles.modalHeaderTitle}>
+                <h3>Delete Inquiries</h3>
+                <div className={styles.modalHeaderMeta}>
+                  <span>
+                    {deleteTargetCount} matching record{deleteTargetCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalClose}
+                disabled={isDeletingAll}
+                onClick={() => setDeleteAllModalOpen(false)}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+            <div className={styles.modalBody}>
+              <div style={{ marginBottom: 16 }}>
+                <label
+                  htmlFor="delete-category-select"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: 'var(--text-secondary)',
+                    marginBottom: 8,
+                  }}
+                >
+                  Select Category to Delete
+                </label>
+                <select
+                  id="delete-category-select"
+                  className={styles.filterSelect}
+                  style={{ width: '100%' }}
+                  value={deleteCategory}
+                  disabled={isDeletingAll}
+                  onChange={(e) => setDeleteCategory(e.target.value)}
+                >
+                  <option value="ALL">
+                    All Categories ({inquiries.length} record{inquiries.length === 1 ? '' : 's'})
+                  </option>
+                  {inquiryTypeOptions.map((cat) => {
+                    const count = deleteCategoryCounts[cat.trim().toLowerCase()] || 0;
+                    return (
+                      <option key={cat} value={cat}>
+                        {cat} ({count} record{count === 1 ? '' : 's'})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.6, color: 'var(--text-secondary)' }}>
+                {deleteTargetCount === 0 ? (
+                  <>
+                    There are currently no inquiries under{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>{deleteCategory}</strong>.
+                  </>
+                ) : deleteCategory === 'ALL' ? (
+                  <>
+                    Are you sure you want to permanently delete{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      all {deleteTargetCount} inquiry record{deleteTargetCount === 1 ? '' : 's'}
+                    </strong>
+                    ? This will clear the entire Inquiries list and cannot be undone.
+                  </>
+                ) : (
+                  <>
+                    Are you sure you want to permanently delete all{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {deleteTargetCount} {deleteCategory}
+                    </strong>{' '}
+                    inquiry record{deleteTargetCount === 1 ? '' : 's'}? Inquiries in other categories will remain untouched.
+                  </>
+                )}
+              </p>
+            </div>
+            <div className={styles.modalFooter}>
+              <div className={styles.modalFooterRight}>
+                <button
+                  type="button"
+                  className={styles.btnOutline}
+                  disabled={isDeletingAll}
+                  onClick={() => setDeleteAllModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  disabled={isDeletingAll || deleteTargetCount === 0}
+                  onClick={handleDeleteAllConfirm}
+                >
+                  {isDeletingAll
+                    ? 'Deleting…'
+                    : deleteCategory === 'ALL'
+                      ? `Confirm Delete All (${deleteTargetCount})`
+                      : `Delete ${deleteCategory} (${deleteTargetCount})`}
                 </button>
               </div>
             </div>

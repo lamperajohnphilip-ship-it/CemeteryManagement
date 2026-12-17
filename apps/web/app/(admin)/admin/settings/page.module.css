@@ -142,7 +142,10 @@
 }
 
 .toastIcon {
-  font-size: 1.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
   flex-shrink: 0;
 }
 
@@ -235,12 +238,20 @@
 }
 
 .tabIcon {
-  font-size: 1.15rem;
-  width: 22px;
-  display: flex;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: currentColor;
+  opacity: 0.78;
   flex-shrink: 0;
+  transition: opacity 0.2s ease;
+}
+
+.tabButton:hover .tabIcon,
+.tabButtonActive .tabIcon {
+  opacity: 1;
 }
 
 .tabText {
@@ -1480,10 +1491,18 @@
 }
 
 .exportCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 0.94rem;
   font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 4px 0;
+  margin: 0 0 6px 0;
+}
+
+.exportCardTitle svg {
+  color: var(--text-secondary);
+  flex-shrink: 0;
 }
 
 .exportCardDesc {
@@ -1533,4 +1552,271 @@
   margin-top: 22px;
   padding-top: 22px;
   border-top: 1px solid var(--border-color);
+}
+
+/* Verified Gmail & Password Recovery Section */
+.gmailSectionHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.gmailHeaderTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 4px 0;
+}
+
+.gmailHeaderTitle svg {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.gmailHeaderSub {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.45;
+}
+
+.gmailActionsRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.gmailOtpBox {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--status-ok-border);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gmailOtpHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+}
+
+.gmailOtpRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gmailOtpInput {
+  flex: 1;
+  min-width: 180px;
+  max-width: 240px;
+  background: var(--bg-surface);
+  border: 1px solid var(--admin-input-border, var(--border-strong));
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-family: 'DM Mono', ui-monospace, monospace;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-align: center;
+  color: var(--admin-text-main, #112A1E);
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.gmailOtpInput:focus {
+  border-color: var(--primary-secondary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+
+@media (max-width: 640px) {
+  .gmailOtpRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gmailOtpInput {
+    max-width: 100%;
+  }
+}
+
+/* Gmail API OAuth2 Connection Bar */
+.gmailApiCard {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gmailApiRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.gmailApiMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+  flex: 1;
+}
+
+.gmailApiTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gmailApiSub {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.gmailApiBtns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gmailApiSetupBox {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.gmailApiCodeLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  font-family: 'DM Mono', ui-monospace, monospace;
+  font-size: 0.74rem;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+/* Recovery Email Summary & 2-Phase Change Panel */
+.recoverySummaryGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  margin-bottom: 14px;
+}
+
+@media (max-width: 720px) {
+  .recoverySummaryGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.recoverySummaryItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.recoverySummaryLabel {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.recoverySummaryValue {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.recoveryChangePanel {
+  margin-top: 14px;
+  padding: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--status-ok-border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.recoveryPhaseBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.recoveryPhaseBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.recoveryPhaseActive {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.recoveryPhaseDone {
+  border-color: var(--status-ok-border);
+  background: var(--status-ok-bg);
+  color: var(--status-ok-text);
 }

@@ -4,12 +4,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import styles from './page.module.css';
 import {
-  CalendarCheckIcon,
-  CheckCircleIcon,
-  CoinStackIcon,
-  ReceiptIcon,
-} from '../../../../components/AdminIcons';
-import {
   getPaymentRecords,
   addPaymentRecord,
   updatePaymentRecord,
@@ -22,6 +16,12 @@ import {
   invalidateAdminClientCache,
 } from '../../../../lib/admin-client-cache';
 import { useDebouncedValue } from '../../../../lib/use-debounced-value';
+import {
+  ReceiptIcon,
+  CoinStackIcon,
+  CalendarCheckIcon,
+  CheckCircleIcon,
+} from '../../../../components/AdminIcons';
 
 interface ActualPaymentTransaction {
   id: string;
@@ -103,7 +103,8 @@ function extractRecordedBy(reviewNotes?: string | null, remarks?: string | null)
 }
 
 function csvEscape(v: string | number | null | undefined): string {
-  const s = v === null || v === undefined ? '' : String(v);
+  const raw = v === null || v === undefined ? '' : String(v);
+  const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (s.includes(',') || s.includes('"') || s.includes('\n')) {
     return `"${s.replace(/"/g, '""')}"`;
   }
@@ -231,6 +232,10 @@ export default function AdminPaymentRecordsPage() {
 
     if (force) {
       invalidateAdminClientCache('payments:list', 'overview:*', 'deceased:list', 'sms:*');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('eternalrest:deceased-updated'));
+        window.dispatchEvent(new CustomEvent('eternalrest:notifications-refresh'));
+      }
     }
 
     try {
@@ -311,6 +316,12 @@ export default function AdminPaymentRecordsPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('search');
+      if (q && q.trim()) {
+        setSearchQuery(q.trim());
+      }
+    }
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -340,26 +351,28 @@ export default function AdminPaymentRecordsPage() {
     );
   }, [deceasedRecords]);
 
-  // KPI Summary strictly from actual payment transactions
+  // Dynamic KPI Summary strictly from actual recorded payment transactions
   const summaryStats = useMemo(() => {
     const totalCount = transactions.length;
     const totalCollected = transactions.reduce((sum, tx) => sum + tx.amountPaid, 0);
     const thisYearTxs = transactions.filter((tx) => {
-      const payYr = tx.datePaid ? Number(tx.datePaid.slice(0, 4)) : null;
-      return payYr === currentYear;
+      const dateYear = tx.datePaid ? Number(tx.datePaid.slice(0, 4)) : NaN;
+      return dateYear === currentYear;
     });
     const collectedThisYear = thisYearTxs.reduce((sum, tx) => sum + tx.amountPaid, 0);
-    const sortedByDate = [...transactions].sort((a, b) => {
-      const cmp = (b.datePaid || '').localeCompare(a.datePaid || '');
-      if (cmp !== 0) return cmp;
-      return (b.createdAt || '').localeCompare(a.createdAt || '');
-    });
-    const latestTx = sortedByDate[0] || null;
+    const latestTx =
+      transactions.length > 0
+        ? transactions.reduce((latest, tx) => {
+            const latestKey = `${latest.datePaid || ''}|${latest.createdAt || ''}`;
+            const curKey = `${tx.datePaid || ''}|${tx.createdAt || ''}`;
+            return curKey > latestKey ? tx : latest;
+          })
+        : null;
     return {
       totalCount,
       totalCollected,
-      collectedThisYear,
       thisYearCount: thisYearTxs.length,
+      collectedThisYear,
       latestTx,
     };
   }, [transactions, currentYear]);
@@ -487,7 +500,7 @@ export default function AdminPaymentRecordsPage() {
     setManualErrors({});
     setLastRecordedTxId(null);
     setShowManualModal(true);
-    loadManualModalOptions();
+    loadManualModalOptions(true);
   };
 
   const handleSaveManualPayment = async () => {
@@ -600,7 +613,6 @@ export default function AdminPaymentRecordsPage() {
     try {
       const res = await updatePaymentRecord(editTx.id, {
         PAID: amt,
-        TOTAL_DUE: amt,
         DATE_PAID: editDate || editTx.datePaid,
         METHOD: editMethod,
         OR_NO: editOrNo.trim(),
@@ -713,9 +725,6 @@ export default function AdminPaymentRecordsPage() {
       <div className={styles.headerBar}>
         <div className={styles.headerTitle}>
           <h2>Payment Records</h2>
-          <p>
-            Official transaction history of recorded payments and connected manual payment entry
-          </p>
         </div>
         <div className={styles.headerActions}>
           <button type="button" className={styles.btnGold} onClick={openManualPaymentModal}>
@@ -740,8 +749,9 @@ export default function AdminPaymentRecordsPage() {
         <div className={styles.kpiCard}>
           <div className={styles.kpiTop}>
             <span className={styles.kpiLabel}>Total Transactions</span>
-            <span className={styles.kpiIcon}>🧾</span>
-            <span className={styles.kpiIcon}><ReceiptIcon size={17} /></span>
+            <span className={styles.kpiIcon}>
+              <ReceiptIcon size={17} />
+            </span>
           </div>
           <div className={styles.kpiVal}>
             {loading ? '…' : summaryStats.totalCount.toLocaleString()}
@@ -752,8 +762,9 @@ export default function AdminPaymentRecordsPage() {
         <div className={`${styles.kpiCard} ${styles.kpiCardGold}`}>
           <div className={styles.kpiTop}>
             <span className={styles.kpiLabel}>Total Amount Collected</span>
-            <span className={styles.kpiIcon}>💰</span>
-            <span className={styles.kpiIcon}><CoinStackIcon size={17} /></span>
+            <span className={styles.kpiIcon}>
+              <CoinStackIcon size={17} />
+            </span>
           </div>
           <div className={`${styles.kpiVal} ${styles.kpiValGreen}`}>
             {loading ? '…' : `₱${fmtCurrency(summaryStats.totalCollected)}`}
@@ -764,8 +775,9 @@ export default function AdminPaymentRecordsPage() {
         <div className={styles.kpiCard}>
           <div className={styles.kpiTop}>
             <span className={styles.kpiLabel}>Collected in {currentYear}</span>
-            <span className={styles.kpiIcon}>📅</span>
-            <span className={styles.kpiIcon}><CalendarCheckIcon size={17} /></span>
+            <span className={styles.kpiIcon}>
+              <CalendarCheckIcon size={17} />
+            </span>
           </div>
           <div className={styles.kpiVal}>
             {loading ? '…' : `₱${fmtCurrency(summaryStats.collectedThisYear)}`}
@@ -779,8 +791,9 @@ export default function AdminPaymentRecordsPage() {
         <div className={styles.kpiCard}>
           <div className={styles.kpiTop}>
             <span className={styles.kpiLabel}>Latest Payment</span>
-            <span className={styles.kpiIcon}>✓</span>
-            <span className={styles.kpiIcon}><CheckCircleIcon size={17} /></span>
+            <span className={styles.kpiIcon}>
+              <CheckCircleIcon size={17} />
+            </span>
           </div>
           <div className={styles.kpiVal}>
             {loading
@@ -883,14 +896,6 @@ export default function AdminPaymentRecordsPage() {
                 </select>
               </div>
 
-              <button
-                type="button"
-                className={styles.btnGold}
-                onClick={openManualPaymentModal}
-              >
-                + Manual Payment
-              </button>
-
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -901,12 +906,6 @@ export default function AdminPaymentRecordsPage() {
                 </button>
               )}
             </div>
-          </div>
-
-          <div className={styles.resultsMeta}>
-            Showing <strong>{filteredTransactions.length}</strong> recorded{' '}
-            {filteredTransactions.length === 1 ? 'payment' : 'payments'}
-            {hasActiveFilters ? ` (filtered from ${transactions.length} total)` : ''}
           </div>
         </div>
 
@@ -1052,16 +1051,36 @@ export default function AdminPaymentRecordsPage() {
                 >
                   ‹
                 </button>
-                {Array.from({ length: Math.min(totalPages, 7) }).map((_, i) => (
-                  <button
-                    key={i + 1}
-                    type="button"
-                    className={`${styles.pageBtn} ${safePage === i + 1 ? styles.pageBtnActive : ''}`}
-                    onClick={() => setCurrentPage(i + 1)}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
+                {(() => {
+                  const items: Array<number | 'ellipsis'> = [];
+                  if (totalPages <= 7) {
+                    for (let p = 1; p <= totalPages; p++) items.push(p);
+                  } else {
+                    items.push(1);
+                    const start = Math.max(2, safePage - 1);
+                    const end = Math.min(totalPages - 1, safePage + 1);
+                    if (start > 2) items.push('ellipsis');
+                    for (let p = start; p <= end; p++) items.push(p);
+                    if (end < totalPages - 1) items.push('ellipsis');
+                    items.push(totalPages);
+                  }
+                  return items.map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span key={`el-${idx}`} className={styles.pageBtn} aria-hidden="true" style={{ pointerEvents: 'none', opacity: 0.6 }}>
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        className={`${styles.pageBtn} ${safePage === item ? styles.pageBtnActive : ''}`}
+                        onClick={() => setCurrentPage(item)}
+                      >
+                        {item}
+                      </button>
+                    )
+                  );
+                })()}
                 <button
                   type="button"
                   className={styles.pageBtn}
@@ -1509,8 +1528,15 @@ export default function AdminPaymentRecordsPage() {
                         onChange={(e) => {
                           const y = Number(e.target.value) || currentYear;
                           setManualYearStart(y);
+                          const nextEnd =
+                            manualCoverageMode === 'single' || manualYearEnd < y ? y : manualYearEnd;
                           if (manualCoverageMode === 'single' || manualYearEnd < y) {
-                            setManualYearEnd(y);
+                            setManualYearEnd(nextEnd);
+                          }
+                          if (selectedDeceased && manualCoverageMode === 'multi' && nextEnd >= y) {
+                            setManualAmount(
+                              String(selectedDeceased.annualRentalRate * (nextEnd - y + 1))
+                            );
                           }
                         }}
                       />

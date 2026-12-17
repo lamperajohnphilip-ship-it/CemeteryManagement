@@ -55,7 +55,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How can I locate a departed loved one’s grave plot?',
-    a: 'Visit the Dashboard search bar or open Grave Mapping to search by deceased name, payor name, or plot reference number and view the digitized block, lot, and walking route guide.',
+    a: 'Visit the Home search bar or open Grave Mapping to search by deceased name, payor name, or plot reference number and view the digitized block, lot, and walking route guide.',
   },
 ];
 

@@ -5,6 +5,7 @@ import {
   deleteAnnouncement, 
   toggleAnnouncementStatus
 } from '../../actions/announcements';
+import { requireAdmin } from '../../../lib/auth';
 
 export async function GET(request: Request) {
   try {
@@ -20,6 +21,15 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    try {
+      await requireAdmin();
+    } catch (authErr: any) {
+      return NextResponse.json(
+        { success: false, error: authErr?.message || 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
     const { action } = body;
 

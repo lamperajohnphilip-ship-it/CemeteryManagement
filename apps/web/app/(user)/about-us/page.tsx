@@ -32,7 +32,7 @@ export default function AboutPage() {
         <h2 className={styles.sectionTitle}>SYSTEM <span>FEATURES</span></h2>
         <div className={styles.featuresGrid}>
           <div className={styles.featureItem}>
-            <div className={styles.featureTitle}>Deceased Inventory</div>
+            <div className={styles.featureTitle}>Deceased Information</div>
             <div className={styles.featureDesc}>Complete digital registry of all burial records with payment tracking and status updates.</div>
           </div>
           <div className={styles.featureItem}>
@@ -63,7 +63,7 @@ export default function AboutPage() {
         <div className={styles.developersGrid}>
           <div className={styles.developerCard}>
             <div className={styles.developerImage}>
-              <Image src="/Jp.jpg" alt="Developer 1" width={120} height={120} />
+              <Image src="/developers/jp.jpg" alt="John Philip Lampera" width={120} height={120} />
             </div>
             <div className={styles.developerName}>John Philip Lampera</div>
             <div className={styles.developerRole}>System Developer</div>
@@ -71,7 +71,7 @@ export default function AboutPage() {
           </div>
           <div className={styles.developerCard}>
             <div className={styles.developerImage}>
-              <Image src="/jehsel.jpg" alt="Developer 2" width={120} height={120} />
+              <Image src="/developers/jehsel.jpg" alt="Jehsel B. Pasion" width={120} height={120} />
             </div>
             <div className={styles.developerName}>Jehsel B. Pasion</div>
             <div className={styles.developerRole}>UI/UX Designer</div>
@@ -79,7 +79,7 @@ export default function AboutPage() {
           </div>
           <div className={styles.developerCard}>
             <div className={styles.developerImage}>
-              <Image src="/lydnie.jpg" alt="Developer 3" width={120} height={120} />
+              <Image src="/developers/lyndie.jpg" alt="Lyndie U. Valerio" width={120} height={120} />
             </div>
             <div className={styles.developerName}>Lyndie U. Valerio</div>
             <div className={styles.developerRole}>Database Manager</div>
@@ -87,7 +87,7 @@ export default function AboutPage() {
           </div>
           <div className={styles.developerCard}>
             <div className={styles.developerImage}>
-              <Image src="/diane.jpg" alt="Developer 4" width={120} height={120} />
+              <Image src="/developers/diane.jpg" alt="Gracel Diane Bioyo" width={120} height={120} />
             </div>
             <div className={styles.developerName}>Gracel Diane Bioyo</div>
             <div className={styles.developerRole}>Project Leader</div>

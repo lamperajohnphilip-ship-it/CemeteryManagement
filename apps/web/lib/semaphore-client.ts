@@ -40,6 +40,7 @@ export interface SemaphoreBalanceResult {
   senderNameWarning?: string;
   retrievedAt?: string;
   httpStatus?: number;
+  rateLimited?: boolean;
   error?: string;
 }
 
@@ -66,16 +67,43 @@ export interface SemaphoreSenderNameItem {
   created?: string;
 }
 
-const SENDER_CACHE_TTL_MS = 5 * 60 * 1000;
-let cachedSenderNames: { fetchedAt: number; items: SemaphoreSenderNameItem[] } | null = null;
+const SENDER_CACHE_TTL_MS = 15 * 60 * 1000;
+// Semaphore's GET /account endpoint enforces a strict rate limit (~2 req/min).
+// Cache verified balances for 90s on normal reads, enforce a 35s minimum cooldown
+// between live refreshes, and coalesce concurrent requests so Strict Mode or rapid
+// UI loads never trigger HTTP 429 bursts.
+const BALANCE_CACHE_TTL_MS = 90 * 1000;
+const BALANCE_MIN_REFRESH_COOLDOWN_MS = 35 * 1000;
 
-// Short-lived in-memory cache ONLY for pre-flight credit checks during rapid back-to-back dispatches.
-// Manual balance refreshes always bypass cache (forceRefresh = true), and every send invalidates it.
-const BALANCE_PREFLIGHT_CACHE_TTL_MS = 15 * 1000;
-let cachedAccountBalance: { fetchedAt: number; result: SemaphoreBalanceResult } | null = null;
+interface GlobalSemaphoreCache {
+  cachedSenderNames: { fetchedAt: number; items: SemaphoreSenderNameItem[] } | null;
+  cachedAccountBalance: { fetchedAt: number; result: SemaphoreBalanceResult } | null;
+  balanceInFlight: Promise<SemaphoreBalanceResult> | null;
+  senderNamesInFlight: Promise<{
+    success: boolean;
+    configured: boolean;
+    senderNames: SemaphoreSenderNameItem[];
+    activeSenderNames: string[];
+    error?: string;
+  }> | null;
+}
+
+const globalForSemaphore = globalThis as unknown as {
+  __eternalRestSemaphoreCache?: GlobalSemaphoreCache;
+};
+
+const semCache: GlobalSemaphoreCache =
+  globalForSemaphore.__eternalRestSemaphoreCache ?? {
+    cachedSenderNames: null,
+    cachedAccountBalance: null,
+    balanceInFlight: null,
+    senderNamesInFlight: null,
+  };
+
+globalForSemaphore.__eternalRestSemaphoreCache = semCache;
 
 export function invalidateSemaphoreBalanceCache() {
-  cachedAccountBalance = null;
+  semCache.cachedAccountBalance = null;
 }
 
 /**
@@ -142,11 +170,21 @@ function sanitizeErrorText(text: string, apiKey: string): string {
   return safe.replace(/apikey=[^&\s]+/gi, 'apikey=[REDACTED]');
 }
 
-function normalizeStatus(raw?: string | null): string {
-  if (!raw) return 'Queued';
+const VALID_SEMAPHORE_STATUSES = new Set([
+  'Pending',
+  'Queued',
+  'Sent',
+  'Delivered',
+  'Failed',
+  'Refunded',
+]);
+
+function normalizeStatusStrict(raw?: unknown): string | null {
+  if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return 'Queued';
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  if (!trimmed) return null;
+  const normalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  return VALID_SEMAPHORE_STATUSES.has(normalized) ? normalized : null;
 }
 
 function extractRawErrorMessage(data: any): string {
@@ -242,79 +280,92 @@ export async function fetchSemaphoreSenderNames(forceRefresh: boolean = false): 
 
   if (
     !forceRefresh &&
-    cachedSenderNames &&
-    Date.now() - cachedSenderNames.fetchedAt < SENDER_CACHE_TTL_MS
+    semCache.cachedSenderNames &&
+    Date.now() - semCache.cachedSenderNames.fetchedAt < SENDER_CACHE_TTL_MS
   ) {
-    const active = cachedSenderNames.items
+    const active = semCache.cachedSenderNames.items
       .filter((s) => (s.status || '').toLowerCase() === 'active')
       .map((s) => s.name);
     return {
       success: true,
       configured: true,
-      senderNames: cachedSenderNames.items,
+      senderNames: semCache.cachedSenderNames.items,
       activeSenderNames: active,
     };
   }
 
-  try {
-    const url = `${cfg.baseUrl}/account/sendernames?apikey=${encodeURIComponent(cfg.apiKey)}`;
-    const res = await fetchWithTimeout(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
+  if (semCache.senderNamesInFlight) {
+    return semCache.senderNamesInFlight;
+  }
 
-    const rawText = await res.text();
-    let parsed: any;
+  const runFetch = async () => {
     try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = rawText;
-    }
+      const url = `${cfg.baseUrl}/account/sendernames?apikey=${encodeURIComponent(cfg.apiKey)}`;
+      const res = await fetchWithTimeout(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
 
-    if (!res.ok || !Array.isArray(parsed)) {
+      const rawText = await res.text();
+      let parsed: any;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = rawText;
+      }
+
+      if (!res.ok || !Array.isArray(parsed)) {
+        return {
+          success: false,
+          configured: true,
+          senderNames: [] as SemaphoreSenderNameItem[],
+          activeSenderNames: [] as string[],
+          error: parseGatewayError(res.status, parsed, cfg.apiKey),
+        };
+      }
+
+      const items: SemaphoreSenderNameItem[] = parsed
+        .filter((item) => item && typeof item.name === 'string')
+        .map((item) => ({
+          name: String(item.name).trim(),
+          status: String(item.status || '').trim(),
+          created: item.created ? String(item.created) : undefined,
+        }));
+
+      semCache.cachedSenderNames = { fetchedAt: Date.now(), items };
+      const activeSenderNames = items
+        .filter((s) => s.status.toLowerCase() === 'active')
+        .map((s) => s.name);
+
+      return {
+        success: true,
+        configured: true,
+        senderNames: items,
+        activeSenderNames,
+      };
+    } catch (err: any) {
       return {
         success: false,
         configured: true,
-        senderNames: [],
-        activeSenderNames: [],
-        error: parseGatewayError(res.status, parsed, cfg.apiKey),
+        senderNames: [] as SemaphoreSenderNameItem[],
+        activeSenderNames: [] as string[],
+        error: sanitizeErrorText(err?.message || 'Could not fetch Semaphore sender names.', cfg.apiKey),
       };
     }
+  };
 
-    const items: SemaphoreSenderNameItem[] = parsed
-      .filter((item) => item && typeof item.name === 'string')
-      .map((item) => ({
-        name: String(item.name).trim(),
-        status: String(item.status || '').trim(),
-        created: item.created ? String(item.created) : undefined,
-      }));
-
-    cachedSenderNames = { fetchedAt: Date.now(), items };
-    const activeSenderNames = items
-      .filter((s) => s.status.toLowerCase() === 'active')
-      .map((s) => s.name);
-
-    return {
-      success: true,
-      configured: true,
-      senderNames: items,
-      activeSenderNames,
-    };
-  } catch (err: any) {
-    return {
-      success: false,
-      configured: true,
-      senderNames: [],
-      activeSenderNames: [],
-      error: sanitizeErrorText(err?.message || 'Could not fetch Semaphore sender names.', cfg.apiKey),
-    };
-  }
+  semCache.senderNamesInFlight = runFetch().finally(() => {
+    semCache.senderNamesInFlight = null;
+  });
+  return semCache.senderNamesInFlight;
 }
 
 /**
  * GET /account — Verifies connectivity and retrieves account status, credit balance, and active sender names.
  */
-export async function fetchSemaphoreAccount(): Promise<{
+export async function fetchSemaphoreAccount(options?: {
+  includeSenderNames?: boolean;
+}): Promise<{
   success: boolean;
   configured: boolean;
   httpStatus?: number;
@@ -335,18 +386,11 @@ export async function fetchSemaphoreAccount(): Promise<{
 
   try {
     const url = `${cfg.baseUrl}/account?apikey=${encodeURIComponent(cfg.apiKey)}`;
-    const [res, sendersRes] = await Promise.all([
-      fetchWithTimeout(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      }),
-      fetchSemaphoreSenderNames().catch(() => ({
-        success: false,
-        configured: true,
-        senderNames: [] as SemaphoreSenderNameItem[],
-        activeSenderNames: [] as string[],
-      })),
-    ]);
+    // Avoid firing /account and /account/sendernames simultaneously (which burns Semaphore's strict account rate limit)
+    const res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
 
     const rawText = await res.text();
     let parsed: any;
@@ -389,7 +433,20 @@ export async function fetchSemaphoreAccount(): Promise<{
       credit_balance: numericBalance,
     };
 
-    const activeSenderNames = sendersRes.activeSenderNames || [];
+    // Reuse cached sender names without burning another /account* rate-limit hit;
+    // only query /account/sendernames when explicitly requested and not cached.
+    let activeSenderNames: string[] = [];
+    if (semCache.cachedSenderNames) {
+      activeSenderNames = semCache.cachedSenderNames.items
+        .filter((s) => (s.status || '').toLowerCase() === 'active')
+        .map((s) => s.name);
+    } else if (options?.includeSenderNames) {
+      const sendersRes = await fetchSemaphoreSenderNames().catch(() => ({
+        activeSenderNames: [] as string[],
+      }));
+      activeSenderNames = sendersRes.activeSenderNames || [];
+    }
+
     let senderNameWarning: string | undefined;
     if (
       activeSenderNames.length > 0 &&
@@ -421,51 +478,76 @@ export async function fetchSemaphoreAccount(): Promise<{
 
 /**
  * Retrieves the live Semaphore credit balance from GET /account.
- * Never returns a stale or simulated balance on failure.
- * Use forceRefresh = true for explicit administrator refreshes.
+ * Coalesces concurrent calls and respects Semaphore's strict /account rate limit
+ * so normal page loads and Strict Mode remounts never trip HTTP 429.
+ * Never fabricates a balance if no verified live balance has been retrieved.
  */
 export async function fetchSemaphoreCreditBalance(options?: {
   forceRefresh?: boolean;
 }): Promise<SemaphoreBalanceResult> {
-  const forceRefresh = options?.forceRefresh !== false;
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const now = Date.now();
 
-  if (
-    !forceRefresh &&
-    cachedAccountBalance &&
-    Date.now() - cachedAccountBalance.fetchedAt < BALANCE_PREFLIGHT_CACHE_TTL_MS
-  ) {
-    return cachedAccountBalance.result;
+  if (semCache.cachedAccountBalance) {
+    const ageMs = now - semCache.cachedAccountBalance.fetchedAt;
+    // Serve cached live balance within 90s for normal reads, or within 35s cooldown on rapid manual clicks
+    const effectiveTtl = forceRefresh ? BALANCE_MIN_REFRESH_COOLDOWN_MS : BALANCE_CACHE_TTL_MS;
+    if (ageMs < effectiveTtl) {
+      return semCache.cachedAccountBalance.result;
+    }
   }
 
-  const res = await fetchSemaphoreAccount();
-  if (!res.success || !res.account || !Number.isFinite(res.account.credit_balance)) {
-    // Clear cache on failure so we never treat a stale balance as current
-    cachedAccountBalance = null;
-    return {
-      success: false,
-      configured: res.configured,
-      creditBalance: null,
+  if (semCache.balanceInFlight) {
+    return semCache.balanceInFlight;
+  }
+
+  const runFetch = async (): Promise<SemaphoreBalanceResult> => {
+    const res = await fetchSemaphoreAccount({ includeSenderNames: false });
+    if (!res.success || !res.account || !Number.isFinite(res.account.credit_balance)) {
+      // On HTTP 429 rate limit, preserve the last verified live balance (if any) instead of wiping it
+      if (res.httpStatus === 429 && semCache.cachedAccountBalance) {
+        return {
+          ...semCache.cachedAccountBalance.result,
+          rateLimited: true,
+        };
+      }
+      // Clear cache on auth / real credential errors so invalid keys never show stale data
+      if (res.httpStatus === 401 || res.httpStatus === 403 || !res.configured) {
+        semCache.cachedAccountBalance = null;
+      }
+      return {
+        success: false,
+        configured: res.configured,
+        creditBalance: null,
+        httpStatus: res.httpStatus,
+        rateLimited: res.httpStatus === 429,
+        error: res.error || 'Unable to retrieve credit balance from Semaphore.',
+      };
+    }
+
+    const result: SemaphoreBalanceResult = {
+      success: true,
+      configured: true,
+      creditBalance: res.account.credit_balance,
+      accountName: res.account.account_name || null,
+      accountStatus: res.account.status || null,
+      accountId: res.account.account_id || null,
+      senderName: res.senderName,
+      activeSenderNames: res.activeSenderNames || [],
+      senderNameWarning: res.senderNameWarning,
+      retrievedAt: new Date().toISOString(),
       httpStatus: res.httpStatus,
-      error: res.error || 'Unable to retrieve credit balance from Semaphore.',
+      rateLimited: false,
     };
-  }
 
-  const result: SemaphoreBalanceResult = {
-    success: true,
-    configured: true,
-    creditBalance: res.account.credit_balance,
-    accountName: res.account.account_name || null,
-    accountStatus: res.account.status || null,
-    accountId: res.account.account_id || null,
-    senderName: res.senderName,
-    activeSenderNames: res.activeSenderNames || [],
-    senderNameWarning: res.senderNameWarning,
-    retrievedAt: new Date().toISOString(),
-    httpStatus: res.httpStatus,
+    semCache.cachedAccountBalance = { fetchedAt: Date.now(), result };
+    return result;
   };
 
-  cachedAccountBalance = { fetchedAt: Date.now(), result };
-  return result;
+  semCache.balanceInFlight = runFetch().finally(() => {
+    semCache.balanceInFlight = null;
+  });
+  return semCache.balanceInFlight;
 }
 
 async function dispatchSingleSemaphorePost(
@@ -584,13 +666,40 @@ export async function sendSemaphoreMessage(params: {
         };
       }
 
-      const first = attempt.parsed[0] as SemaphoreMessageItem;
-      const normalizedStatus = normalizeStatus(first.status);
+      const first = attempt.parsed[0] as SemaphoreMessageItem | null | undefined;
+      if (!first || typeof first !== 'object') {
+        return {
+          success: false,
+          configured: true,
+          httpStatus: attempt.httpStatus,
+          senderName: chosenSender,
+          raw: attempt.parsed,
+          error: 'Semaphore returned a malformed response entry without message details.',
+        };
+      }
+
+      const rawId = first.message_id;
       const messageId =
-        first.message_id !== undefined && first.message_id !== null
-          ? String(first.message_id)
+        rawId !== undefined && rawId !== null && String(rawId).trim().length > 0
+          ? String(rawId).trim()
           : null;
+      const normalizedStatus = normalizeStatusStrict(first.status);
       const finalSender = first.sender_name || chosenSender;
+
+      // Never treat a malformed HTTP 200 payload missing message_id or recognized status as success
+      if (!messageId || !normalizedStatus) {
+        return {
+          success: false,
+          configured: true,
+          httpStatus: attempt.httpStatus,
+          messageId,
+          senderName: finalSender,
+          raw: attempt.parsed,
+          error:
+            extractRawErrorMessage(first) ||
+            'Semaphore returned an incomplete response missing a valid message ID or delivery status.',
+        };
+      }
 
       // Never report carrier-rejected / refunded messages as success
       if (normalizedStatus === 'Failed' || normalizedStatus === 'Refunded') {
@@ -698,14 +807,23 @@ export async function fetchSemaphoreMessageStatus(messageId: string): Promise<{
     }
 
     const item: SemaphoreMessageItem | undefined = Array.isArray(parsed) ? parsed[0] : parsed;
-    if (!item) {
+    if (!item || typeof item !== 'object') {
       return { success: false, configured: true, error: 'Message record not found on Semaphore.' };
+    }
+
+    const normalizedStatus = normalizeStatusStrict(item.status);
+    if (!normalizedStatus) {
+      return {
+        success: false,
+        configured: true,
+        error: 'Semaphore returned an unrecognized delivery status payload.',
+      };
     }
 
     return {
       success: true,
       configured: true,
-      status: normalizeStatus(item.status),
+      status: normalizedStatus,
       item,
     };
   } catch (err: any) {

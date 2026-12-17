@@ -283,6 +283,8 @@ export function buildRentalReminderSms(params: {
   outstandingBalance: number;
   unpaidYearsCount?: number;
   unpaidYearsRange?: string | null;
+  dueDateDisplay?: string | null;
+  dueStatus?: string | null;
 }): string {
   const payor = params.payorName?.trim() || 'Payor';
   const deceased = params.deceasedName?.trim() || 'your relative';
@@ -290,20 +292,31 @@ export function buildRentalReminderSms(params: {
     params.graveLocation && params.graveLocation !== 'Unassigned Plot'
       ? ` (${params.graveLocation})`
       : '';
-  const balText = `₱${(Number(params.outstandingBalance) || 0).toLocaleString('en-PH')}`;
+  const bal = Number(params.outstandingBalance) || 0;
+  const balText = `PHP ${bal.toLocaleString('en-PH')}`;
   const periodPart =
     params.unpaidYearsCount && params.unpaidYearsCount > 0
       ? ` (${params.unpaidYearsCount} unpaid ${params.unpaidYearsCount === 1 ? 'year' : 'years'}${
           params.unpaidYearsRange ? `: ${params.unpaidYearsRange}` : ''
         })`
       : '';
+  const duePart =
+    params.dueDateDisplay && params.dueDateDisplay !== '—'
+      ? params.dueStatus && params.dueStatus !== 'Paid' && params.dueStatus !== 'No Due Date'
+        ? ` [Due: ${params.dueDateDisplay} - ${params.dueStatus}]`
+        : ` [Next Due: ${params.dueDateDisplay}]`
+      : '';
 
-  return `Good day, ${payor}. Reminder from Jasaan Cemetery Office: rental for ${deceased}${lotPart} has a balance of ${balText}${periodPart}. Please settle at the Municipal Office. Thank you.`;
+  if (bal <= 0 && duePart) {
+    return `Good day, ${payor}. Reminder from Jasaan Cemetery Office: upcoming cemetery rental for ${deceased}${lotPart}${duePart}. Please settle at the Municipal Office on or before the due date. Thank you.`;
+  }
+
+  return `Good day, ${payor}. Reminder from Jasaan Cemetery Office: rental for ${deceased}${lotPart} has a balance of ${balText}${periodPart}${duePart}. Please settle at the Municipal Office. Thank you.`;
 }
 
 /**
  * Privacy-safe combined Rental Payment Reminder SMS builder for payors managing multiple unpaid deceased plots.
- * Includes concise per-deceased breakdown and total combined balance.
+ * Includes concise per-deceased breakdown, due dates, and total combined balance.
  */
 export function buildCombinedRentalReminderSms(params: {
   payorName: string;
@@ -313,10 +326,19 @@ export function buildCombinedRentalReminderSms(params: {
     outstandingBalance: number;
     unpaidYearsCount?: number;
     unpaidYearsRange?: string | null;
+    dueDateDisplay?: string | null;
+    dueStatus?: string | null;
   }>;
 }): string {
   const payor = params.payorName?.trim() || 'Payor';
-  const unpaidItems = params.items.filter((i) => (Number(i.outstandingBalance) || 0) > 0);
+  const unpaidItems = params.items.filter(
+    (i) =>
+      (Number(i.outstandingBalance) || 0) > 0 ||
+      i.dueStatus === 'Due in 7 Days' ||
+      i.dueStatus === 'Due Soon' ||
+      i.dueStatus === 'Due Today' ||
+      i.dueStatus === 'Overdue'
+  );
   const targets = unpaidItems.length > 0 ? unpaidItems : params.items;
   const totalBal = targets.reduce((sum, i) => sum + (Number(i.outstandingBalance) || 0), 0);
 
@@ -328,6 +350,8 @@ export function buildCombinedRentalReminderSms(params: {
       outstandingBalance: targets[0].outstandingBalance,
       unpaidYearsCount: targets[0].unpaidYearsCount,
       unpaidYearsRange: targets[0].unpaidYearsRange,
+      dueDateDisplay: targets[0].dueDateDisplay,
+      dueStatus: targets[0].dueStatus,
     });
   }
 
@@ -335,11 +359,15 @@ export function buildCombinedRentalReminderSms(params: {
     .map((item) => {
       const lot = item.graveLocation && item.graveLocation !== 'Unassigned Plot' ? ` [${item.graveLocation}]` : '';
       const yrs = item.unpaidYearsCount && item.unpaidYearsCount > 0 ? ` (${item.unpaidYearsCount}yr)` : '';
-      return `${item.deceasedName}${lot}: ₱${(Number(item.outstandingBalance) || 0).toLocaleString('en-PH')}${yrs}`;
+      const due =
+        item.dueDateDisplay && item.dueDateDisplay !== '—'
+          ? ` due ${item.dueDateDisplay}`
+          : '';
+      return `${item.deceasedName}${lot}: PHP ${(Number(item.outstandingBalance) || 0).toLocaleString('en-PH')}${yrs}${due}`;
     })
     .join('; ');
 
-  return `Good day, ${payor}. Cemetery rental reminder from Jasaan Cemetery Office: ${breakdown}. Total Due: ₱${totalBal.toLocaleString('en-PH')}. Please settle at the Municipal Office. Thank you.`;
+  return `Good day, ${payor}. Cemetery rental reminder from Jasaan Cemetery Office: ${breakdown}. Total Due: PHP ${totalBal.toLocaleString('en-PH')}. Please settle at the Municipal Office. Thank you.`;
 }
 
 /**

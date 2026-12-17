@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import styles from './layout.module.css';
@@ -34,11 +34,40 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const { setAdminAccountKey } = useTheme();
 
-  const [adminProfile, setAdminProfile] = useState<{ name?: string; email?: string; role?: string; avatar?: string | null } | null>(null);
+  const [adminProfile, setAdminProfile] = useState<{
+    name?: string;
+    email?: string;
+    role?: string;
+    avatar?: string | null;
+    sessionTimeout?: number;
+  } | null>(null);
   const [systemLogo, setSystemLogo] = useState<string | null>(null);
+  const [systemName, setSystemName] = useState<string>('Jasaan Public Cemetery');
+  const logoutContainerRef = useRef<HTMLDivElement | null>(null);
 
   const toggleSidebar = useCallback(() => setCollapsed((c) => !c), []);
   const toggleMobile = useCallback(() => setMobileOpen((m) => !m), []);
+
+  const handleLogout = useCallback(
+    async (reason: 'manual' | 'expired' | 'browser_session_ended' = 'manual') => {
+      try {
+        localStorage.removeItem('adminProfile');
+        sessionStorage.removeItem('eternalrest_admin_tab_session');
+      } catch {}
+      try {
+        const { logoutAdmin } = await import('../../actions/auth');
+        await logoutAdmin(reason);
+      } catch {}
+      const target =
+        reason === 'expired'
+          ? '/admin-log?reason=expired'
+          : reason === 'browser_session_ended'
+            ? '/admin-log?reason=session_ended'
+            : '/admin-log';
+      router.replace(target);
+    },
+    [router]
+  );
 
   // Load municipal logo from public settings & react immediately to Settings updates
   useEffect(() => {
@@ -49,23 +78,35 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           if (data && 'systemLogo' in data) {
             setSystemLogo(data.systemLogo || null);
           }
+          if (data && typeof data.systemName === 'string' && data.systemName.trim()) {
+            setSystemName(data.systemName.trim());
+          }
         })
         .catch(() => { });
     };
     loadBranding();
 
     const onBrandUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<{ systemLogo?: string | null }>).detail;
+      const detail = (e as CustomEvent<{ systemLogo?: string | null; systemName?: string }>).detail;
       if (detail && 'systemLogo' in detail) {
         setSystemLogo(detail.systemLogo ?? null);
-      } else {
+      }
+      if (detail && typeof detail.systemName === 'string' && detail.systemName.trim()) {
+        setSystemName(detail.systemName.trim());
+      }
+      if (!detail || (!('systemLogo' in detail) && !('systemName' in detail))) {
         loadBranding();
       }
     };
     const onProfileUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<{ name?: string; role?: string; avatar?: string | null }>).detail;
+      const detail = (
+        e as CustomEvent<{ name?: string; email?: string; role?: string; avatar?: string | null }>
+      ).detail;
       if (detail) {
         setAdminProfile((prev) => ({ ...prev, ...detail }));
+        if (detail.email) {
+          setAdminAccountKey(detail.email);
+        }
       }
     };
 
@@ -77,31 +118,62 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     };
   }, []);
 
-  // ── Server-Verified Auth Guard & Per-Account Theme Scoping ─────
+  // ── Server-Verified Auth Guard + No Auto-Login After Browser Reopen ─────
   useEffect(() => {
     let isMounted = true;
+
+    // Clear any legacy persistent profile cache immediately
+    try {
+      localStorage.removeItem('adminProfile');
+    } catch {}
+
+    // Enforce browser-session boundary: if the browser/tab was closed and reopened
+    // (even when browser session-restore preserves cookies), require manual sign-in.
+    const hasActiveBrowserSession =
+      typeof window !== 'undefined' &&
+      sessionStorage.getItem('eternalrest_admin_tab_session') === '1';
+
+    if (!hasActiveBrowserSession) {
+      import('../../actions/auth')
+        .then(({ logoutAdmin }) => logoutAdmin('browser_session_ended'))
+        .catch(() => {})
+        .finally(() => {
+          if (isMounted) router.replace('/admin-log?reason=session_ended');
+        });
+      return () => {
+        isMounted = false;
+      };
+    }
+
     import('../../actions/auth')
       .then(({ getAdminSessionProfile }) => getAdminSessionProfile())
       .then((prof) => {
         if (!isMounted) return;
         if (prof) {
-          let cachedAvatar: string | null = null;
-          try {
-            const cached = localStorage.getItem('adminProfile');
-            if (cached) cachedAvatar = JSON.parse(cached)?.avatar || null;
-          } catch { }
-          setAdminProfile({ ...prof, avatar: cachedAvatar });
-          const accountId = (prof as { email?: string; name?: string }).email || prof.name || null;
+          setAdminProfile({
+            ...prof,
+            avatar: prof.avatar ?? null,
+            sessionTimeout: prof.sessionTimeout ?? 60,
+          });
+          const accountId = prof.email || prof.name || null;
           if (accountId) {
             setAdminAccountKey(accountId);
           }
           setAuthChecked(true);
         } else {
-          router.replace('/admin-log');
+          try {
+            sessionStorage.removeItem('eternalrest_admin_tab_session');
+          } catch {}
+          router.replace('/admin-log?reason=expired');
         }
       })
       .catch(() => {
-        if (isMounted) router.replace('/admin-log');
+        if (isMounted) {
+          try {
+            sessionStorage.removeItem('eternalrest_admin_tab_session');
+          } catch {}
+          router.replace('/admin-log');
+        }
       });
 
     return () => {
@@ -112,7 +184,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (!authChecked) return;
 
-    const timeoutMinutes = 60;
+    const timeoutMinutes =
+      adminProfile?.sessionTimeout && adminProfile.sessionTimeout >= 5
+        ? adminProfile.sessionTimeout
+        : 60;
     let lastActivity = Date.now();
     const updateActivity = () => {
       lastActivity = Date.now();
@@ -121,7 +196,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const interval = setInterval(() => {
       const elapsed = Date.now() - lastActivity;
       if (elapsed > timeoutMinutes * 60 * 1000) {
-        handleLogout();
+        handleLogout('expired');
       }
     }, 30000);
 
@@ -132,7 +207,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       clearInterval(interval);
       events.forEach((ev) => window.removeEventListener(ev, updateActivity));
     };
-  }, [authChecked]);
+  }, [authChecked, adminProfile?.sessionTimeout, handleLogout]);
+
+  useEffect(() => {
+    if (!showLogout) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (logoutContainerRef.current && !logoutContainerRef.current.contains(e.target as Node)) {
+        setShowLogout(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowLogout(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showLogout]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -146,7 +239,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const menuItems = useMemo(
     () => [
-      { name: 'CEMETERY OVERVIEW', path: '/admin/cemetery-overview', icon: <OverviewIcon size={17} /> },
+      { name: 'DASHBOARD', path: '/admin/dashboard', icon: <OverviewIcon size={17} /> },
       { name: 'DECEASED INFORMATION', path: '/admin/deceased-information', icon: <DeceasedIcon size={17} /> },
       { name: 'INQUIRIES', path: '/admin/inquiries', icon: <InquiriesIcon size={17} /> },
       { name: 'GRAVE MAP', path: '/admin/grave-mapping', icon: <GraveMapIcon size={17} /> },
@@ -159,15 +252,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     ],
     [isSuperAdmin]
   );
-
-  const handleLogout = useCallback(async () => {
-    localStorage.removeItem('adminProfile');
-    try {
-      const { logoutAdmin } = await import('../../actions/auth');
-      await logoutAdmin();
-    } catch { }
-    router.replace('/admin-log');
-  }, [router]);
 
   // Don't render children until server auth is confirmed
   if (!authChecked) {
@@ -208,6 +292,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Link
               key={item.path}
               href={item.path}
+              onClick={() => setMobileOpen(false)}
               className={`${styles.navItem} ${pathname === item.path ? styles.navItemActive : ''}`}
             >
               <span className={styles.navIcon}>{item.icon}</span>
@@ -216,10 +301,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           ))}
         </nav>
 
-        <div className={styles.sbBottom}>
+        <div className={styles.sbBottom} ref={logoutContainerRef}>
           {showLogout && (
             <div className={styles.logoutMenu}>
-              <div className={styles.logoutItem} onClick={handleLogout}>
+              <div className={styles.logoutItem} onClick={() => handleLogout('manual')}>
                 <SignOutIcon size={16} /> Sign out
               </div>
             </div>
@@ -251,7 +336,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <MenuHamburgerIcon size={18} />
           </div>
           <div className={styles.topbarTitle}>
-            <h2>Jasaan Public Cemetery</h2>
+            <h2>{systemName}</h2>
           </div>
           <ThemeHeaderControls variant="topbar" />
           <AdminNotificationBell adminEmail={adminProfile?.email} />

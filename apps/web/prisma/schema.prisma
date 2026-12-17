@@ -358,7 +358,7 @@ model SystemSetting {
 
   // 9. System Preferences
   itemsPerPage              Int       @default(25)
-  defaultDashboardPage      String    @default("/admin/cemetery-overview")
+  defaultDashboardPage      String    @default("/admin/dashboard")
   language                  String    @default("English")
 
   // 10. Data & Backup

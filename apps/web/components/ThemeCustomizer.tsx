@@ -53,7 +53,7 @@ interface ThemeControlsProps {
  */
 export function ThemeHeaderControls({ variant = 'topbar', showLabel = false }: ThemeControlsProps) {
   const scope: PortalScope = variant === 'navbar' ? 'user' : 'admin';
-  const { mode, mounted, toggleMode, setMode, resetToDefault } = useTheme();
+  const { mode, setMode, resetToDefault } = useTheme();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -82,18 +82,6 @@ export function ThemeHeaderControls({ variant = 'topbar', showLabel = false }: T
 
   return (
     <div className={styles.controlsWrap} ref={wrapRef}>
-      {/* Instant Sun / Moon Mode Toggle (strictly scoped to this portal) */}
-      <button
-        type="button"
-        className={btnClass}
-        onClick={() => toggleMode(scope)}
-        title={mode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-        aria-label={mode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-      >
-        {mounted && mode === 'dark' ? <SunIcon size={15} /> : <MoonIcon size={15} />}
-        {showLabel && <span className={styles.btnLabel}>{mounted && mode === 'dark' ? 'LIGHT' : 'DARK'}</span>}
-      </button>
-
       {/* Theme Popover Trigger */}
       <button
         type="button"

@@ -28,6 +28,7 @@ interface CacheEntry<T> {
 interface GlobalServerCacheStore {
   entries: Map<string, CacheEntry<unknown>>;
   inFlight: Map<string, Promise<unknown>>;
+  listeners?: Set<(tags: CacheTag[]) => void>;
 }
 
 const globalForCache = globalThis as unknown as {
@@ -38,9 +39,21 @@ const store: GlobalServerCacheStore =
   globalForCache.__eternalRestServerCache ?? {
     entries: new Map(),
     inFlight: new Map(),
+    listeners: new Set(),
   };
 
+if (!store.listeners) {
+  store.listeners = new Set();
+}
+
 globalForCache.__eternalRestServerCache = store;
+
+export function registerCacheInvalidationListener(listener: (tags: CacheTag[]) => void): () => void {
+  store.listeners!.add(listener);
+  return () => {
+    store.listeners!.delete(listener);
+  };
+}
 
 /**
  * Returns a cached value if fresh, coalesces concurrent identical fetches,
@@ -90,6 +103,15 @@ export function invalidateServerCache(...tags: CacheTag[]): void {
   for (const [key, entry] of store.entries.entries()) {
     if (entry.tags.some((t) => tagSet.has(t))) {
       store.entries.delete(key);
+    }
+  }
+  if (store.listeners && store.listeners.size > 0) {
+    for (const listener of store.listeners) {
+      try {
+        listener(tags);
+      } catch {
+        // Ignore listener errors
+      }
     }
   }
 }

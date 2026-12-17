@@ -2,10 +2,27 @@
 
 import { prisma } from '../../lib/prisma';
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '../../lib/auth';
+import { requireAdmin, requireRole } from '../../lib/auth';
 import { calculateFinancialStatus, normalizePersonName } from '../../lib/records-normalizer';
 import { buildDeceasedRentalTimeline } from '../../lib/rental-timeline';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
+import { syncDueDateNotifications } from '../../lib/due-date-notifications';
+
+function resolveLatestGenuinePaymentDate(paymentHistory: Array<{ datePaid?: string | null; paymentType?: string | null; amountPaid?: number }>): Date | null {
+  let maxIso = '';
+  for (const item of paymentHistory) {
+    if (item.paymentType === 'BALANCE_RESET') continue;
+    if ((item.amountPaid ?? 0) <= 0) continue;
+    const raw = (item.datePaid || '').trim();
+    if (!raw) continue;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      const iso = parsed.toISOString();
+      if (!maxIso || iso > maxIso) maxIso = iso;
+    }
+  }
+  return maxIso ? new Date(maxIso) : null;
+}
 
 async function generatePaymentRefNo(txClient: any = prisma) {
   const date = new Date();
@@ -156,16 +173,17 @@ async function recomputeDeceasedPaymentTotals(txClient: any, deceasedRecordId: s
   const s = tl.summary;
   const dbStatus =
     s.overallStatus === 'Paid' ? 'PAID' : s.overallStatus === 'Partially Paid' ? 'PARTIAL' : 'UNPAID';
+  const latestPaymentDate = resolveLatestGenuinePaymentDate(tl.paymentHistory);
 
   return await txClient.deceasedRecord.update({
     where: { id: deceasedRecordId },
     data: {
-      TOTAL_DUE: s.totalRentalFees,
+      TOTAL_DUE: s.totalFeesDueToDate,
       PAID: s.totalAmountPaid,
       BALANCE: s.totalOutstandingBalance,
       STATUS: dbStatus,
-      lastPaymentYear: s.lastFullyPaidYear ?? deceased.lastPaymentYear,
-      lastPaymentDate: tl.paymentHistory.length > 0 ? new Date() : deceased.lastPaymentDate,
+      lastPaymentYear: s.lastFullyPaidYear ?? null,
+      lastPaymentDate: latestPaymentDate,
     },
   });
 }
@@ -209,63 +227,100 @@ export async function addPaymentRecord(data: {
       throw new Error('Referenced Deceased record was not found in the database.');
     }
 
-    const totalDue = parseFloat(data.TOTAL_DUE as any) || deceased.TOTAL_DUE || 0;
-    const paid = parseFloat(data.PAID as any) || 0;
+    const totalDue = Number(data.TOTAL_DUE ?? deceased.TOTAL_DUE ?? 0);
+    const paid = Number(data.PAID);
     const yearStart =
       data.yearCoveredStart && Number.isInteger(data.yearCoveredStart)
         ? data.yearCoveredStart
-        : parseInt(data.YEAR as any) || new Date().getFullYear();
+        : parseInt(String(data.YEAR), 10) || new Date().getFullYear();
     const yearEnd =
       data.yearCoveredEnd && Number.isInteger(data.yearCoveredEnd) && data.yearCoveredEnd >= yearStart
         ? data.yearCoveredEnd
         : yearStart;
 
-    if (totalDue < 0 || paid <= 0) {
-      throw new Error('Payment amount must be greater than zero and total due cannot be negative.');
+    if (!Number.isFinite(totalDue) || totalDue < 0 || !Number.isFinite(paid) || paid <= 0) {
+      throw new Error('Payment amount must be a valid number greater than zero and total due cannot be negative.');
+    }
+
+    if (yearEnd - yearStart + 1 > 50) {
+      throw new Error('Payment coverage period cannot exceed 50 years in a single transaction.');
     }
 
     const cleanOR = data.OR_NO?.trim();
-    if (cleanOR) {
-      const existingOR = await prisma.paymentRecord.findFirst({
-        where: { OR_NO: cleanOR, NOT: { isArchived: true } },
-      });
-      if (existingOR) {
-        throw new Error(`Official Receipt (OR) No. "${cleanOR}" has already been recorded.`);
-      }
-    }
-
-    // Prevent duplicate payment for an already fully paid rental period
-    const preTl = buildDeceasedRentalTimeline(deceased, deceased.payments || []);
-    const selectedRangeDue = Array.from(
-      { length: yearEnd - yearStart + 1 },
-      (_, idx) => yearStart + idx
-    ).reduce((sum, yr) => {
-      const row = preTl.timeline.find((r) => r.year === yr);
-      return sum + (row ? row.balance : preTl.annualRentalRate);
-    }, 0);
-    if (selectedRangeDue <= 0.005) {
-      const periodText = yearStart === yearEnd ? `Rental Year ${yearStart}` : `Rental Years ${yearStart}–${yearEnd}`;
-      throw new Error(`Duplicate payment prevented: ${periodText} is already fully paid.`);
-    }
-
-    const { balance, status } = calculateFinancialStatus(Math.max(selectedRangeDue, totalDue), paid);
-    const refNo = await generatePaymentRefNo();
     const recordedByName = admin.name || admin.email || 'Administrator';
 
-    const record = await prisma.$transaction(async (tx) => {
-      // Resolve Payor cleanly
-      let resolvedPayorId = data.payorId || deceased.payorId || null;
-      let resolvedPayorName = deceased.payor?.name || deceased.PAYORS_NAME || 'Unassigned';
+    const txResult = await prisma.$transaction(async (tx) => {
+      if (cleanOR) {
+        const existingOR = await tx.paymentRecord.findFirst({
+          where: { OR_NO: cleanOR, NOT: { isArchived: true } },
+        });
+        if (existingOR) {
+          throw new Error(`Official Receipt (OR) No. "${cleanOR}" has already been recorded.`);
+        }
+      }
 
-      if (data.payorId && data.payorId !== deceased.payorId) {
+      const freshDeceased = await tx.deceasedRecord.findUnique({
+        where: { id: deceased.id },
+        include: {
+          payor: true,
+          payments: { where: { NOT: { isArchived: true } }, orderBy: { createdAt: 'asc' } },
+        },
+      });
+      if (!freshDeceased) {
+        throw new Error('Referenced Deceased record was not found in the database.');
+      }
+
+      // Prevent duplicate payment for any already fully paid year within the selected range
+      const preTl = buildDeceasedRentalTimeline(freshDeceased, freshDeceased.payments || []);
+      const coveredYears = Array.from({ length: yearEnd - yearStart + 1 }, (_, idx) => yearStart + idx);
+      const alreadyPaidYears = coveredYears.filter((yr) => {
+        const row = preTl.timeline.find((r) => r.year === yr);
+        return Boolean(row && row.balance <= 0.005);
+      });
+      if (alreadyPaidYears.length > 0) {
+        const periodText =
+          alreadyPaidYears.length === 1
+            ? `Rental Year ${alreadyPaidYears[0]}`
+            : `Rental Years ${alreadyPaidYears.join(', ')}`;
+        throw new Error(`Duplicate payment prevented: ${periodText} is already fully paid.`);
+      }
+
+      const selectedRangeDue = coveredYears.reduce((sum, yr) => {
+        const row = preTl.timeline.find((r) => r.year === yr);
+        return sum + (row ? row.balance : preTl.annualRentalRate);
+      }, 0);
+      if (selectedRangeDue <= 0.005) {
+        const periodText = yearStart === yearEnd ? `Rental Year ${yearStart}` : `Rental Years ${yearStart}–${yearEnd}`;
+        throw new Error(`Duplicate payment prevented: ${periodText} is already fully paid.`);
+      }
+
+      const { status } = calculateFinancialStatus(Math.max(selectedRangeDue, totalDue), paid);
+      const refNo = await generatePaymentRefNo(tx);
+
+      // Resolve Payor cleanly, honoring explicit walk-in/custom payor details when supplied
+      let resolvedPayorId = data.payorId || freshDeceased.payorId || null;
+      let resolvedPayorName = freshDeceased.payor?.name || freshDeceased.PAYORS_NAME || 'Unassigned';
+      let resolvedContact =
+        freshDeceased.payor?.contactNo || (freshDeceased.CONTACT_NO !== 'N/A' ? freshDeceased.CONTACT_NO : null);
+      let resolvedAddress =
+        freshDeceased.payor?.address || (freshDeceased.ADDRESS !== 'N/A' ? freshDeceased.ADDRESS : null);
+
+      if (data.payorId && data.payorId !== freshDeceased.payorId) {
         const p = await tx.payor.findUnique({ where: { id: data.payorId } });
         if (p) {
           resolvedPayorId = p.id;
           resolvedPayorName = p.name;
+          resolvedContact = p.contactNo || resolvedContact;
+          resolvedAddress = p.address || resolvedAddress;
         }
-      } else if (!resolvedPayorId && data.PAYORS_NAME?.trim()) {
+      } else if (data.PAYORS_NAME?.trim()) {
         const cleanPayor = normalizePersonName(data.PAYORS_NAME);
-        if (cleanPayor && cleanPayor.toLowerCase() !== 'unassigned' && cleanPayor.toLowerCase() !== 'unknown') {
+        const isValidCustom =
+          cleanPayor &&
+          cleanPayor.toLowerCase() !== 'unassigned' &&
+          cleanPayor.toLowerCase() !== 'unknown';
+
+        if (isValidCustom && cleanPayor.toLowerCase() !== resolvedPayorName.toLowerCase()) {
           let p = await tx.payor.findFirst({ where: { name: { equals: cleanPayor, mode: 'insensitive' } } });
           if (!p) {
             p = await tx.payor.create({
@@ -278,13 +333,21 @@ export async function addPaymentRecord(data: {
           }
           resolvedPayorId = p.id;
           resolvedPayorName = p.name;
+          resolvedContact = data.CONTACT_NO?.trim() || p.contactNo || resolvedContact;
+          resolvedAddress = data.ADDRESS?.trim() || p.address || resolvedAddress;
+        } else {
+          if (data.CONTACT_NO?.trim()) resolvedContact = data.CONTACT_NO.trim();
+          if (data.ADDRESS?.trim()) resolvedAddress = data.ADDRESS.trim();
         }
+      } else {
+        if (data.CONTACT_NO?.trim()) resolvedContact = data.CONTACT_NO.trim();
+        if (data.ADDRESS?.trim()) resolvedAddress = data.ADDRESS.trim();
       }
 
       // If Deceased didn't have a payor yet, link it cleanly
-      if (resolvedPayorId && !deceased.payorId) {
+      if (resolvedPayorId && !freshDeceased.payorId) {
         await tx.deceasedRecord.update({
-          where: { id: deceased.id },
+          where: { id: freshDeceased.id },
           data: {
             payorId: resolvedPayorId,
             PAYORS_NAME: resolvedPayorName,
@@ -293,44 +356,50 @@ export async function addPaymentRecord(data: {
       }
 
       const periodLabel = yearStart === yearEnd ? `${yearStart}` : `${yearStart}–${yearEnd}`;
+      const periodBalanceAfter = Math.max(0, Math.round((selectedRangeDue - paid) * 100) / 100);
       const createdPayment = await tx.paymentRecord.create({
         data: {
           REF_NO: refNo,
           PAYORS_NAME: resolvedPayorName,
-          CONTACT_NO: deceased.payor?.contactNo || (deceased.CONTACT_NO !== 'N/A' ? deceased.CONTACT_NO : null),
-          NAME_OF_DECEASED: deceased.NAME_OF_DECEASED,
-          ADDRESS: deceased.payor?.address || (deceased.ADDRESS !== 'N/A' ? deceased.ADDRESS : null),
-          DATE_OF_BIRTH: deceased.DATE_OF_BIRTH,
-          DATE_OF_DEATH: deceased.DATE_OF_DEATH,
+          CONTACT_NO: resolvedContact,
+          NAME_OF_DECEASED: freshDeceased.NAME_OF_DECEASED,
+          ADDRESS: resolvedAddress,
+          DATE_OF_BIRTH: freshDeceased.DATE_OF_BIRTH,
+          DATE_OF_DEATH: freshDeceased.DATE_OF_DEATH,
           YEAR: yearStart,
           yearCoveredStart: yearStart,
           yearCoveredEnd: yearEnd,
           TOTAL_DUE: selectedRangeDue,
           PAID: paid,
-          BALANCE: Math.max(0, selectedRangeDue - paid),
-          STATUS: Math.max(0, selectedRangeDue - paid) <= 0.005 ? 'PAID' : status,
+          BALANCE: periodBalanceAfter,
+          STATUS: periodBalanceAfter <= 0.005 ? 'PAID' : status,
           REMARKS: data.REMARKS?.trim() || `Rental ${periodLabel} · OR #${cleanOR || refNo}`,
           reviewNotes: `Recorded by: ${recordedByName}`,
           OR_NO: cleanOR || null,
           DATE_PAID: data.DATE_PAID || new Date().toISOString().split('T')[0],
           METHOD: data.METHOD || 'Cash',
           DUE_DATE: data.DUE_DATE || null,
-          deceasedRecordId: deceased.id,
+          deceasedRecordId: freshDeceased.id,
           payorId: resolvedPayorId,
-          graveLocation: deceased.graveLocation,
-          sectionBlock: deceased.sectionBlock,
-          lotNumber: deceased.lotNumber,
-          relationship: deceased.relationship,
+          graveLocation: freshDeceased.graveLocation,
+          sectionBlock: freshDeceased.sectionBlock,
+          lotNumber: freshDeceased.lotNumber,
+          relationship: freshDeceased.relationship,
           paymentType: 'RENTAL',
           isPlaceholder: false,
         },
       });
 
-      await recomputeDeceasedPaymentTotals(tx, deceased.id);
-      return createdPayment;
+      const updatedDeceased = await recomputeDeceasedPaymentTotals(tx, freshDeceased.id);
+      return {
+        record: createdPayment,
+        remainingBalance: updatedDeceased?.BALANCE ?? periodBalanceAfter,
+        smsRecipient: resolvedContact,
+      };
     });
 
-    const smsRecipient = deceased.payor?.contactNo || deceased.CONTACT_NO;
+    const record = txResult.record;
+    const smsRecipient = txResult.smsRecipient || deceased.payor?.contactNo || deceased.CONTACT_NO;
     if (smsRecipient && smsRecipient.trim() && smsRecipient !== 'N/A') {
       try {
         const { sendSmsNotification } = await import('./sms');
@@ -340,7 +409,7 @@ export async function addPaymentRecord(data: {
           deceasedName: deceased.NAME_OF_DECEASED,
           amountPaid: paid,
           paymentDate: record.DATE_PAID || undefined,
-          remainingBalance: balance,
+          remainingBalance: txResult.remainingBalance,
           orNo: cleanOR || undefined,
         });
         await sendSmsNotification({
@@ -348,7 +417,7 @@ export async function addPaymentRecord(data: {
           recipientName: record.PAYORS_NAME || deceased.payor?.name || deceased.PAYORS_NAME,
           message: smsText,
           type: 'PAYMENT_RECEIVED',
-          sentBy: admin.name || 'System Administrator',
+          sentBy: recordedByName,
           deceasedRecordId: deceased.id,
           payorId: record.payorId || undefined,
           paymentRecordId: record.id,
@@ -359,9 +428,10 @@ export async function addPaymentRecord(data: {
     }
 
     invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true, record };
   } catch (error: any) {
@@ -374,6 +444,8 @@ export async function updatePaymentRecord(
   id: string,
   data: Partial<{
     YEAR: number;
+    yearCoveredStart: number | null;
+    yearCoveredEnd: number | null;
     TOTAL_DUE: number;
     PAID: number;
     REMARKS: string;
@@ -389,25 +461,86 @@ export async function updatePaymentRecord(
     const existing = await prisma.paymentRecord.findUnique({ where: { id } });
     if (!existing) throw new Error('Payment record not found');
 
-    const totalDue = data.TOTAL_DUE !== undefined ? parseFloat(data.TOTAL_DUE as any) : existing.TOTAL_DUE;
-    const paid = data.PAID !== undefined ? parseFloat(data.PAID as any) : existing.PAID;
+    const totalDue = data.TOTAL_DUE !== undefined ? Number(data.TOTAL_DUE) : existing.TOTAL_DUE;
+    const paid = data.PAID !== undefined ? Number(data.PAID) : existing.PAID;
 
-    if (totalDue < 0 || paid < 0) {
-      throw new Error('Amounts cannot be negative.');
+    if (!Number.isFinite(totalDue) || totalDue < 0 || !Number.isFinite(paid) || paid <= 0) {
+      throw new Error('Payment amount must be a valid number greater than zero and total due cannot be negative.');
     }
 
-    if (data.OR_NO && data.OR_NO.trim() !== existing.OR_NO) {
-      const existingOR = await prisma.paymentRecord.findFirst({
-        where: { OR_NO: data.OR_NO.trim(), NOT: { isArchived: true } },
-      });
-      if (existingOR && existingOR.id !== id) {
-        throw new Error(`Official Receipt (OR) No. "${data.OR_NO.trim()}" is already assigned to another record.`);
+    const nextYearStart =
+      data.yearCoveredStart !== undefined
+        ? data.yearCoveredStart
+        : data.YEAR !== undefined
+          ? parseInt(String(data.YEAR), 10)
+          : existing.yearCoveredStart;
+    const nextYearEnd =
+      data.yearCoveredEnd !== undefined
+        ? data.yearCoveredEnd
+        : nextYearStart !== null && nextYearStart !== undefined
+          ? (existing.yearCoveredEnd && existing.yearCoveredEnd >= nextYearStart ? existing.yearCoveredEnd : nextYearStart)
+          : existing.yearCoveredEnd;
+
+    if (nextYearStart !== null && nextYearStart !== undefined) {
+      if (!Number.isInteger(nextYearStart) || nextYearStart < 1900 || nextYearStart > new Date().getFullYear() + 30) {
+        throw new Error('Starting rental year must be a valid 4-digit year.');
+      }
+      if (nextYearEnd !== null && nextYearEnd !== undefined) {
+        if (!Number.isInteger(nextYearEnd) || nextYearEnd < nextYearStart) {
+          throw new Error('Ending rental year cannot be earlier than starting rental year.');
+        }
+        if (nextYearEnd - nextYearStart + 1 > 50) {
+          throw new Error('Payment coverage period cannot exceed 50 years.');
+        }
       }
     }
 
     const { balance, status } = calculateFinancialStatus(totalDue, paid);
 
     const record = await prisma.$transaction(async (tx) => {
+      if (data.OR_NO && data.OR_NO.trim() !== existing.OR_NO) {
+        const existingOR = await tx.paymentRecord.findFirst({
+          where: { OR_NO: data.OR_NO.trim(), NOT: { isArchived: true } },
+        });
+        if (existingOR && existingOR.id !== id) {
+          throw new Error(`Official Receipt (OR) No. "${data.OR_NO.trim()}" is already assigned to another record.`);
+        }
+      }
+
+      // Duplicate covered-year prevention when editing rental period on a linked deceased record
+      if (
+        existing.deceasedRecordId &&
+        nextYearStart !== null &&
+        nextYearStart !== undefined &&
+        (data.yearCoveredStart !== undefined || data.yearCoveredEnd !== undefined || data.YEAR !== undefined)
+      ) {
+        const linkedDeceased = await tx.deceasedRecord.findUnique({
+          where: { id: existing.deceasedRecordId },
+          include: {
+            payments: {
+              where: { NOT: { isArchived: true }, id: { not: id } },
+              orderBy: { createdAt: 'asc' },
+            },
+          },
+        });
+        if (linkedDeceased) {
+          const tl = buildDeceasedRentalTimeline(linkedDeceased, linkedDeceased.payments);
+          const endCheck = nextYearEnd ?? nextYearStart;
+          const alreadyPaidYears: number[] = [];
+          for (let yr = nextYearStart; yr <= endCheck; yr++) {
+            const row = tl.timeline.find((r) => r.year === yr);
+            if (row && row.status === 'Paid' && row.balance <= 0.005) {
+              alreadyPaidYears.push(yr);
+            }
+          }
+          if (alreadyPaidYears.length > 0) {
+            throw new Error(
+              `Duplicate payment prevented: Rental year(s) ${alreadyPaidYears.join(', ')} are already paid by another transaction.`
+            );
+          }
+        }
+      }
+
       const updated = await tx.paymentRecord.update({
         where: { id },
         data: {
@@ -416,7 +549,11 @@ export async function updatePaymentRecord(
           BALANCE: balance,
           STATUS: status,
           isPlaceholder: paid > 0 || Boolean(data.OR_NO?.trim() || existing.OR_NO) ? false : existing.isPlaceholder,
-          ...(data.YEAR !== undefined ? { YEAR: parseInt(data.YEAR as any) } : {}),
+          ...(data.YEAR !== undefined || data.yearCoveredStart !== undefined
+            ? { YEAR: nextYearStart ?? existing.YEAR }
+            : {}),
+          ...(data.yearCoveredStart !== undefined ? { yearCoveredStart: nextYearStart } : {}),
+          ...(data.yearCoveredEnd !== undefined ? { yearCoveredEnd: nextYearEnd } : {}),
           ...(data.REMARKS !== undefined ? { REMARKS: data.REMARKS.trim() } : {}),
           ...(data.OR_NO !== undefined ? { OR_NO: data.OR_NO.trim() || null } : {}),
           ...(data.DATE_PAID !== undefined ? { DATE_PAID: data.DATE_PAID } : {}),
@@ -433,9 +570,10 @@ export async function updatePaymentRecord(
     });
 
     invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
     return { success: true, record };
   } catch (error: any) {
@@ -467,10 +605,12 @@ export async function archivePaymentRecord(id: string, reason?: string) {
     });
 
     invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/admin/sms');
+    revalidatePath('/admin/archive');
     return { success: true };
   } catch (error: any) {
     console.error('Error archiving payment record:', error);
@@ -478,9 +618,78 @@ export async function archivePaymentRecord(id: string, reason?: string) {
   }
 }
 
-export async function deletePaymentRecord(id: string) {
+export async function getArchivedPaymentRecords() {
   try {
     await requireAdmin();
+    const records = await prisma.paymentRecord.findMany({
+      where: {
+        isArchived: true,
+        isPlaceholder: false,
+        NOT: { paymentType: 'BALANCE_RESET' },
+      },
+      select: {
+        id: true,
+        REF_NO: true,
+        OR_NO: true,
+        PAYORS_NAME: true,
+        NAME_OF_DECEASED: true,
+        YEAR: true,
+        yearCoveredStart: true,
+        yearCoveredEnd: true,
+        PAID: true,
+        DATE_PAID: true,
+        METHOD: true,
+        REMARKS: true,
+        archivedAt: true,
+        archiveReason: true,
+        deceasedRecordId: true,
+      },
+      orderBy: { archivedAt: 'desc' },
+    });
+    return { success: true, records };
+  } catch (error: any) {
+    console.error('Error fetching archived payment records:', error);
+    return { success: false, records: [], error: error.message };
+  }
+}
+
+export async function unarchivePaymentRecord(id: string) {
+  try {
+    await requireAdmin();
+    const existing = await prisma.paymentRecord.findUnique({ where: { id } });
+    if (!existing) throw new Error('Archived payment record not found.');
+
+    await prisma.$transaction(async (tx) => {
+      await tx.paymentRecord.update({
+        where: { id },
+        data: {
+          isArchived: false,
+          archivedAt: null,
+          archiveReason: null,
+        },
+      });
+      if (existing.deceasedRecordId) {
+        await recomputeDeceasedPaymentTotals(tx, existing.deceasedRecordId);
+      }
+    });
+
+    invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
+    revalidatePath('/admin/archive');
+    revalidatePath('/admin/payment-records');
+    revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/dashboard');
+    revalidatePath('/admin/sms');
+    return { success: true };
+  } catch (error: any) {
+    console.error('Error restoring payment record:', error);
+    return { success: false, error: error.message || 'Failed to restore payment record.' };
+  }
+}
+
+export async function deletePaymentRecord(id: string) {
+  try {
+    await requireRole(['Super Administrator']);
 
     const existing = await prisma.paymentRecord.findUnique({ where: { id } });
     if (!existing) throw new Error('Payment record not found');
@@ -493,8 +702,12 @@ export async function deletePaymentRecord(id: string) {
     });
 
     invalidateServerCache('payments', 'deceased', 'overview', 'payors', 'sms', 'notifications');
+    void syncDueDateNotifications({ force: true }).catch(() => {});
+    revalidatePath('/admin/archive');
     revalidatePath('/admin/payment-records');
     revalidatePath('/admin/deceased-information');
+    revalidatePath('/admin/dashboard');
+    revalidatePath('/admin/sms');
     return { success: true };
   } catch (error: any) {
     console.error('Error deleting payment record:', error);

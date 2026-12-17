@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '../../../../../lib/auth';
+import { requireAdmin, requireRole } from '../../../../../lib/auth';
 import { getSmsRuntimeConfig, updateSmsRuntimeConfig } from '../../../../../lib/sms-control';
 
 export const dynamic = 'force-dynamic';
@@ -43,11 +43,12 @@ export async function GET() {
 export async function PATCH(req: NextRequest) {
   let session;
   try {
-    session = await requireAdmin();
+    session = await requireRole(['Super Administrator']);
   } catch (error: any) {
+    const msg = error?.message || 'Unauthorized';
     return NextResponse.json(
-      { success: false, error: error?.message || 'Unauthorized' },
-      { status: 401 }
+      { success: false, error: msg },
+      { status: msg.startsWith('Forbidden') ? 403 : 401 }
     );
   }
 

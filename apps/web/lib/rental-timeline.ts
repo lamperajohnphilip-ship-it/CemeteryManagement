@@ -62,6 +62,7 @@ export interface EnrichedPaymentHistoryItem {
   yearCoveredLabel: string;
   recordedBy: string | null;
   remarks: string | null;
+  paymentType?: string | null;
   needsYearAllocation: boolean;
   isPlaceholder: boolean;
 }
@@ -216,25 +217,20 @@ export function buildDeceasedRentalTimeline(
   let rentalStartYear: number | null = null;
   let rentalStartDate: string | null = null;
   let rentalStartSource: RentalTimelineResult['rentalStartSource'] = 'Missing';
-  let dueMonthZero = 0; // Jan
-  let dueDay = 1;
+  // Annual cemetery rental fees are billed per calendar year, due every New Year (January 1)
+  const dueMonthZero = 0; // January
+  const dueDay = 1; // 1st of the year
 
   if (burial && burial.getUTCFullYear() >= 1900 && burial.getUTCFullYear() <= currentYear + 5) {
     rentalStartYear = burial.getUTCFullYear();
-    dueMonthZero = burial.getUTCMonth();
-    dueDay = burial.getUTCDate();
-    rentalStartDate = buildIsoDate(rentalStartYear, dueMonthZero, dueDay);
+    rentalStartDate = buildIsoDate(rentalStartYear, burial.getUTCMonth(), burial.getUTCDate());
     rentalStartSource = 'Burial Date';
   } else if (dod && dod.getUTCFullYear() >= 1900 && dod.getUTCFullYear() <= currentYear + 5) {
     rentalStartYear = dod.getUTCFullYear();
-    dueMonthZero = dod.getUTCMonth();
-    dueDay = dod.getUTCDate();
-    rentalStartDate = buildIsoDate(rentalStartYear, dueMonthZero, dueDay);
+    rentalStartDate = buildIsoDate(rentalStartYear, dod.getUTCMonth(), dod.getUTCDate());
     rentalStartSource = 'Date of Death';
   } else if (rawYear !== null) {
     rentalStartYear = rawYear;
-    dueMonthZero = 0;
-    dueDay = 1;
     rentalStartDate = buildIsoDate(rawYear, 0, 1);
     rentalStartSource = 'Recorded Year';
   }
@@ -305,6 +301,7 @@ export function buildDeceasedRentalTimeline(
         yearCoveredLabel,
         recordedBy: extractRecordedBy(p.reviewNotes, p.REMARKS),
         remarks: p.REMARKS || null,
+        paymentType: p.paymentType || null,
         needsYearAllocation,
         isPlaceholder: Boolean(p.isPlaceholder),
       } as EnrichedPaymentHistoryItem,
@@ -347,14 +344,10 @@ export function buildDeceasedRentalTimeline(
   const timelineMap = new Map<number, RentalYearRow>();
 
   if (rentalStartYear !== null) {
-    const effectiveStart = Math.min(
-      rentalStartYear,
-      ...genuineTxs
-        .map((t) => t.item.yearCoveredStart)
-        .filter((y): y is number => y !== null)
-    );
-    for (let yr = effectiveStart; yr <= endYear; yr++) {
-      const dueIso = buildIsoDate(yr, dueMonthZero, dueDay);
+    // Mandatory rental timeline starts strictly at rentalStartYear so pre-burial typos never create phantom overdue gap years
+    for (let yr = rentalStartYear; yr <= endYear; yr++) {
+      // Rental year `yr` covers [yr -> yr + 1] and becomes due on its 1-year anniversary (yr + 1)
+      const dueIso = buildIsoDate(yr + 1, dueMonthZero, dueDay);
       timelineMap.set(yr, {
         year: yr,
         periodLabel: `Rental Year ${yr}`,
@@ -397,7 +390,7 @@ export function buildDeceasedRentalTimeline(
     for (let yr = startY; yr <= endY && remainingToApply > 0.005; yr++) {
       let row = timelineMap.get(yr);
       if (!row) {
-        const dueIso = buildIsoDate(yr, dueMonthZero, dueDay);
+        const dueIso = buildIsoDate(yr + 1, dueMonthZero, dueDay);
         row = {
           year: yr,
           periodLabel: `Rental Year ${yr}`,
@@ -415,11 +408,15 @@ export function buildDeceasedRentalTimeline(
       }
 
       const yearNeed = roundMoney(Math.max(0, row.amountDue - row.amountPaid));
-      // If on the final covered year and there is still amount left (e.g. legacy fee > annualRate), apply to that final year
+      // Skip already-paid intermediate years instead of double-allocating onto them
+      if (yr < endY && yearNeed <= 0.005) {
+        continue;
+      }
+      // On the final covered year apply any remaining amount (e.g. legacy fee > annualRate)
       const applied =
         yr === endY
           ? roundMoney(remainingToApply)
-          : roundMoney(Math.min(remainingToApply, yearNeed > 0 ? yearNeed : annualRate));
+          : roundMoney(Math.min(remainingToApply, yearNeed));
 
       if (applied <= 0) continue;
 
@@ -496,8 +493,7 @@ export function buildDeceasedRentalTimeline(
   for (const row of timeline) {
     const dueObj = parseSafeDate(row.dueDate) || todayUtc;
     const isFutureDue = dueObj.getTime() > todayUtc.getTime();
-    const isPastGrace =
-      row.year < currentYear || todayUtc.getTime() - dueObj.getTime() > graceMs;
+    const isPastGrace = !isFutureDue && todayUtc.getTime() - dueObj.getTime() > graceMs;
 
     row.balance = roundMoney(Math.max(0, row.amountDue - row.amountPaid));
 
@@ -508,13 +504,14 @@ export function buildDeceasedRentalTimeline(
       if (lastFullyPaidYear === null || row.year > lastFullyPaidYear) {
         lastFullyPaidYear = row.year;
       }
+    } else if (isFutureDue) {
+      // Not yet past 1-year anniversary: do not count toward unpaid years or due balance
+      row.status = row.amountPaid > 0.005 ? 'Partially Paid' : 'Not Yet Due';
+      notYetDueYearsCount++;
     } else if (row.amountPaid > 0.005) {
       row.status = 'Partially Paid';
       partialYearsCount++;
       unpaidYearsList.push(row.year);
-    } else if (isFutureDue) {
-      row.status = 'Not Yet Due';
-      notYetDueYearsCount++;
     } else if (isPastGrace) {
       row.status = 'Overdue';
       overdueYearsCount++;
@@ -536,13 +533,10 @@ export function buildDeceasedRentalTimeline(
     genuineTxs.reduce((sum, t) => sum + t.item.amountPaid, 0)
   );
 
-  // If rentalStartYear is missing, fall back gracefully to existing recorded balance without inventing years
+  // If rentalStartYear is missing, recompute remaining balance dynamically without trusting stale DB BALANCE
   if (startDateMissing) {
     const fallbackDue = roundMoney(Math.max(0, parseFloat(deceased.TOTAL_DUE as any) || 0));
-    const fallbackBal =
-      typeof deceased.BALANCE === 'number'
-        ? roundMoney(Math.max(0, deceased.BALANCE))
-        : roundMoney(Math.max(0, fallbackDue - totalAmountPaid));
+    const fallbackBal = roundMoney(Math.max(0, fallbackDue - totalAmountPaid));
     totalRentalFees = fallbackDue;
     totalFeesDueToDate = fallbackDue;
     totalOutstandingBalance = fallbackBal;

@@ -9,8 +9,18 @@ const nextConfig = {
     return [
       {
         source: '/admin',
-        destination: '/admin/cemetery-overview',
+        destination: '/admin/dashboard',
         permanent: false,
+      },
+      {
+        source: '/admin/cemetery-overview',
+        destination: '/admin/dashboard',
+        permanent: true,
+      },
+      {
+        source: '/dashboard',
+        destination: '/home',
+        permanent: true,
       },
     ];
   },

@@ -22,11 +22,12 @@ import {
   type SmsRuntimeConfig,
 } from '../../lib/sms-control';
 import { buildDeceasedRentalTimeline } from '../../lib/rental-timeline';
+import {
+  evaluateDeceasedDueStatus,
+  type DueDateStatus,
+} from '../../lib/due-date-monitor';
 import { requireAdmin, requireRole } from '../../lib/auth';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
-
-// Re-export so existing imports from actions/sms keep working on the server side
-export { normalizePhilippineNumber, isValidPhilippineNumber, calculateSmsSegments };
 
 export interface SendSmsParams {
   recipient?: string;
@@ -106,6 +107,11 @@ export interface SmsPayorDeceasedDetail {
   } | null;
   lastSmsStatus: 'Sent' | 'Pending' | 'Failed' | 'Skipped' | 'Not Sent';
   lastSmsSentAt: string | null;
+  dueDate: string | null;
+  dueDateDisplay: string;
+  dueStatus: DueDateStatus;
+  daysRemaining: number | null;
+  daysRemainingLabel: string;
 }
 
 export interface SmsPayorTableRow {
@@ -164,6 +170,19 @@ function safeRevalidateSms(includeInquiries: boolean = false) {
   }
 }
 
+function hasRealContactNumber(raw?: string | null): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  if (lower === 'n/a' || lower === 'none' || lower === 'unknown' || lower === '—' || lower === '-') {
+    return false;
+  }
+  const normalized = normalizePhilippineNumber(s);
+  if (isValidPhilippineNumber(normalized)) return true;
+  const digits = s.replace(/\D/g, '');
+  return digits.length >= 7;
+}
+
 /**
  * Resolves canonical contact details & relational foreign keys from linked master DB records.
  */
@@ -178,7 +197,10 @@ async function resolveSmsRelationsAndContact(params: {
   let resolvedRecipient = params.recipient?.trim() || '';
   let resolvedName = params.recipientName?.trim() || '';
   let resolvedDeceasedId = params.deceasedRecordId?.trim() || undefined;
-  let resolvedPayorId = params.payorId?.trim() || undefined;
+  let resolvedPayorId =
+    params.payorId?.trim() && !params.payorId.trim().startsWith('deceased-contact:')
+      ? params.payorId.trim()
+      : undefined;
   let resolvedPaymentId = params.paymentRecordId?.trim() || undefined;
   let resolvedInquiryId =
     typeof params.inquiryId === 'number' && Number.isFinite(params.inquiryId)
@@ -303,9 +325,8 @@ export async function sendSmsNotification(
 
   try {
     const session = await requireAdmin();
-    if (!sentBy || sentBy === 'Admin') {
-      sentBy = session.name || session.email || 'Admin';
-    }
+    // Always attribute outgoing SMS to the verified authenticated administrator
+    sentBy = session.name || session.email || 'Admin';
 
     const resolved = await resolveSmsRelationsAndContact({
       recipient: rawRecipient,
@@ -334,8 +355,8 @@ export async function sendSmsNotification(
       };
     }
 
-    // 1. Strict Backend Global SMS ON/OFF Enforcement — checked BEFORE any Semaphore API call
-    const smsConfig = await getSmsRuntimeConfig();
+    // 1. Strict Backend Global SMS ON/OFF Enforcement — fresh DB read checked BEFORE any Semaphore API call
+    const smsConfig = await getSmsRuntimeConfig({ bypassCache: true });
     const envSender = process.env.SEMAPHORE_SENDER_NAME?.trim();
     const dbSender = smsConfig.smsSenderName?.trim();
     const preferredSenderName = envSender
@@ -646,151 +667,172 @@ export async function sendBulkSmsNotification(params: {
   type?: string;
   sentBy?: string;
 }) {
-  const admin = await requireRole(['Super Administrator']);
-  const { recipients, defaultMessage = '', type = 'BULK', sentBy = admin.name || 'Admin' } = params;
+  try {
+    const admin = await requireRole(['Super Administrator']);
+    const { recipients, defaultMessage = '', type = 'BULK' } = params;
+    const sentBy = admin.name || admin.email || 'Admin';
 
-  if (!recipients || recipients.length === 0) {
-    return { success: false, error: 'Please provide at least one recipient.' };
-  }
+    if (!recipients || recipients.length === 0) {
+      return { success: false, error: 'Please provide at least one recipient.' };
+    }
 
-  // Upfront global SMS toggle check so bulk sends never touch Semaphore when disabled
-  const smsConfig = await getSmsRuntimeConfig();
-  if (!smsConfig.smsEnabled) {
-    const disabledMsg =
-      'SMS sending is currently disabled by the administrator. Bulk SMS dispatch was blocked and no Semaphore credits were used.';
+    if (recipients.length > 200) {
+      return {
+        success: false,
+        error: 'Bulk SMS dispatch is limited to a maximum of 200 recipients per batch.',
+      };
+    }
+
+    // Upfront fresh DB global SMS toggle check so bulk sends never touch Semaphore when disabled
+    const smsConfig = await getSmsRuntimeConfig({ bypassCache: true });
+    if (!smsConfig.smsEnabled) {
+      const disabledMsg =
+        'SMS sending is currently disabled by the administrator. Bulk SMS dispatch was blocked and no Semaphore credits were used.';
+      for (const item of recipients) {
+        const msgToSend = item.message || defaultMessage;
+        if (!msgToSend.trim()) continue;
+        const norm = normalizePhilippineNumber(item.number || '');
+        if (!norm) continue;
+        try {
+          await prisma.smsNotification.create({
+            data: {
+              recipient: norm,
+              recipientName: item.name || null,
+              message: msgToSend.trim(),
+              semaphoreId: null,
+              status: SMS_STATUS_SKIPPED_DISABLED,
+              type,
+              senderName: smsConfig.smsSenderName || 'EternalRest',
+              sentBy,
+              errorMessage: disabledMsg,
+              deceasedRecordId: item.deceasedRecordId || null,
+              payorId: item.payorId || null,
+              paymentRecordId: item.paymentRecordId || null,
+              inquiryId: item.inquiryId ?? null,
+            },
+          });
+        } catch {
+          // Non-blocking audit log
+        }
+      }
+      safeRevalidateSms();
+      return {
+        success: false,
+        disabled: true,
+        skipped: true,
+        total: recipients.length,
+        successCount: 0,
+        failCount: 0,
+        skippedCount: recipients.length,
+        results: [],
+        error: disabledMsg,
+      };
+    }
+
+    const results: Array<{
+      recipient: string;
+      name?: string;
+      success: boolean;
+      messageId?: string;
+      status?: string;
+      skipped?: boolean;
+      error?: string;
+    }> = [];
+
+    let successCount = 0;
+    let failCount = 0;
+    let skippedCount = 0;
+    let haltedForInsufficientCredits = false;
+
     for (const item of recipients) {
       const msgToSend = item.message || defaultMessage;
       if (!msgToSend.trim()) continue;
-      const norm = normalizePhilippineNumber(item.number || '');
-      if (!norm) continue;
-      try {
-        await prisma.smsNotification.create({
-          data: {
-            recipient: norm,
-            recipientName: item.name || null,
-            message: msgToSend.trim(),
-            semaphoreId: null,
-            status: SMS_STATUS_SKIPPED_DISABLED,
-            type,
-            senderName: smsConfig.smsSenderName || 'EternalRest',
-            sentBy,
-            errorMessage: disabledMsg,
-            deceasedRecordId: item.deceasedRecordId || null,
-            payorId: item.payorId || null,
-            paymentRecordId: item.paymentRecordId || null,
-            inquiryId: item.inquiryId ?? null,
-          },
+
+      if (haltedForInsufficientCredits) {
+        skippedCount++;
+        results.push({
+          recipient: item.number || '',
+          name: item.name,
+          success: false,
+          skipped: true,
+          status: SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
+          error: 'Skipped because Semaphore account has insufficient credits.',
         });
-      } catch {
-        // Non-blocking audit log
+        continue;
+      }
+
+      const res = await sendSmsNotification({
+        recipient: item.number,
+        recipientName: item.name,
+        message: msgToSend,
+        type,
+        sentBy,
+        deceasedRecordId: item.deceasedRecordId,
+        payorId: item.payorId,
+        paymentRecordId: item.paymentRecordId,
+        inquiryId: item.inquiryId,
+      });
+
+      if (res.success) {
+        successCount++;
+        results.push({
+          recipient: res.recipient || item.number || '',
+          name: item.name,
+          success: true,
+          messageId: res.messageId || undefined,
+          status: res.status,
+        });
+      } else if ((res as any).skipped) {
+        skippedCount++;
+        if ((res as any).insufficientCredits) {
+          haltedForInsufficientCredits = true;
+        }
+        results.push({
+          recipient: res.recipient || item.number || '',
+          name: item.name,
+          success: false,
+          skipped: true,
+          status: (res as any).status,
+          error: res.error,
+        });
+      } else {
+        failCount++;
+        results.push({
+          recipient: item.number || '',
+          name: item.name,
+          success: false,
+          status: (res as any).status || 'Failed',
+          error: res.error,
+        });
       }
     }
+
     safeRevalidateSms();
+
+    return {
+      success: successCount > 0,
+      insufficientCredits: haltedForInsufficientCredits || undefined,
+      total: recipients.length,
+      successCount,
+      failCount,
+      skippedCount,
+      results,
+      error: haltedForInsufficientCredits
+        ? 'Bulk SMS stopped early because Semaphore reported insufficient credits.'
+        : undefined,
+    };
+  } catch (error: any) {
+    console.error('[Semaphore Bulk SMS Exception]', error);
     return {
       success: false,
-      disabled: true,
-      skipped: true,
-      total: recipients.length,
+      total: params?.recipients?.length || 0,
       successCount: 0,
       failCount: 0,
-      skippedCount: recipients.length,
+      skippedCount: 0,
       results: [],
-      error: disabledMsg,
+      error: error?.message || 'Failed to dispatch bulk SMS notifications.',
     };
   }
-
-  const results: Array<{
-    recipient: string;
-    name?: string;
-    success: boolean;
-    messageId?: string;
-    status?: string;
-    skipped?: boolean;
-    error?: string;
-  }> = [];
-
-  let successCount = 0;
-  let failCount = 0;
-  let skippedCount = 0;
-  let haltedForInsufficientCredits = false;
-
-  for (const item of recipients) {
-    const msgToSend = item.message || defaultMessage;
-    if (!msgToSend.trim()) continue;
-
-    if (haltedForInsufficientCredits) {
-      skippedCount++;
-      results.push({
-        recipient: item.number || '',
-        name: item.name,
-        success: false,
-        skipped: true,
-        status: SMS_STATUS_SKIPPED_INSUFFICIENT_CREDITS,
-        error: 'Skipped because Semaphore account has insufficient credits.',
-      });
-      continue;
-    }
-
-    const res = await sendSmsNotification({
-      recipient: item.number,
-      recipientName: item.name,
-      message: msgToSend,
-      type,
-      sentBy,
-      deceasedRecordId: item.deceasedRecordId,
-      payorId: item.payorId,
-      paymentRecordId: item.paymentRecordId,
-      inquiryId: item.inquiryId,
-    });
-
-    if (res.success) {
-      successCount++;
-      results.push({
-        recipient: res.recipient || item.number || '',
-        name: item.name,
-        success: true,
-        messageId: res.messageId || undefined,
-        status: res.status,
-      });
-    } else if ((res as any).skipped) {
-      skippedCount++;
-      if ((res as any).insufficientCredits) {
-        haltedForInsufficientCredits = true;
-      }
-      results.push({
-        recipient: res.recipient || item.number || '',
-        name: item.name,
-        success: false,
-        skipped: true,
-        status: (res as any).status,
-        error: res.error,
-      });
-    } else {
-      failCount++;
-      results.push({
-        recipient: item.number || '',
-        name: item.name,
-        success: false,
-        status: (res as any).status || 'Failed',
-        error: res.error,
-      });
-    }
-  }
-
-  safeRevalidateSms();
-
-  return {
-    success: successCount > 0,
-    insufficientCredits: haltedForInsufficientCredits || undefined,
-    total: recipients.length,
-    successCount,
-    failCount,
-    skippedCount,
-    results,
-    error: haltedForInsufficientCredits
-      ? 'Bulk SMS stopped early because Semaphore reported insufficient credits.'
-      : undefined,
-  };
 }
 
 /**
@@ -945,7 +987,7 @@ export async function getSmsPayorTableData(): Promise<{
       async () => {
         const currentYear = new Date().getFullYear();
 
-        const [payors, unassignedCount, inquiryRows, recentSmsAll] = await Promise.all([
+        const [payors, unassignedDeceased, inquiryRows, recentSmsAll] = await Promise.all([
           prisma.payor.findMany({
             select: {
               id: true,
@@ -964,7 +1006,9 @@ export async function getSmsPayorTableData(): Promise<{
                   DATE_OF_DEATH: true,
                   burialDate: true,
                   YEAR: true,
+                  TOTAL_DUE: true,
                   PAID: true,
+                  BALANCE: true,
                   annualRentalRate: true,
                   lastPaymentYear: true,
                   graveLocation: true,
@@ -1023,8 +1067,61 @@ export async function getSmsPayorTableData(): Promise<{
             },
             orderBy: { name: 'asc' },
           }),
-          prisma.deceasedRecord.count({
+          prisma.deceasedRecord.findMany({
             where: { NOT: { isArchived: true }, payorId: null },
+            select: {
+              id: true,
+              REF_NO: true,
+              NAME_OF_DECEASED: true,
+              PAYORS_NAME: true,
+              CONTACT_NO: true,
+              ADDRESS: true,
+              DATE_OF_DEATH: true,
+              burialDate: true,
+              YEAR: true,
+              TOTAL_DUE: true,
+              PAID: true,
+              BALANCE: true,
+              annualRentalRate: true,
+              lastPaymentYear: true,
+              graveLocation: true,
+              sectionBlock: true,
+              lotNumber: true,
+              relationship: true,
+              payments: {
+                where: { NOT: { isArchived: true }, isPlaceholder: false },
+                select: {
+                  id: true,
+                  REF_NO: true,
+                  OR_NO: true,
+                  PAID: true,
+                  DATE_PAID: true,
+                  METHOD: true,
+                  REMARKS: true,
+                  YEAR: true,
+                  yearCoveredStart: true,
+                  yearCoveredEnd: true,
+                  paymentType: true,
+                  isPlaceholder: true,
+                  createdAt: true,
+                },
+                orderBy: { createdAt: 'desc' },
+              },
+              smsNotifications: {
+                select: {
+                  id: true,
+                  status: true,
+                  type: true,
+                  message: true,
+                  recipient: true,
+                  errorMessage: true,
+                  createdAt: true,
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 5,
+              },
+            },
+            orderBy: { NAME_OF_DECEASED: 'asc' },
           }),
           prisma.inquiries.findMany({
             select: {
@@ -1058,11 +1155,11 @@ export async function getSmsPayorTableData(): Promise<{
           }),
         ]);
 
-        return { payors, unassignedCount, inquiryRows, recentSmsAll, currentYear };
+        return { payors, unassignedDeceased, inquiryRows, recentSmsAll, currentYear };
       }
     );
 
-    const { payors, unassignedCount, inquiryRows, recentSmsAll, currentYear } = cachedResult;
+    const { payors, unassignedDeceased, inquiryRows, recentSmsAll, currentYear } = cachedResult;
 
     const legacySmsByPhone = new Map<string, typeof recentSmsAll>();
     for (const log of recentSmsAll) {
@@ -1073,15 +1170,17 @@ export async function getSmsPayorTableData(): Promise<{
       legacySmsByPhone.set(norm, arr);
     }
 
-    const payorRows: SmsPayorTableRow[] = payors.map((p) => {
-      const firstDeceasedContact = p.deceasedRecords.find(
-        (d) => d.CONTACT_NO && d.CONTACT_NO !== 'N/A' && d.CONTACT_NO !== '—'
-      )?.CONTACT_NO;
-      const rawPhone =
-        (p.contactNo && p.contactNo !== 'N/A' && p.contactNo !== '—' ? p.contactNo : '') ||
-        firstDeceasedContact ||
-        '';
-      const normalizedPhone = normalizePhilippineNumber(rawPhone);
+    const buildRowFromDeceasedGroup = (params: {
+      rowId: string;
+      displayName: string;
+      rawPhone: string;
+      address: string;
+      email: string | null;
+      notes: string | null;
+      deceasedRecords: (typeof payors)[number]['deceasedRecords'];
+      payorSmsNotifications?: (typeof payors)[number]['smsNotifications'];
+    }): SmsPayorTableRow => {
+      const normalizedPhone = normalizePhilippineNumber(params.rawPhone);
       const hasValidPhone = isValidPhilippineNumber(normalizedPhone);
 
       let totalOutstandingBalance = 0;
@@ -1091,9 +1190,10 @@ export async function getSmsPayorTableData(): Promise<{
       let hasPartial = false;
       const payorPaymentHistory: NonNullable<SmsPayorTableRow['paymentHistory']> = [];
 
-      const deceasedList: SmsPayorDeceasedDetail[] = p.deceasedRecords.map((d) => {
+      const deceasedList: SmsPayorDeceasedDetail[] = params.deceasedRecords.map((d) => {
         const tl = buildDeceasedRentalTimeline(d, d.payments || []);
         for (const tx of tl.paymentHistory) {
+          if (tx.paymentType === 'BALANCE_RESET' || tx.amountPaid <= 0) continue;
           payorPaymentHistory.push({
             id: tx.id,
             ref: tx.ref,
@@ -1124,6 +1224,7 @@ export async function getSmsPayorTableData(): Promise<{
 
         const latestTx = tl.paymentHistory[0];
         const latestDecSms = d.smsNotifications?.[0];
+        const dueInfo = evaluateDeceasedDueStatus(d, d.payments || []);
 
         return {
           deceasedId: d.id,
@@ -1151,6 +1252,11 @@ export async function getSmsPayorTableData(): Promise<{
             : null,
           lastSmsStatus: normalizeSmsStatusLabel(latestDecSms?.status),
           lastSmsSentAt: latestDecSms ? new Date(latestDecSms.createdAt).toISOString() : null,
+          dueDate: dueInfo.dueDate,
+          dueDateDisplay: dueInfo.dueDateDisplay,
+          dueStatus: dueInfo.status,
+          daysRemaining: dueInfo.daysRemaining,
+          daysRemainingLabel: dueInfo.daysRemainingLabel,
         };
       });
 
@@ -1163,7 +1269,6 @@ export async function getSmsPayorTableData(): Promise<{
               ? 'Unpaid'
               : 'Paid';
 
-      // Combine relationally linked SMS logs (payor + all linked deceased) + historical phone fallback
       const logById = new Map<
         string,
         {
@@ -1178,7 +1283,7 @@ export async function getSmsPayorTableData(): Promise<{
         }
       >();
 
-      for (const s of p.smsNotifications || []) {
+      for (const s of params.payorSmsNotifications || []) {
         logById.set(s.id, {
           id: s.id,
           status: s.status,
@@ -1191,7 +1296,7 @@ export async function getSmsPayorTableData(): Promise<{
         });
       }
 
-      for (const d of p.deceasedRecords) {
+      for (const d of params.deceasedRecords) {
         for (const s of d.smsNotifications || []) {
           if (!logById.has(s.id)) {
             logById.set(s.id, {
@@ -1232,14 +1337,14 @@ export async function getSmsPayorTableData(): Promise<{
       const latestLog = combinedLogs[0] || null;
 
       return {
-        payorId: p.id,
-        payorName: p.name,
-        contactNo: rawPhone || '—',
+        payorId: params.rowId,
+        payorName: params.displayName,
+        contactNo: normalizedPhone || params.rawPhone || '—',
         normalizedPhone,
         hasValidPhone,
-        address: p.address || '—',
-        email: p.email || null,
-        notes: p.notes || null,
+        address: params.address || '—',
+        email: params.email,
+        notes: params.notes,
         deceasedCount: deceasedList.length,
         deceasedList,
         paymentStatus: overallStatus,
@@ -1256,7 +1361,78 @@ export async function getSmsPayorTableData(): Promise<{
         smsCount: combinedLogs.length,
         recentSmsLogs: combinedLogs.slice(0, 6),
       };
-    });
+    };
+
+    // 1. Registered Payors that have a real contact number (on the Payor or any linked active Deceased record)
+    const payorRows: SmsPayorTableRow[] = [];
+    let deceasedWithoutContactCount = 0;
+
+    for (const p of payors) {
+      const firstDeceasedContact = p.deceasedRecords.find((d) =>
+        hasRealContactNumber(d.CONTACT_NO)
+      )?.CONTACT_NO;
+      const rawPhone =
+        (hasRealContactNumber(p.contactNo) ? p.contactNo!.trim() : '') ||
+        (firstDeceasedContact ? firstDeceasedContact.trim() : '');
+
+      if (!hasRealContactNumber(rawPhone)) {
+        deceasedWithoutContactCount += p.deceasedRecords.length;
+        continue;
+      }
+
+      payorRows.push(
+        buildRowFromDeceasedGroup({
+          rowId: p.id,
+          displayName: p.name,
+          rawPhone,
+          address: p.address || '—',
+          email: p.email || null,
+          notes: p.notes || null,
+          deceasedRecords: p.deceasedRecords,
+          payorSmsNotifications: p.smsNotifications,
+        })
+      );
+    }
+
+    // 2. Unassigned Deceased Records (payorId === null) that HAVE a contact number
+    // Group records sharing the exact same normalized mobile number so families aren't duplicated
+    const unassignedByPhone = new Map<string, (typeof unassignedDeceased)>();
+    for (const d of unassignedDeceased) {
+      if (!hasRealContactNumber(d.CONTACT_NO)) {
+        deceasedWithoutContactCount++;
+        continue;
+      }
+      const norm = normalizePhilippineNumber(d.CONTACT_NO || '') || d.CONTACT_NO!.trim();
+      const bucket = unassignedByPhone.get(norm) || [];
+      bucket.push(d);
+      unassignedByPhone.set(norm, bucket);
+    }
+
+    for (const [phoneKey, group] of unassignedByPhone.entries()) {
+      const first = group[0]!;
+      const namedPayor = group
+        .map((d) => (d.PAYORS_NAME || '').trim())
+        .find((n) => n && n.toLowerCase() !== 'unassigned' && n.toLowerCase() !== 'n/a');
+      const displayName =
+        namedPayor ||
+        (group.length === 1
+          ? `Family of ${first.NAME_OF_DECEASED || first.REF_NO}`
+          : `Family of ${first.NAME_OF_DECEASED || first.REF_NO} (+${group.length - 1})`);
+
+      payorRows.push(
+        buildRowFromDeceasedGroup({
+          rowId: `deceased-contact:${phoneKey}`,
+          displayName,
+          rawPhone: first.CONTACT_NO || phoneKey,
+          address: first.ADDRESS && first.ADDRESS !== 'N/A' ? first.ADDRESS : '—',
+          email: null,
+          notes: null,
+          deceasedRecords: group,
+        })
+      );
+    }
+
+    payorRows.sort((a, b) => a.payorName.localeCompare(b.payorName));
 
     const inquiryContexts: SmsInquiryContext[] = inquiryRows.map((inq) => {
       const normalized = normalizePhilippineNumber(inq.CONTACT || '');
@@ -1286,7 +1462,7 @@ export async function getSmsPayorTableData(): Promise<{
       success: true,
       payorRows,
       inquiryContexts,
-      unassignedDeceasedCount: unassignedCount,
+      unassignedDeceasedCount: deceasedWithoutContactCount,
     };
   } catch (error: any) {
     console.error('Error loading SMS payor table data:', error);
@@ -1505,7 +1681,7 @@ export async function updateSmsControlSettings(updates: {
   error?: string;
 }> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireRole(['Super Administrator']);
 
     if (
       updates.lowCreditThreshold !== undefined &&

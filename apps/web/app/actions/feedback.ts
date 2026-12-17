@@ -1,9 +1,8 @@
 'use server';
 
-import fs from 'fs';
-import path from 'path';
 import { prisma } from '../../lib/prisma';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
+import { requireAdmin } from '../../lib/auth';
 
 export interface FeedbackEntry {
   id: number;
@@ -13,89 +12,44 @@ export interface FeedbackEntry {
   date: string;
 }
 
-const feedbackFilePath = path.join(process.cwd(), 'data', 'feedback.json');
-
-function readJsonFeedback(): FeedbackEntry[] {
-  try {
-    if (!fs.existsSync(feedbackFilePath)) return [];
-    const raw = fs.readFileSync(feedbackFilePath, 'utf8');
-    const list = JSON.parse(raw);
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((item) => item && typeof item === 'object')
-      .map((item) => ({
-        id: Number(item.id) || Date.now(),
-        user_id: String(item.user_id || item.user_name || 'Citizen'),
-        rating: Math.max(1, Math.min(5, Number(item.rating) || 5)),
-        comment: String(item.comment || ''),
-        date: item.date ? String(item.date) : new Date().toISOString(),
-      }));
-  } catch {
-    return [];
-  }
-}
-
-function writeJsonFeedback(list: FeedbackEntry[]) {
-  try {
-    const dir = path.dirname(feedbackFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(feedbackFilePath, JSON.stringify(list, null, 2), 'utf8');
-  } catch {
-    // Ignore on read-only serverless filesystems; PostgreSQL holds the primary copy
-  }
-}
-
-export async function getFeedback(): Promise<{
+export async function getFeedback(options?: { bypassCache?: boolean }): Promise<{
   success: boolean;
   feedback: FeedbackEntry[];
   error?: string;
 }> {
   try {
-    const merged = await getOrSetServerCache(
-      'feedback:merged',
+    if (options?.bypassCache) {
+      invalidateServerCache('feedback');
+    }
+
+    const rows = await getOrSetServerCache(
+      'feedback:db:list',
       25_000,
       ['feedback'],
       async () => {
-        const [dbRows, jsonRows] = await Promise.all([
-          prisma.feedback
-            .findMany({
-              orderBy: { created_at: 'desc' },
-              take: 100,
-            })
-            .catch(() => []),
-          Promise.resolve(readJsonFeedback()),
-        ]);
+        const dbRows = await prisma.feedback.findMany({
+          orderBy: { created_at: 'desc' },
+          take: 200,
+        });
 
-        const mappedDb: FeedbackEntry[] = dbRows.map((row) => ({
+        return dbRows.map((row) => ({
           id: row.id,
           user_id: row.user_name || 'Citizen',
           rating: Math.max(1, Math.min(5, Number(row.rating) || 5)),
           comment: row.comment || '',
           date: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
         }));
-
-        // Merge DB rows and legacy JSON rows cleanly without duplicates
-        const seenKeys = new Set<string>();
-        const deduped: FeedbackEntry[] = [];
-
-        for (const item of [...mappedDb, ...jsonRows]) {
-          const dedupeKey = `${item.user_id.trim().toLowerCase()}|${item.rating}|${item.comment.trim().toLowerCase()}`;
-          if (seenKeys.has(dedupeKey)) continue;
-          seenKeys.add(dedupeKey);
-          deduped.push(item);
-        }
-
-        deduped.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-        return deduped;
       }
     );
 
-    return { success: true, feedback: merged };
-  } catch (error: any) {
+    return { success: true, feedback: rows };
+  } catch (error: unknown) {
     console.error('Failed to get feedback:', error);
-    return { success: false, error: error?.message || 'Failed to get feedback', feedback: [] };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to load feedback from database.',
+      feedback: [],
+    };
   }
 }
 
@@ -112,67 +66,55 @@ export async function saveFeedback(feedbackItem: {
     const cleanComment = (feedbackItem.comment || '').trim();
     const createdAt = feedbackItem.date ? new Date(feedbackItem.date) : new Date();
 
-    let savedEntry: FeedbackEntry = {
-      id: feedbackItem.id || Date.now(),
-      user_id: cleanUser,
-      rating: cleanRating,
-      comment: cleanComment,
-      date: createdAt.toISOString(),
+    const dbCreated = await prisma.feedback.create({
+      data: {
+        user_name: cleanUser,
+        rating: cleanRating,
+        comment: cleanComment || null,
+        created_at: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+      },
+    });
+
+    const savedEntry: FeedbackEntry = {
+      id: dbCreated.id,
+      user_id: dbCreated.user_name,
+      rating: dbCreated.rating,
+      comment: dbCreated.comment || '',
+      date: dbCreated.created_at
+        ? new Date(dbCreated.created_at).toISOString()
+        : new Date().toISOString(),
     };
-
-    // Persist to PostgreSQL so feedback survives deployments and triggers live Admin notifications
-    try {
-      const dbCreated = await prisma.feedback.create({
-        data: {
-          user_name: cleanUser,
-          rating: cleanRating,
-          comment: cleanComment || null,
-          created_at: createdAt,
-        },
-      });
-      savedEntry = {
-        id: dbCreated.id,
-        user_id: dbCreated.user_name,
-        rating: dbCreated.rating,
-        comment: dbCreated.comment || '',
-        date: dbCreated.created_at
-          ? new Date(dbCreated.created_at).toISOString()
-          : createdAt.toISOString(),
-      };
-    } catch (dbErr) {
-      console.warn('Could not persist feedback to PostgreSQL, falling back to JSON:', dbErr);
-    }
-
-    // Mirror to local JSON file for backwards compatibility
-    const existingJson = readJsonFeedback();
-    existingJson.unshift(savedEntry);
-    writeJsonFeedback(existingJson);
 
     invalidateServerCache('feedback', 'notifications');
     return { success: true, feedback: savedEntry };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Failed to save feedback:', error);
-    return { success: false, error: error?.message || 'Failed to save feedback' };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to save feedback to database.',
+    };
   }
 }
 
 export async function deleteFeedback(id: number) {
   try {
-    if (Number.isFinite(id) && id <= 2147483647) {
-      await prisma.feedback.deleteMany({ where: { id } }).catch(() => {});
+    await requireAdmin();
+    if (!Number.isInteger(id) || id <= 0 || id > 2147483647) {
+      return { success: false, error: 'Invalid feedback record ID.' };
     }
 
-    const existingJson = readJsonFeedback();
-    const filtered = existingJson.filter((item) => item.id !== id);
-    if (filtered.length !== existingJson.length) {
-      writeJsonFeedback(filtered);
+    const result = await prisma.feedback.deleteMany({ where: { id } });
+    if (result.count === 0) {
+      return { success: false, error: 'Feedback record not found in database.' };
     }
 
     invalidateServerCache('feedback', 'notifications');
-
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Failed to delete feedback:', error);
-    return { success: false, error: error?.message || 'Failed to delete feedback' };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to delete feedback.',
+    };
   }
 }

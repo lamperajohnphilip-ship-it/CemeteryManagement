@@ -7,7 +7,7 @@ export default function AdminRootPage() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace('/admin/cemetery-overview');
+    router.replace('/admin/dashboard');
   }, [router]);
 
   return (
@@ -20,7 +20,7 @@ export default function AdminRootPage() {
       fontSize: '0.9rem',
       fontFamily: 'Jost, sans-serif'
     }}>
-      <span>Redirecting to Cemetery Overview…</span>
+      <span>Redirecting to Dashboard…</span>
     </div>
   );
 }

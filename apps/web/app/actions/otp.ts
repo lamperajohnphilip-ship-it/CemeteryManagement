@@ -1,13 +1,33 @@
 'use server';
 
 import crypto from 'crypto';
+import { headers } from 'next/headers';
 import { prisma } from '../../lib/prisma';
-import { sendVerificationOtpEmail } from '../../lib/email';
+import { sendVerificationOtpEmail, getBaseUrl } from '../../lib/email';
 import {
   clearVerifiedEmailCookie,
+  clearPendingEmailOtpCookie,
   getVerifiedEmailCookie,
   setVerifiedEmailCookie,
+  setPendingEmailOtpCookie,
 } from '../../lib/email-verification-token';
+
+async function resolveCurrentOrigin(): Promise<string> {
+  try {
+    const hdrs = await headers();
+    const forwardedHost = hdrs.get('x-forwarded-host')?.split(',')[0]?.trim();
+    const host = forwardedHost || hdrs.get('host')?.trim();
+    if (host) {
+      const proto =
+        hdrs.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+        (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https');
+      return `${proto}://${host}`.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback below
+  }
+  return getBaseUrl();
+}
 
 /**
  * Sends a secure 6-digit verification code (OTP) to the specified email address.
@@ -20,7 +40,7 @@ import {
  * 5. Dispatches via Gmail REST API over HTTPS (with automatic fallback to SMTP).
  * 6. Never exposes raw OTP or credentials in production logs or client responses.
  */
-export async function sendEmailOtp(email: string, name?: string) {
+export async function sendEmailOtp(email: string, name?: string, originOverride?: string) {
   try {
     if (!email || !email.trim()) {
       return { success: false, message: 'Please provide a valid email address.' };
@@ -31,9 +51,16 @@ export async function sendEmailOtp(email: string, name?: string) {
       return { success: false, message: 'Please provide a valid email address.' };
     }
 
-    // Rate Limiting: 45-second cooldown between requests from the same email
+    const now = new Date();
+
+    // Rate Limiting: 45-second cooldown between active unexpired inquiry OTP requests
     const recentVerification = await prisma.emailVerification.findFirst({
-      where: { email: cleanEmail },
+      where: {
+        email: cleanEmail,
+        verifiedAt: null,
+        expiresAt: { gt: now },
+        NOT: { codeHash: { contains: ':' } },
+      },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -49,15 +76,16 @@ export async function sendEmailOtp(email: string, name?: string) {
       }
     }
 
-    // Invalidate all previous unverified OTPs for this email to prevent multiple concurrent active codes
+    // Invalidate all previous unverified citizen inquiry OTPs for this email
     await prisma.emailVerification.updateMany({
       where: {
         email: cleanEmail,
         verifiedAt: null,
-        expiresAt: { gt: new Date() },
+        expiresAt: { gt: now },
+        NOT: { codeHash: { contains: ':' } },
       },
       data: {
-        expiresAt: new Date(), // Expire immediately
+        expiresAt: now, // Expire immediately
       },
     });
 
@@ -67,7 +95,7 @@ export async function sendEmailOtp(email: string, name?: string) {
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiration
 
     // Persist hashed OTP record in Supabase database
-    await prisma.emailVerification.create({
+    const createdRecord = await prisma.emailVerification.create({
       data: {
         email: cleanEmail,
         codeHash,
@@ -76,31 +104,31 @@ export async function sendEmailOtp(email: string, name?: string) {
       },
     });
 
-    // In development mode only, log for debugging convenience
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[DEV OTP LOG] Recipient: ${cleanEmail} | OTP: ${otpCode}`);
-    }
+    // Bind pending verification ID to this browser for secure cross-tab / cross-device link sync
+    await setPendingEmailOtpCookie({
+      verificationId: createdRecord.id,
+      email: cleanEmail,
+      ttlMinutes: 10,
+    });
+
+    const liveOrigin = originOverride?.trim() || (await resolveCurrentOrigin());
 
     // Send email via Gmail REST API / SMTP
-    const emailResult = await sendVerificationOtpEmail(cleanEmail, otpCode, name);
+    const emailResult = await sendVerificationOtpEmail(cleanEmail, otpCode, name, liveOrigin);
 
     if (emailResult.success) {
       return {
         success: true,
+        verificationId: createdRecord.id,
+        email: cleanEmail,
         message: `A 6-digit verification code has been sent to ${cleanEmail}. Please check your inbox (and spam folder).`,
       };
     } else {
       console.error(`[OTP Error] Failed to send email to ${cleanEmail}:`, emailResult.error);
 
-      // In development mode, allow simulator fallback if email gateway is unconfigured
-      if (process.env.NODE_ENV !== 'production') {
-        return {
-          success: true,
-          devMode: true,
-          devCode: otpCode,
-          message: `[Dev Mode] Verification code generated: ${otpCode}. (Configure Gmail API / App Password for live delivery)`,
-        };
-      }
+      await prisma.emailVerification
+        .deleteMany({ where: { id: createdRecord.id, verifiedAt: null } })
+        .catch(() => {});
 
       return {
         success: false,
@@ -136,12 +164,13 @@ export async function verifyEmailOtp(email: string, inputCode: string) {
       return { success: false, message: 'Verification code must be exactly 6 digits.' };
     }
 
-    // Find the latest active unverified record for this email
+    // Find the latest active unverified citizen inquiry OTP record for this email
     const record = await prisma.emailVerification.findFirst({
       where: {
         email: cleanEmail,
         verifiedAt: null,
         expiresAt: { gt: new Date() },
+        NOT: { codeHash: { contains: ':' } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -202,6 +231,7 @@ export async function verifyEmailOtp(email: string, inputCode: string) {
       method: 'gmail_otp',
       ttlMinutes: 180,
     });
+    await clearPendingEmailOtpCookie();
 
     return {
       success: true,

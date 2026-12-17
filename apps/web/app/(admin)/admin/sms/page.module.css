@@ -1318,6 +1318,181 @@
   padding: 16px;
 }
 
+/* ---- Floating Compose SMS Modal ---- */
+.composeOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 30, 22, 0.48);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 960;
+  padding: 20px;
+  animation: composeFadeIn 0.16s ease-out;
+}
+
+@keyframes composeFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.composeModal {
+  width: 100%;
+  max-width: 1040px;
+  max-height: 90vh;
+  background: var(--bg-page, #FAF9F6);
+  border: 1px solid var(--admin-border);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(13, 35, 24, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: composeSlideUp 0.18s ease-out;
+}
+
+@keyframes composeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.composeModalHeader {
+  padding: 14px 20px;
+  background: var(--admin-panel-bg, #FFFFFF);
+  border-bottom: 1px solid var(--admin-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.composeHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.composeModalTitle {
+  margin: 0;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
+}
+
+.composeCreditPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--status-ok-bg, #EBF5EF);
+  border: 1px solid var(--status-ok-border, #B8DEC7);
+  color: var(--primary-text, #165235);
+  font-variant-numeric: tabular-nums;
+}
+
+.composeCloseBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.composeCloseBtn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: var(--primary);
+}
+
+.composeModalBody {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.composeModalFooter {
+  padding: 13px 20px;
+  background: var(--admin-panel-bg, #FFFFFF);
+  border-top: 1px solid var(--admin-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+/* Floating Action Button (bottom-right quick trigger) */
+.floatingComposeFab {
+  position: fixed;
+  right: 26px;
+  bottom: 26px;
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #FFFFFF;
+  font-size: 0.84rem;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(20, 74, 46, 0.32);
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.floatingComposeFab:hover {
+  background: var(--primary-secondary);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(20, 74, 46, 0.38);
+}
+
+@media (max-width: 640px) {
+  .composeOverlay {
+    padding: 10px;
+  }
+
+  .composeModal {
+    max-height: 94vh;
+    border-radius: 12px;
+  }
+
+  .composeModalBody {
+    padding: 14px;
+  }
+
+  .floatingComposeFab {
+    right: 16px;
+    bottom: 16px;
+    padding: 10px 15px;
+  }
+}
+
 .modalBox {
   background: var(--admin-modal-bg);
   border: 1px solid var(--admin-modal-border);

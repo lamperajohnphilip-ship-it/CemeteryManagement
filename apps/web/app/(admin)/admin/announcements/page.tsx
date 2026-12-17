@@ -47,10 +47,11 @@ export default function AnnouncementsPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formTitle, setFormTitle] = useState('');
   const [formCategory, setFormCategory] = useState('General');
-  const [formVisibility, setFormVisibility] = useState('Public (Visible to all)');
+  const [formVisibility, setFormVisibility] = useState('Public');
   const [formContent, setFormContent] = useState('');
   const [formValidFrom, setFormValidFrom] = useState(new Date().toISOString().split('T')[0]);
   const [formValidUntil, setFormValidUntil] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const fetchAnnouncements = async (force = false) => {
     const cached = !force ? getAdminClientCache<Announcement[]>('announcements:list', 45_000) : null;
@@ -103,18 +104,22 @@ export default function AnnouncementsPage() {
     setCurrentPage(1);
   }, [debouncedFilterSearch, filterStatus, filterDate]);
 
-  const activeCount = announcements.filter(a => a.status === 'active').length;
-  const archivedCount = announcements.filter(a => a.status === 'archived').length;
-  const total = announcements.length;
-
   const totalFiltered = filteredAnnouncements.length;
   const totalPages = Math.ceil(totalFiltered / itemsPerPage) || 1;
-  const startIdx = (currentPage - 1) * itemsPerPage;
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIdx = (safeCurrentPage - 1) * itemsPerPage;
   const pageItems = filteredAnnouncements.slice(startIdx, startIdx + itemsPerPage);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   const resetForm = () => {
     setFormTitle('');
     setFormCategory('General');
+    setFormVisibility('Public');
     setFormContent('');
     setFormValidFrom(new Date().toISOString().split('T')[0]);
     setFormValidUntil('');
@@ -122,35 +127,41 @@ export default function AnnouncementsPage() {
   };
 
   const handleSave = async (status: string) => {
-    if (!formTitle || !formContent) {
+    if (saving) return;
+    if (!formTitle.trim() || !formContent.trim()) {
       alert("Title and content are required.");
       return;
     }
 
-    const payload: any = {
-      ...(editingId ? { id: editingId } : {}),
-      title: formTitle,
-      content: formContent,
-      category: formCategory,
-      badge: formCategory.toUpperCase(),
-      visibility: formVisibility || 'Public',
-      status: status,
-      validFrom: formValidFrom || '',
-      validUntil: formValidUntil || '',
-    };
+    setSaving(true);
+    try {
+      const payload: any = {
+        ...(editingId ? { id: editingId } : {}),
+        title: formTitle.trim(),
+        content: formContent.trim(),
+        category: formCategory,
+        badge: formCategory.toUpperCase(),
+        visibility: formVisibility || 'Public',
+        status: status,
+        validFrom: formValidFrom || '',
+        validUntil: formValidUntil || '',
+      };
 
-    const res = await saveAnnouncement(payload);
-    if (res.success) {
-      await fetchAnnouncements(true);
-      setShowCompose(false);
-      resetForm();
-    } else {
-      console.error('Announcement save failed:', res.error);
-      alert(
-        status === 'draft'
-          ? 'Failed to save draft. Please try again.'
-          : 'Failed to publish announcement. Please try again.'
-      );
+      const res = await saveAnnouncement(payload);
+      if (res.success) {
+        await fetchAnnouncements(true);
+        setShowCompose(false);
+        resetForm();
+      } else {
+        console.error('Announcement save failed:', res.error);
+        alert(
+          status === 'draft'
+            ? 'Failed to save draft. Please try again.'
+            : 'Failed to publish announcement. Please try again.'
+        );
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -190,21 +201,6 @@ export default function AnnouncementsPage() {
     <div style={{ padding: '0 10px' }}>
       <div className={styles.pageHeader}>
         <h3>Announcements</h3>
-      </div>
-
-      <div className={styles.statsGrid}>
-        <div className={styles.statCard}>
-          <div className={styles.statLabel}>Total Announcements</div>
-          <div className={styles.statNumber}>{total}</div>
-        </div>
-        <div className={styles.statCard}>
-          <div className={styles.statLabel}>Active</div>
-          <div className={styles.statNumber}>{activeCount}</div>
-        </div>
-        <div className={styles.statCard}>
-          <div className={styles.statLabel}>Archived</div>
-          <div className={styles.statNumber}>{archivedCount}</div>
-        </div>
       </div>
 
       <div className={styles.actionBar}>
@@ -261,13 +257,14 @@ export default function AnnouncementsPage() {
             </div>
             <div className={styles.formGroup}>
               <label className={styles.formLabel}>Visibility</label>
-              <input
-                type="text"
+              <select
                 className={styles.formInput}
-                value="Public"
-                readOnly
-                style={{ cursor: 'default', opacity: 0.7 }}
-              />
+                value={formVisibility.toLowerCase().startsWith('internal') ? 'Internal Staff' : 'Public'}
+                onChange={(e) => setFormVisibility(e.target.value)}
+              >
+                <option value="Public">Public (Visible to Citizens)</option>
+                <option value="Internal Staff">Internal Staff Only</option>
+              </select>
             </div>
           </div>
           <div className={styles.formGroup}>
@@ -286,9 +283,9 @@ export default function AnnouncementsPage() {
             </div>
           </div>
           <div className={styles.composeActions}>
-            <button className={styles.btnOutline} onClick={() => { setShowCompose(false); resetForm(); }}>Cancel</button>
-            <button className={styles.btnGold} onClick={() => handleSave('active')}>Publish</button>
-            <button className={styles.btnOutline} onClick={() => handleSave('draft')}>Save Draft</button>
+            <button className={styles.btnOutline} disabled={saving} onClick={() => { setShowCompose(false); resetForm(); }}>Cancel</button>
+            <button className={styles.btnGold} disabled={saving} onClick={() => handleSave('active')}>{saving ? 'Saving…' : 'Publish'}</button>
+            <button className={styles.btnOutline} disabled={saving} onClick={() => handleSave('draft')}>{saving ? 'Saving…' : 'Save Draft'}</button>
           </div>
         </div>
       )}
@@ -349,7 +346,7 @@ export default function AnnouncementsPage() {
             {Array.from({ length: totalPages }).map((_, i) => (
               <button
                 key={i}
-                className={`${styles.pageBtn} ${currentPage === i + 1 ? styles.pageBtnActive : ''}`}
+                className={`${styles.pageBtn} ${safeCurrentPage === i + 1 ? styles.pageBtnActive : ''}`}
                 onClick={() => setCurrentPage(i + 1)}
               >
                 {i + 1}
