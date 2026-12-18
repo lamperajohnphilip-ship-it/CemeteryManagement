@@ -8,7 +8,9 @@ import {
   ActivityIndicator,
   Platform,
   RefreshControl,
+  useWindowDimensions,
 } from 'react-native';
+import RenderHTML from 'react-native-render-html';
 import { themeColors, Theme } from '../../App';
 
 interface ScreenProps {
@@ -20,16 +22,19 @@ interface Announcement {
   id: number;
   title: string;
   category: string;
-  badge?: string;
+  badge?: string | null;
   date: string;
   content: string;
-  status: string;
-  visibility: string;
+  status?: string;
+  visibility?: string;
+  validFrom?: string | null;
+  validUntil?: string | null;
 }
 
 export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) {
   const colors = themeColors[theme];
   const styles = getStyles(colors);
+  const { width } = useWindowDimensions();
   const [currentFilter, setCurrentFilter] = useState('all');
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,10 +112,51 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
     }
   };
 
+  const normalizeCategory = (category: string) => {
+    const value = category.toLowerCase().trim();
+    if (value.startsWith('event')) return 'event';
+    if (value.startsWith('holiday')) return 'holiday';
+    if (value.startsWith('notice')) return 'notice';
+    if (value.startsWith('maint')) return 'maintenance';
+    if (value.startsWith('emerg')) return 'emergency';
+    if (value.startsWith('general') || value.startsWith('info')) return 'general';
+    return value || 'general';
+  };
+
+  const categoryLabel = (category: string) => {
+    switch (category) {
+      case 'all': return 'ALL POSTS';
+      case 'event': return 'EVENTS';
+      case 'notice': return 'NOTICES';
+      case 'holiday': return 'HOLIDAYS';
+      case 'maintenance': return 'MAINTENANCE';
+      case 'emergency': return 'EMERGENCIES';
+      case 'general': return 'GENERAL';
+      default: return category.toUpperCase();
+    }
+  };
+
+  const formatSchedule = (from?: string | null, until?: string | null) => {
+    const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+    if (from && until) {
+      return `${new Date(from).toLocaleDateString('en-US', options)} – ${new Date(until).toLocaleDateString('en-US', options)}`;
+    }
+    if (from) return `Starting ${new Date(from).toLocaleDateString('en-US', options)}`;
+    if (until) return `Until ${new Date(until).toLocaleDateString('en-US', options)}`;
+    return null;
+  };
+
+  const publicAnnouncements = announcements.filter(
+    (announcement) => (announcement.status || 'active').toLowerCase() === 'active',
+  );
+  const categories = [
+    'all',
+    ...Array.from(new Set(publicAnnouncements.map((announcement) => normalizeCategory(announcement.category)))),
+  ];
+
   const filteredAnnouncements = announcements.filter(a => {
-    const isPublic = a.status === 'active' && a.visibility === 'Public (Visible to all)';
-    if (!isPublic) return false;
-    return currentFilter === 'all' || a.category.toLowerCase() === currentFilter;
+    if ((a.status || 'active').toLowerCase() !== 'active') return false;
+    return currentFilter === 'all' || normalizeCategory(a.category) === currentFilter;
   });
 
   return (
@@ -118,14 +164,14 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
       {/* Header Info */}
       <View style={[styles.annHeader, { borderBottomColor: colors.goldBorder }]}>
         <Text style={[styles.subhead, { color: colors.gold }]}>MUNICIPALITY OF JASAAN · CEMETERY OFFICE</Text>
-        <Text style={[styles.title, { color: colors.text }]}>ANNOUNCEMENTS</Text>
-        <Text style={[styles.description, { color: colors.textMuted }]}>Official notices, events & updates from the cemetery office</Text>
+        <Text style={[styles.title, { color: colors.text }]}>ANNOUNCEMENTS &amp; EVENTS</Text>
+        <Text style={[styles.description, { color: colors.textMuted }]}>Official notices, scheduled events &amp; updates from the cemetery administration office</Text>
       </View>
 
       {/* Filter Tabs */}
       <View style={[styles.filterTabsWrap, { borderBottomColor: colors.divider }]}>
         <ScrollView horizontal={true} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterTabs}>
-          {['all', 'notices', 'events', 'alerts', 'info'].map((filter) => (
+          {categories.map((filter) => (
             <TouchableOpacity
               key={filter}
               style={[styles.filterTab, { borderColor: colors.boneMuted }, currentFilter === filter && { backgroundColor: colors.gold, borderColor: colors.gold }]}
@@ -133,7 +179,9 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
               activeOpacity={0.7}
             >
               <Text style={[styles.filterTabText, { color: colors.boneMuted }, currentFilter === filter && { color: colors.stone }]}>
-                {filter === 'all' ? 'ALL POSTS' : filter.toUpperCase()}
+                {categoryLabel(filter)} ({filter === 'all'
+                  ? publicAnnouncements.length
+                  : publicAnnouncements.filter((announcement) => normalizeCategory(announcement.category) === filter).length})
               </Text>
             </TouchableOpacity>
           ))}
@@ -166,17 +214,34 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
                 <View style={styles.cardHeader}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>{ann.title}</Text>
                   <View style={styles.cardMeta}>
-                    <View style={[styles.badge, { backgroundColor: colors.gold }]}>
-                      <Text style={[styles.badgeText, { color: colors.stone }]}>{ann.badge || ann.category.toUpperCase()}</Text>
+                  <View style={[styles.badge, { backgroundColor: colors.gold }]}>
+                    <Text style={[styles.badgeText, { color: colors.stone }]}>{ann.badge || categoryLabel(normalizeCategory(ann.category))}</Text>
                     </View>
                     <Text style={[styles.cardDate, { color: colors.textMuted }]}>📅 {formatDate(ann.date)}</Text>
                   </View>
+                  {formatSchedule(ann.validFrom, ann.validUntil) ? (
+                  <Text style={[styles.cardDate, { color: colors.textMuted, marginTop: 8 }]}>
+                    🗓️ Schedule: {formatSchedule(ann.validFrom, ann.validUntil)}
+                  </Text>
+                  ) : null}
                 </View>
 
                 {/* Announcement Content */}
-                <Text style={[styles.cardBody, { color: colors.boneMuted }]}>
-                  {ann.content.replace(/<[^>]*>/g, '')}
-                </Text>
+                <View style={styles.cardBody}>
+                  <RenderHTML
+                    contentWidth={Math.max(width - 72, 0)}
+                    source={{ html: ann.content }}
+                    baseStyle={{ color: colors.boneMuted, fontSize: 13, lineHeight: 20 }}
+                    tagsStyles={{
+                      p: { marginTop: 4, marginBottom: 8 },
+                      ul: { marginTop: 4, marginBottom: 8 },
+                      ol: { marginTop: 4, marginBottom: 8 },
+                      h1: { color: colors.text, fontSize: 20 },
+                      h2: { color: colors.text, fontSize: 17 },
+                      h3: { color: colors.text, fontSize: 15 },
+                    }}
+                  />
+                </View>
 
               </View>
             ))
@@ -319,9 +384,6 @@ const getStyles = (colors: any) => StyleSheet.create({
     color: colors.boneDim,
   },
   cardBody: {
-    fontSize: 13,
-    lineHeight: 20,
-    color: colors.boneMuted,
     marginBottom: 16,
   },
   toast: {

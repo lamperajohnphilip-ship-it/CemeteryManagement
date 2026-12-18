@@ -11,6 +11,7 @@ import {
   getGraveLayerPerson,
   getGraveLayerStatus,
   isPublicCemeteryMaps,
+  type GravePlotStatus,
   type PublicCemeteryMap,
   type PublicGravePlot,
 } from '../../../lib/cemetery-map';
@@ -27,6 +28,23 @@ interface PublicMapResponse {
   updatedAt?: string | null;
   error?: string;
 }
+
+type PlotStatusFilter = 'all' | GravePlotStatus;
+type MapOverviewFilter = 'all' | 'ready' | 'coming-soon';
+
+const plotStatusFilters: { value: PlotStatusFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'available', label: 'Available' },
+  { value: 'occupied', label: 'Occupied' },
+  { value: 'reserved', label: 'Reserved' },
+  { value: 'maintenance', label: 'Maintenance' },
+];
+
+const mapOverviewFilters: { value: MapOverviewFilter; label: string }[] = [
+  { value: 'all', label: 'All maps' },
+  { value: 'ready', label: 'Ready to explore' },
+  { value: 'coming-soon', label: 'Coming soon' },
+];
 
 async function loadPublicMaps(): Promise<{ maps: PublicCemeteryMap[]; updatedAt: string | null }> {
   const response = await fetch('/api/cemetery-layout', { cache: 'no-store' });
@@ -54,6 +72,54 @@ function getDefaultPlotId(map: PublicCemeteryMap | undefined): string {
 
 function isMapPublished(map: PublicCemeteryMap | undefined): map is PublicCemeteryMap {
   return Boolean(map && map.publicationStatus !== 'creating');
+}
+
+function CemeteryMapThumbnail({ map }: { map: PublicCemeteryMap }) {
+  const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
+  const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+
+  return (
+    <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      {map.roads.map(road => (
+        <polyline
+          key={road.id}
+          points={road.points.map(point => `${point.x},${point.y}`).join(' ')}
+          fill="none"
+          stroke="#d8d1b3"
+          strokeWidth={Math.max(road.width, 5)}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
+      {map.plots.map((plot, index) => {
+        const position = plot.position ?? getDefaultPlotPosition(
+          index,
+          map.id === 'lower-cemetery',
+        );
+
+        return (
+          <rect
+            key={plot.id}
+            x={position.x}
+            y={position.y}
+            width={position.width}
+            height={position.height}
+            rx="2"
+            fill={plot.people.length
+              ? '#b9c9a7'
+              : plot.status === 'reserved'
+                ? '#b9d1d2'
+                : plot.status === 'maintenance'
+                  ? '#d9c58f'
+                  : '#d6d6cb'}
+            transform={position.rotation
+              ? `rotate(${position.rotation} ${position.x + position.width / 2} ${position.y + position.height / 2})`
+              : undefined}
+          />
+        );
+      })}
+    </svg>
+  );
 }
 
 function getGraveSearchMatchScore(plot: PublicGravePlot, query: string): number {
@@ -96,8 +162,12 @@ function formatPersonDate(value: string): string {
 export default function MappingPage() {
   const [maps, setMaps] = useState<PublicCemeteryMap[]>([]);
   const [selectedMapId, setSelectedMapId] = useState('');
+  const [isOverviewOpen, setIsOverviewOpen] = useState(true);
+  const [overviewSearchText, setOverviewSearchText] = useState('');
+  const [overviewFilter, setOverviewFilter] = useState<MapOverviewFilter>('all');
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [selectedLayerIndex, setSelectedLayerIndex] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<PlotStatusFilter>('all');
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -107,6 +177,7 @@ export default function MappingPage() {
   const [isMapFullscreen, setIsMapFullscreen] = useState(false);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [isSwitchingMap, setIsSwitchingMap] = useState(false);
+  const [switchingMap, setSwitchingMap] = useState<PublicCemeteryMap | null>(null);
   const mapSwitchTimerRef = useRef<number | null>(null);
   const [shareFeedback, setShareFeedback] = useState<{
     type: 'success' | 'error';
@@ -136,9 +207,11 @@ export default function MappingPage() {
   const searchSuggestionsId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const mapPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const mapPickerCloseRef = useRef<HTMLButtonElement>(null);
   const mapPickerCurrentRef = useRef<HTMLButtonElement>(null);
+  const mapOverviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const mapPickerDialogRef = useRef<HTMLElement>(null);
 
   const applyMapData = useCallback((nextMaps: PublicCemeteryMap[], nextUpdatedAt: string | null) => {
@@ -256,6 +329,7 @@ export default function MappingPage() {
     const plotId = params.get('grave');
     const requestedLayerIndex = Number(params.get('layer') ?? 0);
     if (!mapId && !plotId) return;
+    setIsOverviewOpen(false);
 
     const sharedMap = maps.find(map => map.id === mapId && isMapPublished(map));
     const sharedPlot = sharedMap?.plots.find(plot => plot.id === plotId);
@@ -361,6 +435,18 @@ export default function MappingPage() {
   const activeLayerStatus = selectedPlot
     ? getGraveLayerStatus(selectedPlot, activeLayerIndex)
     : 'available';
+  const plotStatusCounts = useMemo(() => {
+    const counts: Record<GravePlotStatus, number> = {
+      available: 0,
+      occupied: 0,
+      reserved: 0,
+      maintenance: 0,
+    };
+    selectedMap?.plots.forEach(plot => {
+      counts[plot.status] += 1;
+    });
+    return counts;
+  }, [selectedMap]);
   const inquiryHref = useMemo(() => {
     if (!selectedMap || !selectedPlot) return '/inquiries';
     const graveLabel = /^\d+$/.test(selectedPlot.label.trim())
@@ -372,34 +458,81 @@ export default function MappingPage() {
     });
     return `/inquiries?${params.toString()}`;
   }, [activeLayerIndex, selectedMap, selectedPlot]);
-  const visiblePlotIds = useMemo(
-    () => new Set(selectedMap?.plots.map(plot => plot.id) ?? []),
-    [selectedMap],
-  );
+  const visiblePlotIds = useMemo(() => new Set(
+    (selectedMap?.plots ?? [])
+      .filter(plot => statusFilter === 'all' || plot.status === statusFilter)
+      .map(plot => plot.id),
+  ), [selectedMap, statusFilter]);
+  const mapOverviewFilterCounts = useMemo(() => {
+    const ready = maps.filter(map => isMapPublished(map)).length;
+    return {
+      all: maps.length,
+      ready,
+      'coming-soon': maps.length - ready,
+    };
+  }, [maps]);
+  const filteredOverviewMaps = useMemo(() => {
+    const normalizedSearch = overviewSearchText.trim().toLocaleLowerCase();
+    return maps.filter(map => {
+      const matchesSearch = !normalizedSearch ||
+        map.name.toLocaleLowerCase().includes(normalizedSearch);
+      const matchesAvailability = overviewFilter === 'all' ||
+        (overviewFilter === 'ready' && isMapPublished(map)) ||
+        (overviewFilter === 'coming-soon' && !isMapPublished(map));
+      return matchesSearch && matchesAvailability;
+    });
+  }, [maps, overviewFilter, overviewSearchText]);
   const selectMap = (map: PublicCemeteryMap) => {
     if (!isMapPublished(map)) return;
-    if (map.id === selectedMapId) {
+    if (map.id === selectedMapId && !isOverviewOpen) {
       setIsMapPickerOpen(false);
-      mapPickerTriggerRef.current?.focus();
+      setIsDetailsOpen(false);
+      window.requestAnimationFrame(() => mapPickerTriggerRef.current?.focus());
       return;
     }
     setIsMapPickerOpen(false);
+    setSwitchingMap(map);
     setIsSwitchingMap(true);
     if (mapSwitchTimerRef.current !== null) window.clearTimeout(mapSwitchTimerRef.current);
     mapSwitchTimerRef.current = window.setTimeout(() => {
+      setIsOverviewOpen(false);
       setIsMapFullscreen(false);
       setSelectedMapId(map.id);
       setSelectedPlotId(getDefaultPlotId(map) || null);
       setSelectedLayerIndex(0);
+      setStatusFilter('all');
       setSharedLocationPlotId(null);
       setShareFeedback(null);
       setSearchError('');
       setZoom(1);
       setIsDetailsOpen(false);
       setIsSwitchingMap(false);
+      setSwitchingMap(null);
       mapSwitchTimerRef.current = null;
       mapPickerTriggerRef.current?.focus();
     }, 420);
+  };
+
+  const showMapOverview = () => {
+    const pageUrl = new URL(window.location.href);
+    ['map', 'grave', 'layer', 'locate'].forEach(param => {
+      pageUrl.searchParams.delete(param);
+    });
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${pageUrl.pathname}${pageUrl.search}${pageUrl.hash}`,
+    );
+    setIsOverviewOpen(true);
+    setIsMapFullscreen(false);
+    setIsDetailsOpen(false);
+    setIsMapPickerOpen(false);
+    setIsSearchOpen(false);
+    setIsRouteGuideVisible(false);
+    setSharedLocationPlotId(null);
+    setSearchError('');
+    setShareFeedback(null);
+    window.requestAnimationFrame(() => mapOverviewHeadingRef.current?.focus());
   };
 
   const toggleMapFullscreen = () => {
@@ -413,6 +546,16 @@ export default function MappingPage() {
     }
   };
 
+  const openWalkingDirections = () => {
+    setIsDetailsOpen(false);
+    setIsSearchOpen(false);
+    setSearchError('');
+    setIsRouteGuideVisible(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById('public-walking-route-guide')?.focus();
+    });
+  };
+
   const selectGraveSuggestion = (plot: PublicGravePlot) => {
     const subgraveMatch = /^(.+)\.(\d+)$/.exec(searchQuery);
     const requestedLayerIndex = subgraveMatch &&
@@ -424,6 +567,7 @@ export default function MappingPage() {
     );
     const matchedPerson = matchedPersonIndex >= 0 ? plot.people[matchedPersonIndex] : undefined;
     setSelectedPlotId(plot.id);
+    setStatusFilter('all');
     setSelectedLayerIndex(
       requestedLayerIndex !== null && requestedLayerIndex < getGraveLayerCount(plot)
         ? requestedLayerIndex
@@ -494,6 +638,11 @@ export default function MappingPage() {
     }
   };
 
+  const closeGraveDetails = () => {
+    setIsDetailsOpen(false);
+    window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
+  };
+
   const selectPlot = useCallback((plot: PublicGravePlot) => {
     setSelectedPlotId(plot.id);
     setSelectedLayerIndex(0);
@@ -513,6 +662,188 @@ export default function MappingPage() {
           <span>{error}</span>
           <button type="button" onClick={() => void refreshMaps()}>Retry</button>
         </div>
+      ) : isOverviewOpen ? (
+        <section className={styles.mapOverview} aria-labelledby="map-overview-title">
+          <header className={styles.mapOverviewHeader}>
+            <div className={styles.mapOverviewIntro}>
+              <span className={styles.panelEyebrow}>PUBLIC CEMETERY MAPS</span>
+              <h1 ref={mapOverviewHeadingRef} id="map-overview-title" tabIndex={-1}>
+                Find a location, with care.
+              </h1>
+              <p>
+                Explore cemetery layouts, check plot availability, and find the right resting place.
+              </p>
+            </div>
+            <div className={styles.mapOverviewSummary} aria-label={`${maps.length} cemetery maps`}>
+              <span>MAPS</span>
+              <strong>{maps.length}</strong>
+              <small>{mapOverviewFilterCounts.ready} ready to explore</small>
+            </div>
+          </header>
+
+          {maps.length > 0 ? (
+            <>
+              <div className={styles.mapOverviewSectionHeader}>
+                <div>
+                  <h2>Explore cemetery maps</h2>
+                  <p>Select a layout to view its plots and grave details.</p>
+                </div>
+                <span>
+                  {filteredOverviewMaps.length === maps.length
+                    ? `${maps.length} ${maps.length === 1 ? 'cemetery map' : 'cemetery maps'}`
+                    : `${filteredOverviewMaps.length} of ${maps.length} maps`}
+                </span>
+              </div>
+              <div className={styles.mapOverviewToolbar}>
+                <div className={styles.mapOverviewSearch}>
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <circle cx="8.8" cy="8.8" r="5.8" />
+                    <path d="m13.2 13.2 4 4" />
+                  </svg>
+                  <input
+                    type="search"
+                    value={overviewSearchText}
+                    onChange={event => setOverviewSearchText(event.target.value)}
+                    aria-label="Search cemetery maps by name"
+                    placeholder="Search cemetery maps"
+                  />
+                  {overviewSearchText && (
+                    <button
+                      type="button"
+                      aria-label="Clear map search"
+                      onClick={() => setOverviewSearchText('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div className={styles.mapOverviewFilters} role="group" aria-label="Filter maps by availability">
+                  {mapOverviewFilters.map(filter => (
+                    <button
+                      key={filter.value}
+                      type="button"
+                      className={`${styles.mapOverviewFilter} ${overviewFilter === filter.value ? styles.mapOverviewFilterActive : ''}`}
+                      aria-pressed={overviewFilter === filter.value}
+                      onClick={() => setOverviewFilter(filter.value)}
+                    >
+                      <span>{filter.label}</span>
+                      <small>{mapOverviewFilterCounts[filter.value]}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {filteredOverviewMaps.length > 0 ? (
+                <div className={styles.mapOverviewGrid}>
+                  {filteredOverviewMaps.map((map, index) => {
+                  const isPublished = isMapPublished(map);
+                  const occupiedPlotCount = map.occupiedPlotCount ??
+                    map.plots.filter(plot => plot.status === 'occupied').length;
+                  const availablePlotCount = map.plots.filter(plot => plot.status === 'available').length;
+                  const isSelecting = switchingMap?.id === map.id;
+
+                  return (
+                    <button
+                      key={map.id}
+                      type="button"
+                      className={`${styles.mapOverviewCard} ${isSelecting ? styles.mapOverviewCardSelecting : ''} ${!isPublished ? styles.mapOverviewCardUnavailable : ''}`}
+                      style={{ animationDelay: `${Math.min(index, 7) * 65}ms` }}
+                      disabled={!isPublished}
+                      aria-busy={isSelecting}
+                      aria-label={`${map.name}, ${isPublished ? 'ready to explore' : 'available soon'}`}
+                      onClick={() => selectMap(map)}
+                    >
+                      <span className={styles.mapOverviewPreview}>
+                        <CemeteryMapThumbnail map={map} />
+                        <span className={styles.mapOverviewPreviewLabel}>CEMETERY LAYOUT</span>
+                        {isPublished ? (
+                          <span className={styles.mapOverviewAvailability}>READY TO EXPLORE</span>
+                        ) : (
+                          <span className={styles.mapOverviewUnavailableOverlay} aria-hidden="true">
+                            <span className={styles.mapOverviewUnavailableIcon}>
+                              <svg viewBox="0 0 24 24" fill="none">
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M12 6.5V12l4 2.5" />
+                                <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+                              </svg>
+                            </span>
+                            <strong>AVAILABLE SOON</strong>
+                            <small>This map is being prepared</small>
+                          </span>
+                        )}
+                      </span>
+                      <span className={styles.mapOverviewCardContent}>
+                        <span className={styles.mapOverviewCardEyebrow}>
+                          MAP {String(index + 1).padStart(2, '0')}
+                        </span>
+                        <strong className={styles.mapOverviewCardTitle}>{map.name}</strong>
+                        <span className={styles.mapOverviewCardStats}>
+                          <span>{map.plots.length.toLocaleString()} plots</span>
+                          <span>{occupiedPlotCount.toLocaleString()} occupied</span>
+                          <span>{availablePlotCount.toLocaleString()} available</span>
+                        </span>
+                        <span className={styles.mapOverviewCardAction}>
+                          {isPublished ? 'Explore map' : (
+                            <span className={styles.mapOverviewComingSoonAction}>
+                              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                                <circle cx="8" cy="8" r="6" />
+                                <path d="M8 4.5V8l2.2 1.4" />
+                              </svg>
+                              Map in preparation
+                            </span>
+                          )}
+                          {isPublished && (
+                            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                              <path d="M3.5 10h13m-5-5 5 5-5 5" />
+                            </svg>
+                          )}
+                          {!isPublished && (
+                            <span className={styles.mapOverviewComingSoonTag}>SOON</span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                    );
+                  })}
+                  </div>
+                ) : (
+                  <div className={styles.mapOverviewFilteredEmpty} role="status">
+                    <span className={styles.mapOverviewFilteredEmptyIcon} aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none">
+                        <circle cx="10.5" cy="10.5" r="6.5" />
+                        <path d="m15.5 15.5 5 5" />
+                      </svg>
+                    </span>
+                    <div>
+                      <strong>No matching maps</strong>
+                      <p>Try a different name or availability filter.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.mapOverviewClearFilters}
+                      onClick={() => {
+                        setOverviewSearchText('');
+                        setOverviewFilter('all');
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                )}
+            </>
+          ) : (
+            <div className={styles.mapOverviewEmpty}>
+              <span className={styles.mapOverviewEmptyIcon} aria-hidden="true">
+                <svg viewBox="0 0 32 32" fill="none">
+                  <path d="m4 8 8-3 8 3 8-3v19l-8 3-8-3-8 3V8Z" />
+                  <path d="M12 5v19m8-16v19" />
+                  <circle cx="16" cy="14" r="2.5" />
+                </svg>
+              </span>
+              <h2>No cemetery maps yet</h2>
+              <p>Public maps will appear here when they are ready to explore.</p>
+            </div>
+          )}
+        </section>
       ) : selectedMap ? (
         <div className={`${styles.workspace} ${!isDetailsOpen ? styles.detailsClosedWorkspace : ''}`}>
           <section
@@ -546,11 +877,9 @@ export default function MappingPage() {
                   ref={mapPickerTriggerRef}
                   type="button"
                   className={styles.selectMapButton}
-                  onClick={() => {
-                    setIsMapFullscreen(false);
-                    setIsMapPickerOpen(true);
-                  }}
-                  aria-haspopup="dialog"
+                  onClick={showMapOverview}
+                  aria-label="Choose a cemetery map"
+                  title="Choose a cemetery map"
                 >
                   <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
                     <path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" />
@@ -574,7 +903,7 @@ export default function MappingPage() {
                 selectedPlotId={selectedPlotId}
                 visiblePlotIds={visiblePlotIds}
                 focusPlotId={sharedLocationPlotId}
-                isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen && !isMapPickerOpen}
+                isRouteGuideVisible={isRouteGuideVisible && !isDetailsOpen && !isMapPickerOpen && !isSearchOpen}
                 showSectionGridToggle={!isDetailsOpen && !isMapPickerOpen}
                 zoom={zoom}
                 onZoomChange={setZoom}
@@ -660,6 +989,7 @@ export default function MappingPage() {
                       </button>
                     )}
                     <button
+                      ref={searchTriggerRef}
                       type="button"
                       className={styles.findButton}
                       onClick={() => {
@@ -667,6 +997,7 @@ export default function MappingPage() {
                           searchFormRef.current?.requestSubmit();
                           return;
                         }
+                        if (!isSearchOpen) setIsRouteGuideVisible(false);
                         setIsSearchOpen(open => !open);
                         setSearchError('');
                       }}
@@ -731,30 +1062,61 @@ export default function MappingPage() {
                       )
                     )}
                   </form>
-                  <button
-                    type="button"
-                    className={styles.routeToggleButton}
-                    aria-label={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
-                    aria-pressed={isRouteGuideVisible}
-                    title={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
-                    onClick={() => setIsRouteGuideVisible(visible => !visible)}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                      <path d="m1.5 22.5 4.2-13h8.1l4.2 13h-16.5Z" fill="currentColor" stroke="none" />
-                      <path d="m8.1 11.2-.5 1.6m-.7 2.1-.5 1.6m-.7 2.1-.4 1.2m5.9-8.6.1 1.7m.1 2.1.1 1.7m.1 2.1.1 1.2" stroke="#17130a" strokeLinecap="round" strokeWidth="1.2" />
-                      <path d="M16 1.2a5.2 5.2 0 0 0-5.2 5.2c0 3.8 5.2 9.2 5.2 9.2s5.2-5.4 5.2-9.2A5.2 5.2 0 0 0 16 1.2Z" fill="currentColor" stroke="#17130a" strokeWidth="1.2" />
-                      <circle cx="16" cy="6.4" r="2.4" fill="#17130a" stroke="none" />
-                      <circle cx="16" cy="6.4" r="1.2" fill="currentColor" stroke="none" />
-                    </svg>
-                  </button>
                   {searchError && <p className={styles.mapSearchError} role="status">{searchError}</p>}
                 </div>
+              )}
+              {!isDetailsOpen && !isMapPickerOpen && (
+                <button
+                  type="button"
+                  className={styles.routeToggleButton}
+                  data-map-control="true"
+                  aria-label={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
+                  aria-pressed={isRouteGuideVisible}
+                  title={isRouteGuideVisible ? 'Hide walking guide' : 'Show walking guide'}
+                  onPointerDown={event => event.stopPropagation()}
+                  onClick={() => {
+                    setIsSearchOpen(false);
+                    setIsRouteGuideVisible(visible => !visible);
+                  }}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="m1.5 22.5 4.2-13h8.1l4.2 13h-16.5Z" fill="currentColor" stroke="none" />
+                    <path d="m8.1 11.2-.5 1.6m-.7 2.1-.5 1.6m-.7 2.1-.4 1.2m5.9-8.6.1 1.7m.1 2.1.1 1.7m.1 2.1.1 1.2" stroke="#17130a" strokeLinecap="round" strokeWidth="1.2" />
+                    <path d="M16 1.2a5.2 5.2 0 0 0-5.2 5.2c0 3.8 5.2 9.2 5.2 9.2s5.2-5.4 5.2-9.2A5.2 5.2 0 0 0 16 1.2Z" fill="currentColor" stroke="#17130a" strokeWidth="1.2" />
+                    <circle cx="16" cy="6.4" r="2.4" fill="#17130a" stroke="none" />
+                    <circle cx="16" cy="6.4" r="1.2" fill="currentColor" stroke="none" />
+                  </svg>
+                </button>
               )}
 
             </div>
 
             <footer className={styles.mapFooter}>
-              <span><i className={styles.selectedLegendDot} /> Selected location</span>
+              <div className={styles.mapStatusFilters} role="group" aria-label="Highlight graves by status">
+                {plotStatusFilters.map(filter => {
+                  const count = filter.value === 'all'
+                    ? selectedMap.plots.length
+                    : plotStatusCounts[filter.value];
+                  return (
+                    <button
+                      key={filter.value}
+                      type="button"
+                      className={`${styles.statusFilterChip} ${statusFilter === filter.value ? styles.statusFilterActive : ''}`}
+                      aria-pressed={statusFilter === filter.value}
+                      aria-label={`Highlight ${filter.value === 'all' ? 'all' : filter.label.toLocaleLowerCase()} graves, ${count} total`}
+                      title={`Highlight ${filter.value === 'all' ? 'all' : filter.label.toLocaleLowerCase()} graves`}
+                      onClick={() => setStatusFilter(filter.value)}
+                    >
+                      <i className={styles.statusFilterDot} data-status={filter.value} aria-hidden="true" />
+                      <span>{filter.label}</span>
+                      <span className={styles.statusFilterCount}>{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className={styles.mapFooterSelected}>
+                <i className={styles.selectedLegendDot} /> Selected location
+              </span>
               {freshnessMessage && (
                 <span className={styles.mapFreshnessNotice} role="status">
                   {freshnessMessage}
@@ -763,21 +1125,41 @@ export default function MappingPage() {
             </footer>
           </section>
 
+          {isDetailsOpen && (
+            <div
+              className={`${styles.mobileDetailsBackdrop} ${isMapFullscreen ? styles.fullscreenDetailsBackdrop : ''}`}
+              aria-hidden="true"
+              onClick={closeGraveDetails}
+            />
+          )}
           <aside
             className={`${styles.plotPanel} ${!isDetailsOpen ? styles.detailsClosed : ''} ${
               isDetailsOpen ? styles.mobileDetailsOpen : styles.mobileDetailsClosed
             } ${isMapFullscreen && isDetailsOpen ? styles.fullscreenDetailsPanel : ''}`}
-            aria-label="Grave details"
+            aria-labelledby="grave-details-heading"
+            onKeyDown={event => {
+              if (event.key === 'Escape') closeGraveDetails();
+            }}
           >
             <button
               type="button"
               className={styles.closeDetailsButton}
-              onClick={() => setIsDetailsOpen(false)}
+              onClick={closeGraveDetails}
               aria-label="Hide grave details"
               title="Hide grave details"
             >
               ×
             </button>
+            <h2 className={styles.detailsPanelHeading} id="grave-details-heading">
+              <span>GRAVE DETAILS</span>
+              <strong aria-live="polite">
+                {selectedPlot
+                  ? /^\d+$/.test(selectedPlot.label.trim())
+                    ? `Grave ${getGraveLayerLabel(selectedPlot.label.trim(), activeLayerIndex)}`
+                    : getGraveLayerLabel(selectedPlot.label, activeLayerIndex)
+                  : 'Choose a grave'}
+              </strong>
+            </h2>
             {selectedPlot && (
               <div className={styles.shareGraveActions}>
                 <button
@@ -797,6 +1179,19 @@ export default function MappingPage() {
                     <path d="m7 9 5.8-4M7 11l5.8 4" />
                   </svg>
                   Share location
+                </button>
+                <button
+                  type="button"
+                  className={styles.walkingDirectionsButton}
+                  onClick={openWalkingDirections}
+                  aria-label="Open walking directions to selected grave"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                    <circle cx="4" cy="16" r="1.5" />
+                    <circle cx="16" cy="4" r="1.5" />
+                    <path d="m5.5 15 3.8-4 3.3 1.8L14.5 5.5" />
+                  </svg>
+                  Walking directions
                 </button>
                 {shareFeedback && (
                   <p
@@ -1003,6 +1398,7 @@ export default function MappingPage() {
               type="button"
               onClick={() => setIsMapPickerOpen(true)}
               aria-haspopup="dialog"
+              aria-expanded={isMapPickerOpen}
             >
               Select a map
             </button>
@@ -1046,9 +1442,7 @@ export default function MappingPage() {
               </button>
             </header>
             <div className={styles.mapPickerList}>
-              {maps.map(map => {
-                const mapWidth = Math.max(MAP_WIDTH, map.ground?.width ?? MAP_WIDTH);
-                const mapHeight = Math.max(MAP_HEIGHT, map.ground?.height ?? MAP_HEIGHT);
+              {maps.map((map, index) => {
                 const occupiedPlotCount = map.occupiedPlotCount ??
                   map.plots.filter(plot => plot.status === 'occupied').length;
                 const isCurrentMap = map.id === selectedMapId;
@@ -1060,52 +1454,14 @@ export default function MappingPage() {
                     ref={isCurrentMap && isPublished ? mapPickerCurrentRef : null}
                     type="button"
                     className={`${styles.mapPickerOption} ${isCurrentMap ? styles.mapPickerOptionSelected : ''} ${!isPublished ? styles.mapPickerOptionUnavailable : ''}`}
+                    style={{ animationDelay: `${Math.min(index, 7) * 45}ms` }}
                     aria-pressed={isCurrentMap}
                     aria-disabled={!isPublished}
                     disabled={!isPublished}
                     onClick={() => selectMap(map)}
                   >
                     <span className={styles.mapPickerPreview} aria-hidden="true">
-                      <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} preserveAspectRatio="xMidYMid meet">
-                        {map.roads.map(road => (
-                          <polyline
-                            key={road.id}
-                            points={road.points.map(point => `${point.x},${point.y}`).join(' ')}
-                            fill="none"
-                            stroke="#d8d1b3"
-                            strokeWidth={Math.max(road.width, 5)}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        ))}
-                        {map.plots.map((plot, index) => {
-                          const position = plot.position ?? getDefaultPlotPosition(
-                            index,
-                            map.id === 'lower-cemetery',
-                          );
-
-                          return (
-                            <rect
-                              key={plot.id}
-                              x={position.x}
-                              y={position.y}
-                              width={position.width}
-                              height={position.height}
-                              rx="2"
-                              fill={plot.people.length
-                                ? '#b9c9a7'
-                                : plot.status === 'reserved'
-                                  ? '#b9d1d2'
-                                  : plot.status === 'maintenance'
-                                    ? '#d9c58f'
-                                    : '#d6d6cb'}
-                              transform={position.rotation
-                                ? `rotate(${position.rotation} ${position.x + position.width / 2} ${position.y + position.height / 2})`
-                                : undefined}
-                            />
-                          );
-                        })}
-                      </svg>
+                      <CemeteryMapThumbnail map={map} />
                     </span>
                     <span className={styles.mapPickerDetails}>
                       <span className={styles.mapPickerName}>{map.name}</span>
@@ -1130,13 +1486,24 @@ export default function MappingPage() {
         </div>
       )}
       {isSwitchingMap && (
-        <div className={styles.mapSwitchLoader} role="status" aria-live="polite" aria-label="Loading selected cemetery map">
+        <div
+          className={styles.mapSwitchLoader}
+          role="status"
+          aria-live="polite"
+          aria-label={switchingMap ? `Opening ${switchingMap.name}` : 'Loading selected cemetery map'}
+        >
           <div className={styles.mapSwitchLoaderCard}>
-            <span className={styles.mapSwitchSpinner} aria-hidden="true" />
-            <div>
-              <strong>Loading cemetery map</strong>
+            <span className={styles.mapSwitchPreview} aria-hidden="true">
+              {switchingMap && <CemeteryMapThumbnail map={switchingMap} />}
+              <small>MAP</small>
+            </span>
+            <div className={styles.mapSwitchLoaderCopy}>
+              <span className={styles.mapSwitchLoaderEyebrow}>OPENING CEMETERY MAP</span>
+              <strong>{switchingMap?.name ?? 'Loading cemetery map'}</strong>
               <span>Preparing the selected layout…</span>
+              <span className={styles.mapSwitchProgress} aria-hidden="true"><i /></span>
             </div>
+            <span className={styles.mapSwitchSpinner} aria-hidden="true" />
           </div>
         </div>
       )}

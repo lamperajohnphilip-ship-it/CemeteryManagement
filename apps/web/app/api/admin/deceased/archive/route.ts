@@ -35,8 +35,8 @@ export async function POST(request: Request) {
 
     const action = body.action === 'unarchive' ? 'unarchive' : 'archive';
     const rawIds = Array.isArray(body.ids) ? body.ids : [];
-    const ids = Array.from(
-      new Set(rawIds.map((v: unknown) => String(v ?? '').trim()).filter(Boolean))
+    const ids: string[] = Array.from(
+      new Set<string>(rawIds.map((v: unknown) => String(v ?? '').trim()).filter(Boolean))
     );
 
     if (ids.length === 0) {

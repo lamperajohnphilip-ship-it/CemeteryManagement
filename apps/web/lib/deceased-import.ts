@@ -140,13 +140,13 @@ export const IMPORT_SYSTEM_FIELDS: ImportSystemFieldDef[] = [
     key: 'graveLocation',
     label: 'Grave Location (Combined)',
     group: 'Grave Location',
-    description: 'Combined section & plot label (e.g. Section A - Plot 12)',
+    description: 'Combined section & plot label (e.g. Lower Cemetery - Plot 12)',
   },
   {
     key: 'graveStatus',
     label: 'Grave Status',
     group: 'Grave Location',
-    description: 'Occupied, Reserved, Available, Needs Verification',
+    description: 'Occupied or Available',
   },
   {
     key: 'PAYORS_NAME',

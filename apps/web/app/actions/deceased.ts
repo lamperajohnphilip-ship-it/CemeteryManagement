@@ -7,6 +7,8 @@ import {
   calculateAgeAtDeath,
   calculateFinancialStatus,
   evaluateDeceasedDataQuality,
+  normalizeAllowedGraveStatus,
+  normalizeCemeterySection,
   normalizePersonName,
   parseAndNormalizeGrave,
   parseSafeDate,
@@ -216,18 +218,16 @@ export async function addDeceasedRecord(data: AddDeceasedInput) {
       }
     }
 
-    // 3. Financial calculation
-    let rawDue = parseFloat(data.TOTAL_DUE as any) || 0;
+    // 3. Financial calculation (Total Assessment strictly excludes Initial Payment)
+    const rawDue = parseFloat(data.TOTAL_DUE as any) || 0;
     const rawPaid = parseFloat(data.PAID as any) || 0;
     if (rawDue < 0 || rawPaid < 0) {
       throw new Error('Fee and payment amounts cannot be negative.');
     }
-    if (rawPaid > rawDue && rawDue > 0) {
-      if (data.isBulkImport) {
-        rawDue = rawPaid;
-      } else {
-        throw new Error('Initial payment cannot exceed total fee due.');
-      }
+    if (!data.isBulkImport && rawPaid > rawDue) {
+      throw new Error(
+        `Initial payment (₱${rawPaid.toLocaleString('en-PH', { minimumFractionDigits: 2 })}) cannot exceed Total Assessment (₱${rawDue.toLocaleString('en-PH', { minimumFractionDigits: 2 })}). Enter cemetery fees only in Total Assessment.`
+      );
     }
     const { totalDue, totalPaid: paid, balance, status } = calculateFinancialStatus(rawDue, rawPaid);
 
@@ -260,12 +260,21 @@ export async function addDeceasedRecord(data: AddDeceasedInput) {
       ADDRESS: data.ADDRESS,
     });
 
-    const graveStatus =
-      data.graveStatus && data.graveStatus.trim()
-        ? data.graveStatus.trim()
-        : grave.isVerifiedFormat
-          ? 'Occupied'
-          : 'Needs Verification';
+    // Validate Cemetery Section (Lower Cemetery / Upper Cemetery only for new manual registrations)
+    if (!data.isBulkImport && grave.sectionBlock) {
+      const normalizedSec = normalizeCemeterySection(grave.sectionBlock);
+      if (!normalizedSec) {
+        throw new Error('Please select a valid cemetery section: Lower Cemetery or Upper Cemetery.');
+      }
+      grave.sectionBlock = normalizedSec;
+      grave.graveLocation = grave.lotNumber ? `${normalizedSec} - ${grave.lotNumber}` : normalizedSec;
+    }
+
+    const rawStatusInput = data.graveStatus?.trim() || '';
+    if (rawStatusInput.toLowerCase() === 'reserved') {
+      throw new Error('Reserved grave status is no longer supported. Choose Occupied or Available.');
+    }
+    const graveStatus = normalizeAllowedGraveStatus(rawStatusInput) || 'Occupied';
 
     const genderClean = data.gender?.trim() || 'Unknown';
     const rel = data.relationship?.trim() || 'Relative';
@@ -734,14 +743,33 @@ export async function updateDeceasedRecord(
       lotNumber: data.lotNumber !== undefined ? data.lotNumber : existing.lotNumber,
     });
 
+    // Validate Cemetery Section if actively changed to a new value (preserve untouched legacy sections safely)
+    if (
+      data.sectionBlock !== undefined &&
+      grave.sectionBlock &&
+      grave.sectionBlock.toLowerCase() !== (existing.sectionBlock || '').trim().toLowerCase()
+    ) {
+      const normalizedSec = normalizeCemeterySection(grave.sectionBlock);
+      if (!normalizedSec) {
+        throw new Error('Please select a valid cemetery section: Lower Cemetery or Upper Cemetery.');
+      }
+      grave.sectionBlock = normalizedSec;
+      grave.graveLocation = grave.lotNumber ? `${normalizedSec} - ${grave.lotNumber}` : normalizedSec;
+    }
+
+    const rawNextStatus = data.graveStatus !== undefined ? data.graveStatus.trim() : undefined;
+    if (rawNextStatus && rawNextStatus.toLowerCase() === 'reserved') {
+      throw new Error('Reserved grave status is no longer supported. Choose Occupied or Available.');
+    }
     const nextGraveStatus =
-      data.graveStatus !== undefined
-        ? data.graveStatus.trim()
-        : grave.isVerifiedFormat
-          ? existing.graveStatus === 'Needs Verification' || !existing.graveStatus
-            ? 'Occupied'
-            : existing.graveStatus
-          : 'Needs Verification';
+      rawNextStatus !== undefined
+        ? normalizeAllowedGraveStatus(rawNextStatus) ||
+          (existing.graveStatus && existing.graveStatus.toLowerCase() !== 'reserved'
+            ? existing.graveStatus
+            : 'Occupied')
+        : existing.graveStatus && existing.graveStatus.toLowerCase() !== 'reserved'
+          ? existing.graveStatus
+          : 'Occupied';
 
     const nextAge =
       data.ageAtDeath !== undefined
@@ -821,7 +849,14 @@ export async function updateDeceasedRecord(
           ADDRESS: nextAddress,
           DATE_OF_BIRTH: nextDob,
           DATE_OF_DEATH: nextDod,
-          YEAR: data.YEAR !== undefined ? parseInt(data.YEAR as any) : existing.YEAR,
+          YEAR:
+            data.YEAR !== undefined
+              ? parseInt(data.YEAR as any)
+              : nextDod
+                ? nextDod.getUTCFullYear()
+                : nextBurial
+                  ? nextBurial.getUTCFullYear()
+                  : existing.YEAR,
           TOTAL_DUE: totalDue,
           PAID: paid,
           BALANCE: balance,
@@ -1095,6 +1130,7 @@ export async function runDataIntegrityAudit() {
 export interface BulkImportSummary {
   totalRowsDetected: number;
   imported: number;
+  updatedExisting: number;
   completeImported: number;
   incompleteImported: number;
   missingNameImported: number;
@@ -1107,6 +1143,7 @@ export interface BulkImportSummary {
 export interface BulkImportRequest {
   rows: Array<Partial<NormalizedImportPayloadRow> & Record<string, any>>;
   allowIncomplete?: boolean;
+  reconcileExisting?: boolean;
   emptyRowsSkipped?: number;
   unimportableRows?: Array<{ rowNumber: number; label?: string; reason: string }>;
 }
@@ -1133,6 +1170,7 @@ export async function bulkImportDeceasedRecords(
 
     const rows = Array.isArray(input) ? input : input?.rows;
     const allowIncomplete = Array.isArray(input) ? true : input?.allowIncomplete !== false;
+    const reconcileExisting = Array.isArray(input) ? false : Boolean(input?.reconcileExisting);
     const preSkippedEmpty = Array.isArray(input) ? 0 : Math.max(0, input?.emptyRowsSkipped ?? 0);
     const preUnimportable = Array.isArray(input) ? [] : input?.unimportableRows ?? [];
 
@@ -1160,6 +1198,8 @@ export async function bulkImportDeceasedRecords(
           DATE_OF_BIRTH: true,
           DATE_OF_DEATH: true,
           burialDate: true,
+          YEAR: true,
+          ageAtDeath: true,
           sectionBlock: true,
           lotNumber: true,
           graveLocation: true,
@@ -1176,8 +1216,10 @@ export async function bulkImportDeceasedRecords(
     const usedRefNos = new Set<string>(allExistingRefs.map((r) => r.REF_NO.toLowerCase()));
     const existingFingerprints = new Set<string>();
     const existingByName = new Map<string, typeof activeExisting>();
+    const existingByRef = new Map<string, (typeof activeExisting)[number]>();
 
     for (const rec of activeExisting) {
+      existingByRef.set(rec.REF_NO.toLowerCase(), rec);
       const fp = buildImportRowFingerprint({
         REF_NO: '',
         NAME_OF_DECEASED: rec.NAME_OF_DECEASED,
@@ -1210,6 +1252,7 @@ export async function bulkImportDeceasedRecords(
     }
 
     let imported = 0;
+    let updatedExisting = 0;
     let completeImported = 0;
     let incompleteImported = 0;
     let missingNameImported = 0;
@@ -1384,11 +1427,7 @@ export async function bulkImportDeceasedRecords(
       const storedGraveLocation = hasAnyGraveInput && grave.graveLocation !== 'Unassigned Plot' ? grave.graveLocation : null;
       const rawGraveStatus = cleanCellString(row.graveStatus ?? '');
       const storedGraveStatus =
-        rawGraveStatus && !isPlaceholderEmpty(rawGraveStatus)
-          ? rawGraveStatus
-          : grave.isVerifiedFormat
-            ? 'Occupied'
-            : 'Needs Verification';
+        normalizeAllowedGraveStatus(rawGraveStatus) || 'Occupied';
 
       const computedAge =
         ageCheck.value !== null ? ageCheck.value : calculateAgeAtDeath(dobDate, dodDate);
@@ -1460,6 +1499,97 @@ export async function bulkImportDeceasedRecords(
           reason: `Incomplete record skipped (${quality.reviewFlags.slice(0, 3).join('; ')})`,
         });
         continue;
+      }
+
+      // Optional Excel Reconciliation: fill missing DOB/DOD/burialDate & fix mismatched YEAR on matching existing records
+      if (reconcileExisting) {
+        let matchTarget: (typeof activeExisting)[number] | null = null;
+        if (providedRef) {
+          matchTarget = existingByRef.get(providedRef.toLowerCase()) ?? null;
+        }
+        if (!matchTarget && cleanName) {
+          const candidates = existingByName.get(cleanName.toLowerCase()) ?? [];
+          if (candidates.length === 1) {
+            const candidate = candidates[0]!;
+            const exDod = isoDateOnly(candidate.DATE_OF_DEATH);
+            const exDob = isoDateOnly(candidate.DATE_OF_BIRTH);
+            const conflictDod = Boolean(dodIso && exDod && dodIso !== exDod);
+            const conflictDob = Boolean(dobIso && exDob && dobIso !== exDob);
+            if (!conflictDod && !conflictDob) {
+              matchTarget = candidate;
+            }
+          } else if (candidates.length > 1 && (dodIso || dobIso)) {
+            const narrow = candidates.filter((c) => {
+              const exDod = isoDateOnly(c.DATE_OF_DEATH);
+              const exDob = isoDateOnly(c.DATE_OF_BIRTH);
+              return (dodIso && exDod === dodIso) || (dobIso && exDob === dobIso);
+            });
+            if (narrow.length === 1) matchTarget = narrow[0]!;
+          }
+        }
+
+        if (matchTarget) {
+          const patch: Record<string, any> = {};
+          const nextDob = !matchTarget.DATE_OF_BIRTH && dobDate ? dobDate : matchTarget.DATE_OF_BIRTH;
+          const nextDod = !matchTarget.DATE_OF_DEATH && dodDate ? dodDate : matchTarget.DATE_OF_DEATH;
+          const nextBurial = !matchTarget.burialDate && burialDate ? burialDate : matchTarget.burialDate;
+
+          if (!matchTarget.DATE_OF_BIRTH && dobDate) patch.DATE_OF_BIRTH = dobDate;
+          if (!matchTarget.DATE_OF_DEATH && dodDate) patch.DATE_OF_DEATH = dodDate;
+          if (!matchTarget.burialDate && burialDate) patch.burialDate = burialDate;
+
+          const targetYear =
+            yearCheck.value !== null
+              ? yearCheck.value
+              : nextDod
+                ? nextDod.getUTCFullYear()
+                : nextBurial
+                  ? nextBurial.getUTCFullYear()
+                  : null;
+          if (targetYear !== null && matchTarget.YEAR !== targetYear) {
+            patch.YEAR = targetYear;
+          }
+
+          const nextAge =
+            matchTarget.ageAtDeath !== null && matchTarget.ageAtDeath !== undefined
+              ? matchTarget.ageAtDeath
+              : ageCheck.value !== null
+                ? ageCheck.value
+                : calculateAgeAtDeath(nextDob, nextDod);
+          if (matchTarget.ageAtDeath === null && nextAge !== null) {
+            patch.ageAtDeath = nextAge;
+          }
+
+          if (Object.keys(patch).length > 0) {
+            try {
+              const updatedRec = await prisma.deceasedRecord.update({
+                where: { id: matchTarget.id },
+                data: patch,
+                include: {
+                  payor: true,
+                  payments: { where: { NOT: { isArchived: true } }, orderBy: { createdAt: 'desc' } },
+                  _count: { select: { smsNotifications: true } },
+                },
+              });
+              matchTarget.DATE_OF_BIRTH = updatedRec.DATE_OF_BIRTH;
+              matchTarget.DATE_OF_DEATH = updatedRec.DATE_OF_DEATH;
+              matchTarget.burialDate = updatedRec.burialDate;
+              matchTarget.YEAR = updatedRec.YEAR;
+              matchTarget.ageAtDeath = updatedRec.ageAtDeath;
+              updatedExisting++;
+              importedRecords.push(updatedRec);
+            } catch (recErr: any) {
+              failedRows.push({
+                rowNumber: rowNum,
+                label: rowLabel,
+                reason: recErr?.message || 'Failed to reconcile existing record.',
+              });
+            }
+          } else {
+            skippedDuplicates++;
+          }
+          continue;
+        }
       }
 
       // Duplicate detection (safe against re-uploading the same file AND avoids rejecting distinct people with similar names)
@@ -1697,6 +1827,8 @@ export async function bulkImportDeceasedRecords(
             DATE_OF_BIRTH: created.DATE_OF_BIRTH,
             DATE_OF_DEATH: created.DATE_OF_DEATH,
             burialDate: created.burialDate,
+            YEAR: created.YEAR,
+            ageAtDeath: created.ageAtDeath,
             sectionBlock: created.sectionBlock,
             lotNumber: created.lotNumber,
             graveLocation: created.graveLocation,
@@ -1740,6 +1872,7 @@ export async function bulkImportDeceasedRecords(
     const summary: BulkImportSummary = {
       totalRowsDetected: rows.length + preSkippedEmpty + preUnimportable.length,
       imported,
+      updatedExisting,
       completeImported,
       incompleteImported,
       missingNameImported,

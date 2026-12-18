@@ -13,12 +13,14 @@ import {
 } from '../../lib/records-normalizer';
 import {
   buildDeceasedRentalTimeline,
+  calculateProgressiveAnnualFee,
+  getManilaCalendarParts,
   type RentalYearRow,
   type RentalTimelineSummary,
   type EnrichedPaymentHistoryItem,
 } from '../../lib/rental-timeline';
 
-const getCurrentYear = () => new Date().getFullYear();
+const getCurrentYear = () => getManilaCalendarParts().year;
 const DEFAULT_ANNUAL_RENTAL_RATE = 500;
 
 async function generateRentalRefNo(txClient: any = prisma): Promise<string> {
@@ -75,6 +77,7 @@ export interface DeceasedRelativeItem {
   dataVerified: boolean;
   burialYear: number;
   annualRentalRate: number;
+  currentYearFee?: number | null;
   lastPaymentYear: number;
   lastPaymentDate?: string;
   totalDue: number;
@@ -105,6 +108,7 @@ export interface PayorRecordItem {
   notes?: string;
   deceasedCount: number;
   deceasedList: DeceasedRelativeItem[];
+  combinedCurrentAnnualFee?: number;
   totalOutstandingBalance: number;
   totalPaid: number;
   totalUnpaidYears: number;
@@ -171,7 +175,7 @@ function computeDeceasedRentalStatus(d: any, payments: any[]): DeceasedRelativeI
     sectionBlock: d.sectionBlock || grave.sectionBlock,
     lotNumber: d.lotNumber || grave.lotNumber,
     graveLocation: d.graveLocation || grave.graveLocation,
-    graveStatus: d.graveStatus || (grave.isVerifiedFormat ? 'Occupied' : 'Needs Verification'),
+    graveStatus: d.graveStatus && d.graveStatus.toLowerCase() !== 'reserved' ? d.graveStatus : 'Occupied',
     birthDate: birthDateStr,
     deathDate: deathDateStr,
     burialDate: burialDateStr,
@@ -184,6 +188,7 @@ function computeDeceasedRentalStatus(d: any, payments: any[]): DeceasedRelativeI
     dataVerified: Boolean(d.dataVerified) && !tl.startDateMissing && tl.unallocatedPayments.length === 0,
     burialYear: tl.rentalStartYear || d.YEAR || getCurrentYear(),
     annualRentalRate: tl.annualRentalRate,
+    currentYearFee: tl.currentYearFee,
     lastPaymentYear: summary.lastFullyPaidYear || d.lastPaymentYear || tl.rentalStartYear || getCurrentYear(),
     lastPaymentDate: lastDatePaidStr,
     totalDue: summary.totalFeesDueToDate,
@@ -359,6 +364,7 @@ export async function getPayors(options?: {
     for (const p of payors) {
       const deceasedList: DeceasedRelativeItem[] = [];
       let totalOutstandingBalance = 0;
+      let combinedCurrentAnnualFee = 0;
       let totalPaid = 0;
       let totalUnpaidYears = 0;
       let latestPaymentYear = 0;
@@ -371,6 +377,9 @@ export async function getPayors(options?: {
         deceasedList.push(computed);
 
         totalOutstandingBalance += computed.outstandingBalance;
+        if (typeof computed.currentYearFee === 'number') {
+          combinedCurrentAnnualFee += computed.currentYearFee;
+        }
         totalPaid += computed.totalPaid;
         totalUnpaidYears += computed.unpaidYearsCount;
 
@@ -413,7 +422,8 @@ export async function getPayors(options?: {
         notes: p.notes || undefined,
         deceasedCount: p.deceasedRecords.length,
         deceasedList,
-        totalOutstandingBalance,
+        combinedCurrentAnnualFee: Math.round(combinedCurrentAnnualFee * 100) / 100,
+        totalOutstandingBalance: Math.round(totalOutstandingBalance * 100) / 100,
         totalPaid,
         totalUnpaidYears,
         latestPaymentYear: latestPaymentYear || getCurrentYear(),
@@ -546,6 +556,11 @@ export async function recordPayorRentalPayment(data: {
 
       // Duplicate protection: block if any year in the selected range is already fully paid
       const preTimeline = buildDeceasedRentalTimeline(deceased, deceased.payments || []);
+      if (preTimeline.startDateMissing || preTimeline.deathYear === null) {
+        throw new Error(
+          `Cannot compute annual cemetery fee: Date of Death is missing for ${deceased.NAME_OF_DECEASED}. Please update Date of Death in Deceased Information first.`
+        );
+      }
       const coveredYears = Array.from({ length: yearsCount }, (_, idx) => yearStart + idx);
       const alreadyPaidYears = coveredYears.filter((yr) => {
         const existingRow = preTimeline.timeline.find((r) => r.year === yr);
@@ -561,15 +576,23 @@ export async function recordPayorRentalPayment(data: {
         );
       }
 
-      const selectedRangeDue = coveredYears.reduce((sum, yr) => {
-        const existingRow = preTimeline.timeline.find((r) => r.year === yr);
-        return sum + (existingRow ? existingRow.balance : annualRate);
-      }, 0);
+      const selectedRangeDue =
+        Math.round(
+          coveredYears.reduce((sum, yr) => {
+            const existingRow = preTimeline.timeline.find((r) => r.year === yr);
+            return sum + (existingRow ? existingRow.balance : calculateProgressiveAnnualFee(yr, preTimeline.deathYear!));
+          }, 0) * 100
+        ) / 100;
 
       if (selectedRangeDue <= 0.005) {
         const periodText = yearStart === yearEnd ? `Rental Year ${yearStart}` : `Rental Years ${yearStart}–${yearEnd}`;
         throw new Error(
           `Duplicate payment prevented: ${periodText} is already fully paid for ${deceased.NAME_OF_DECEASED}.`
+        );
+      }
+      if (amount > selectedRangeDue + 0.005) {
+        throw new Error(
+          `Payment amount (₱${amount.toLocaleString('en-PH', { minimumFractionDigits: 2 })}) exceeds the outstanding balance (₱${selectedRangeDue.toLocaleString('en-PH', { minimumFractionDigits: 2 })}) for ${periodLabel}.`
         );
       }
 
@@ -594,7 +617,7 @@ export async function recordPayorRentalPayment(data: {
           REMARKS: data.remarks
             ? `Rental ${periodLabel} · OR #${cleanOR}: ${data.remarks}`
             : `Rental ${periodLabel} · OR #${cleanOR}`,
-          reviewNotes: `Recorded by: ${recordedByName}`,
+          reviewNotes: `Recorded by: ${recordedByName} | AllocatedYears:${coveredYears.join(',')}`,
           OR_NO: cleanOR,
           DATE_PAID: paymentDateStr,
           METHOD: data.method || 'Cash',
@@ -937,8 +960,12 @@ export async function updateDeceasedGraveAndRelationship(
       lotNumber: data.lotNumber !== undefined ? data.lotNumber : existing.lotNumber,
     });
 
+    const rawStatus = data.graveStatus?.trim();
+    if (rawStatus && rawStatus.toLowerCase() === 'reserved') {
+      throw new Error('Reserved grave status is no longer supported. Choose Occupied or Available.');
+    }
     const nextGraveStatus =
-      data.graveStatus?.trim() || (grave.isVerifiedFormat ? 'Occupied' : 'Needs Verification');
+      rawStatus || (existing.graveStatus && existing.graveStatus.toLowerCase() !== 'reserved' ? existing.graveStatus : 'Occupied');
 
     const quality = evaluateDeceasedDataQuality({
       REF_NO: existing.REF_NO,
@@ -1125,7 +1152,7 @@ export async function linkExistingDeceasedToPayor(data: {
       sectionBlock: grave.sectionBlock,
       lotNumber: grave.lotNumber,
       graveLocation: grave.graveLocation,
-      graveStatus: grave.isVerifiedFormat ? 'Occupied' : 'Needs Verification',
+      graveStatus: deceased.graveStatus && deceased.graveStatus.toLowerCase() !== 'reserved' ? deceased.graveStatus : 'Occupied',
       payorId: payor.id,
       PAYORS_NAME: payor.name,
       CONTACT_NO: nextContact,

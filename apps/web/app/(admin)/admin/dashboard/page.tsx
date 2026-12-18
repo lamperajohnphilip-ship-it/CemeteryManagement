@@ -279,14 +279,17 @@ export default function AdminDashboardPage() {
         pct: Math.round((occupancy.availableLots / total) * 1000) / 10,
         color: 'var(--primary-secondary)',
       },
-      {
+    ];
+
+    if (occupancy.reservedLots > 0) {
+      raw.push({
         key: 'reserved',
         label: 'Reserved',
         count: occupancy.reservedLots,
         pct: Math.round((occupancy.reservedLots / total) * 1000) / 10,
         color: 'var(--brass)',
-      },
-    ];
+      });
+    }
 
     if (occupancy.maintenanceLots > 0) {
       raw.push({

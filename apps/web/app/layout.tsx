@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import Navigation from '../components/Navigation';
 import { ThemeProvider } from '../components/ThemeProvider';
@@ -7,6 +7,12 @@ import { THEME_BOOT_SCRIPT } from '../lib/theme-config';
 export const metadata: Metadata = {
   title: 'Eternal Rest — Jasaan Cemetery',
   description: 'Municipality of Jasaan Cemetery Portal. Preserving memory. Honoring lives. Guiding families.',
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({

@@ -212,15 +212,17 @@ export async function verifySessionToken(token: string): Promise<AdminSession | 
 // ── Cookie Helpers (Strict Browser Session Cookies — No Persistent Auto-Login) ──
 
 /**
- * Sets an HttpOnly, SameSite=Strict, Secure (in prod) **session cookie**
+ * Sets an HttpOnly, SameSite=Lax, Secure (in prod) **session cookie**
  * WITHOUT maxAge or expires so the browser discards it when the browser closes.
+ * SameSite=Lax preserves full CSRF protection on mutating requests while avoiding
+ * iOS Safari/WebKit dropping cookies on top-level navigations and redirects.
  */
 export async function setSessionCookie(token: string) {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
     path: '/',
   });
 }
@@ -230,7 +232,7 @@ export async function clearSessionCookie() {
   cookieStore.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
     path: '/',
     maxAge: 0,
   });

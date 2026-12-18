@@ -1241,7 +1241,21 @@ export default function InquiriesPage() {
           <div className={styles.filterField}>
             <label htmlFor="inq-search">Search Inquiries</label>
             <div className={styles.searchWrap}>
-              <span className={styles.searchIcon}>🔍</span>
+              <span className={styles.searchIcon} aria-hidden="true">
+                <svg
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="11" cy="11" r="7.5" />
+                  <path d="m20 20-3.8-3.8" />
+                </svg>
+              </span>
               <input
                 id="inq-search"
                 type="text"
@@ -2451,7 +2465,7 @@ export default function InquiriesPage() {
                       onChange={(e) =>
                         setNewForm((p) => ({ ...p, requestedPlot: e.target.value }))
                       }
-                      placeholder="e.g. Section A - Plot 14"
+                      placeholder="e.g. Lower Cemetery - Plot 14"
                     />
                   </div>
                   <div className={styles.formGroup}>

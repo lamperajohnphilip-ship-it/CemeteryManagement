@@ -14,11 +14,6 @@ import {
   deleteDeceasedRecord,
   deleteMultipleDeceasedRecords,
 } from '../../../actions/deceased';
-import {
-  getArchivedPaymentRecords,
-  unarchivePaymentRecord,
-  deletePaymentRecord,
-} from '../../../actions/payments';
 
 interface ArchivedRecord {
   id: string;
@@ -133,10 +128,11 @@ export default function ArchivePage() {
       invalidateAdminClientCache('archive:list', 'deceased:list', 'overview:*', 'payments:*', 'sms:*');
     }
     try {
-      const [decRes, payRes] = await Promise.all([
+      const [decRes, payHttpRes] = await Promise.all([
         getArchivedRecords(),
-        getArchivedPaymentRecords(),
+        fetch('/api/admin/payments/archive', { cache: 'no-store' }),
       ]);
+      const payRes = await payHttpRes.json().catch(() => null);
       if (decRes.success && decRes.records) {
         const mapped: ArchivedRecord[] = decRes.records.map((r: any) => ({
           id: r.id,
@@ -159,7 +155,7 @@ export default function ArchivePage() {
         setRecords(mapped);
         setAdminClientCache('archive:list', mapped);
       }
-      if (payRes.success && Array.isArray(payRes.records)) {
+      if (payRes?.success && Array.isArray(payRes.records)) {
         const mappedPay: ArchivedPaymentItem[] = payRes.records.map((p: any) => {
           const ys = p.yearCoveredStart ?? p.YEAR;
           const ye = p.yearCoveredEnd ?? ys;
@@ -257,8 +253,20 @@ export default function ArchivePage() {
     if (busyRowId) return;
     setBusyRowId(p.id);
     try {
-      const res = await unarchivePaymentRecord(p.id);
-      if (!res?.success) {
+      const response = await fetch('/api/admin/payments/archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unarchive', id: p.id }),
+      });
+      const res = await response.json().catch(() => null);
+      if (response.status === 401) {
+        alert(res?.error || 'Your admin session has expired. Please sign in again.');
+        if (typeof window !== 'undefined') {
+          window.location.href = '/admin-log?reason=expired&redirect=/admin/archive';
+        }
+        return;
+      }
+      if (!response.ok || !res?.success) {
         alert(res?.error || 'Failed to restore payment record.');
         return;
       }
@@ -293,8 +301,13 @@ export default function ArchivePage() {
 
     try {
       if (singleDeletePayment) {
-        const res = await deletePaymentRecord(singleDeletePayment.id);
-        if (!res?.success) {
+        const response = await fetch('/api/admin/payments/archive', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete', id: singleDeletePayment.id }),
+        });
+        const res = await response.json().catch(() => null);
+        if (!response.ok || !res?.success) {
           alert(res?.error || 'Failed to permanently delete payment record.');
           return;
         }

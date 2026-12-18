@@ -1,4 +1,4 @@
-import { buildDeceasedRentalTimeline } from './rental-timeline';
+import { buildDeceasedRentalTimeline, calculateProgressiveAnnualFee } from './rental-timeline';
 
 export const APPLICATION_TIMEZONE = 'Asia/Manila';
 export const ADVANCE_NOTIFICATION_WINDOW_DAYS = 7;
@@ -8,6 +8,8 @@ export type DueDateStatus =
   | 'Due Soon'
   | 'Due Today'
   | 'Overdue'
+  | 'Partially Paid'
+  | 'Unpaid'
   | 'Paid'
   | 'No Due Date';
 
@@ -255,7 +257,7 @@ export function evaluateDeceasedDueStatus(
     (p) => !p.isArchived
   );
 
-  const tl = buildDeceasedRentalTimeline(deceased, activePayments, manilaToday.localNoonDate);
+  const tl = buildDeceasedRentalTimeline(deceased, activePayments, manilaToday.iso);
 
   if (tl.startDateMissing || !tl.rentalStartDate) {
     return {
@@ -413,7 +415,7 @@ export function evaluateDeceasedDueStatus(
     primaryDaysRemaining = upcomingCandidate.daysRemaining;
   } else if (futureBeyond7Rows.length > 0) {
     const nextRow = futureBeyond7Rows[0]!;
-    primaryStatus = 'Paid';
+    primaryStatus = nextRow.amountPaid > 0.005 ? 'Partially Paid' : 'Unpaid';
     primaryDueDate = nextRow.dueDate;
     primaryRentalYear = nextRow.year;
     primaryAmountDue = roundMoney(nextRow.balance);
@@ -429,13 +431,15 @@ export function evaluateDeceasedDueStatus(
     primaryStatus = 'Paid';
     primaryDueDate = nextDueIso;
     primaryRentalYear = nextYear;
-    primaryAmountDue = tl.annualRentalRate;
+    primaryAmountDue =
+      tl.deathYear !== null
+        ? calculateProgressiveAnnualFee(nextYear, tl.deathYear)
+        : tl.annualRentalRate;
     primaryDaysRemaining = diffCalendarDays(nextDueIso, manilaToday.iso) ?? 0;
   }
 
-  // Keep overdue counts accurately aligned with calendar overdue rows
-  const effectiveUnpaidYearsCount =
-    overdueRows.length > 0 ? overdueRows.length : tl.summary.unsettledYearsCount;
+  // Always reflect true unsettled years count across the timeline
+  const effectiveUnpaidYearsCount = tl.summary.unsettledYearsCount;
 
   return {
     status: primaryStatus,
@@ -446,10 +450,7 @@ export function evaluateDeceasedDueStatus(
       customDaysLabel ?? formatDaysRemainingLabel(primaryStatus, primaryDaysRemaining),
     rentalYear: primaryRentalYear,
     amountDue: primaryAmountDue,
-    outstandingBalance:
-      overdueCandidate
-        ? overdueCandidate.outstandingBalance
-        : tl.summary.totalOutstandingBalance,
+    outstandingBalance: tl.summary.totalOutstandingBalance,
     unpaidYearsCount: effectiveUnpaidYearsCount,
     unpaidYearsRange: tl.summary.unpaidYearsRange,
     isUpcomingWithin7Days: Boolean(upcomingCandidate),

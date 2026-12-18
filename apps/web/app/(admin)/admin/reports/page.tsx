@@ -24,25 +24,27 @@ function getSentimentMeta(rating: number): {
   badgeClass: string;
 } {
   if (rating >= 5) {
-    return { label: 'Excellent', toneClass: '', badgeClass: styles.badgeHigh };
+    return { label: 'Excellent', toneClass: '', badgeClass: styles.badgeHigh ?? '' };
   }
   if (rating === 4) {
-    return { label: 'Good', toneClass: '', badgeClass: styles.badgeHigh };
+    return { label: 'Good', toneClass: '', badgeClass: styles.badgeHigh ?? '' };
   }
   if (rating === 3) {
-    return { label: 'Average', toneClass: styles.cardToneMid, badgeClass: styles.badgeMid };
+    return { label: 'Average', toneClass: styles.cardToneMid ?? '', badgeClass: styles.badgeMid ?? '' };
   }
   if (rating === 2) {
-    return { label: 'Fair', toneClass: styles.cardToneLow, badgeClass: styles.badgeLow };
+    return { label: 'Fair', toneClass: styles.cardToneLow ?? '', badgeClass: styles.badgeLow ?? '' };
   }
-  return { label: 'Needs Attention', toneClass: styles.cardToneLow, badgeClass: styles.badgeLow };
+  return { label: 'Needs Attention', toneClass: styles.cardToneLow ?? '', badgeClass: styles.badgeLow ?? '' };
 }
 
 function getInitials(name: string): string {
   const clean = (name || 'Citizen').trim();
   const parts = clean.split(/[\s_@.-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  const first = parts[0];
+  const second = parts[1];
+  if (first && second) {
+    return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
   }
   return clean.slice(0, 2).toUpperCase() || 'CZ';
 }

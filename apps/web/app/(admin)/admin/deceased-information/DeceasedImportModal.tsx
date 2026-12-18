@@ -60,6 +60,7 @@ export default function DeceasedImportModal({
   });
 
   const [allowIncomplete, setAllowIncomplete] = useState<boolean>(true);
+  const [reconcileExisting, setReconcileExisting] = useState<boolean>(true);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('all');
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [importError, setImportError] = useState<string>('');
@@ -161,6 +162,7 @@ export default function DeceasedImportModal({
       const res = await bulkImportDeceasedRecords({
         rows: rowsReadyToSubmit.map((r) => r.payload!),
         allowIncomplete,
+        reconcileExisting,
         emptyRowsSkipped: preview.emptyRowsSkipped,
         unimportableRows,
       });
@@ -245,6 +247,9 @@ export default function DeceasedImportModal({
                   </strong>
                   <span className={styles.importStatSub}>
                     {importResult.summary.completeImported.toLocaleString()} complete
+                    {importResult.summary.updatedExisting > 0
+                      ? ` · ${importResult.summary.updatedExisting.toLocaleString()} updated`
+                      : ''}
                   </span>
                 </div>
                 <div className={`${styles.importStatCard} ${styles.importStatWarn}`}>
@@ -673,8 +678,18 @@ export default function DeceasedImportModal({
                 </div>
               </div>
 
-              {/* Allow incomplete toggle */}
-              <div className={styles.importOptionFooter}>
+              {/* Allow incomplete & reconcile toggles */}
+              <div className={styles.importOptionFooter} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <label className={styles.importCheckLabel}>
+                  <input
+                    type="checkbox"
+                    checked={reconcileExisting}
+                    onChange={(e) => setReconcileExisting(e.target.checked)}
+                  />
+                  <span>
+                    <strong>Reconcile &amp; restore missing dates/years on matching existing records</strong> (matches by Deceased ID or Full Name, fills only blank Birth Date / Date of Death and corrects mismatched Years without duplicating records)
+                  </span>
+                </label>
                 <label className={styles.importCheckLabel}>
                   <input
                     type="checkbox"

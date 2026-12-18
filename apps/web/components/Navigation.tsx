@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import styles from './Navigation.module.css';
 import { ThemeHeaderControls } from './ThemeCustomizer';
-
 export default function Navigation() {
   const pathname = usePathname();
   const [isMobileApp, setIsMobileApp] = useState(false);

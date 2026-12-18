@@ -12,6 +12,7 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@repo/portal-shared": "workspace:^",
     "@repo/ui": "workspace:*",
     "@supabase/supabase-js": "^2.117.2",
     "next": "16.1.5",
