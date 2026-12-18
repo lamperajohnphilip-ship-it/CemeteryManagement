@@ -10,8 +10,22 @@ import {
 import { prisma } from '../../../lib/prisma';
 
 const CEMETERY_KEY = 'grave-mapping';
+const PUBLIC_RESPONSE_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Cache-Control': 'no-store',
+};
 
 export const dynamic = 'force-dynamic';
+
+function jsonResponse(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: PUBLIC_RESPONSE_HEADERS });
+}
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: PUBLIC_RESPONSE_HEADERS });
+}
 
 export async function GET() {
   try {
@@ -21,10 +35,7 @@ export async function GET() {
     });
 
     if (!state) {
-      return NextResponse.json(
-        { success: true, maps: [], updatedAt: null },
-        { headers: { 'Cache-Control': 'no-store' } },
-      );
+      return jsonResponse({ success: true, maps: [], updatedAt: null });
     }
 
     const mapsData = normalizeLegacyCemeteryLandmarks(state.draftData);
@@ -68,16 +79,13 @@ export async function GET() {
       })),
     }));
 
-    return NextResponse.json({
+    return jsonResponse({
       success: true,
       maps,
       updatedAt: state.updatedAt.toISOString(),
-    }, { headers: { 'Cache-Control': 'no-store' } });
+    });
   } catch (error) {
     console.error('API Error loading public cemetery map:', error);
-    return NextResponse.json(
-      { success: false, error: 'Could not load the cemetery map.' },
-      { status: 500 },
-    );
+    return jsonResponse({ success: false, error: 'Could not load the cemetery map.' }, 500);
   }
 }

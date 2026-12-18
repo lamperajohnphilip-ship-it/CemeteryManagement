@@ -35,10 +35,23 @@ import Inquiries from './src/screens/Inquiries';
 type ScreenType = PortalScreen;
 
 function getBaseUrl(): string {
+  if (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ) {
+    return `http://${window.location.hostname}:3000`;
+  }
+
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri) {
     return `http://${hostUri.split(':')[0]}:3000`;
   }
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    return window.location.origin;
+  }
+
   return 'https://cemetery-management-web.vercel.app';
 }
 
