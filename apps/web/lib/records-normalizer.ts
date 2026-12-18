@@ -4,22 +4,40 @@
  */
 
 export const KNOWN_SECTIONS = [
-  'Section A',
-  'Section B',
-  'Section C',
   'Lower Cemetery',
   'Upper Cemetery',
-  'Memorial Garden',
 ] as const;
+
+export type CemeterySectionType = (typeof KNOWN_SECTIONS)[number];
 
 export const GRAVE_STATUSES = [
   'Occupied',
-  'Reserved',
   'Available',
-  'Needs Verification',
 ] as const;
 
 export type GraveStatusType = (typeof GRAVE_STATUSES)[number];
+
+export function isValidCemeterySection(value: string | null | undefined): value is CemeterySectionType {
+  if (!value) return false;
+  const norm = value.trim().toLowerCase();
+  return norm === 'lower cemetery' || norm === 'upper cemetery';
+}
+
+export function normalizeCemeterySection(value: string | null | undefined): CemeterySectionType | null {
+  if (!value) return null;
+  const norm = value.trim().toLowerCase();
+  if (norm === 'lower cemetery' || norm === 'lower') return 'Lower Cemetery';
+  if (norm === 'upper cemetery' || norm === 'upper') return 'Upper Cemetery';
+  return null;
+}
+
+export function normalizeAllowedGraveStatus(value: string | null | undefined): GraveStatusType | null {
+  if (!value) return null;
+  const norm = value.trim().toLowerCase();
+  if (norm === 'occupied') return 'Occupied';
+  if (norm === 'available') return 'Available';
+  return null;
+}
 
 /**
  * Standardizes spacing and casing for person names while preserving suffixes (Jr., Sr., II, III).
@@ -270,7 +288,9 @@ export function evaluateDeceasedDataQuality(record: {
   const flags: string[] = [];
 
   const name = (record.NAME_OF_DECEASED || '').trim();
-  if (!name || name.length < 4) {
+  if (!name) {
+    flags.push('Missing Deceased Full Name');
+  } else if (name.length < 4) {
     flags.push('Incomplete Deceased Full Name');
   }
 
@@ -336,7 +356,7 @@ export function evaluateDeceasedDataQuality(record: {
   // Keep any explicit historical import/audit warning notes if not already resolved
   if (Array.isArray(record.existingFlags)) {
     for (const f of record.existingFlags) {
-      if (f.startsWith('Legacy:') && !flags.includes(f)) {
+      if ((f.startsWith('Legacy:') || f.startsWith('Import:')) && !flags.includes(f)) {
         flags.push(f);
       }
     }

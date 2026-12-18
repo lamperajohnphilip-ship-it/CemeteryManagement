@@ -5,6 +5,8 @@ import path from 'path';
 import { prisma } from '../../lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
+import { getCurrentAdmin, requireAdmin } from '../../lib/auth';
+import { getManilaToday } from '../../lib/due-date-monitor';
 
 // Helper to seed from legacy JSON if DB is empty
 async function seedFromLegacy() {
@@ -38,15 +40,11 @@ async function seedFromLegacy() {
   }
 }
 
-export async function getAnnouncements(incrementViews = false) {
+export async function getAnnouncements(incrementViews = false, options?: { publicOnly?: boolean }) {
   try {
-    if (incrementViews) {
-      await prisma.announcement.updateMany({
-        where: { status: 'active', visibility: 'Public (Visible to all)' },
-        data: { views: { increment: 1 } }
-      });
-      invalidateServerCache('announcements');
-    }
+    const adminSession = await getCurrentAdmin();
+    const isPublicRequest = Boolean(options?.publicOnly) || Boolean(incrementViews) || !adminSession;
+    const todayManilaIso = getManilaToday().iso;
 
     const formatted = await getOrSetServerCache(
       'announcements:all',
@@ -80,7 +78,36 @@ export async function getAnnouncements(incrementViews = false) {
       }
     );
 
-    return { success: true, announcements: formatted };
+    const visibleAnnouncements = !isPublicRequest
+      ? formatted
+      : formatted.filter((a) => {
+          const isActive = (a.status || '').toLowerCase() === 'active';
+          const vis = (a.visibility || '').toLowerCase();
+          const isPublic = vis === 'public' || vis.startsWith('public');
+          if (!isActive || !isPublic) return false;
+          // Enforce validFrom / validUntil schedule window in Asia/Manila
+          const fromIso = a.validFrom ? String(a.validFrom).slice(0, 10) : '';
+          const untilIso = a.validUntil ? String(a.validUntil).slice(0, 10) : '';
+          if (fromIso && /^\d{4}-\d{2}-\d{2}$/.test(fromIso) && todayManilaIso < fromIso) {
+            return false;
+          }
+          if (untilIso && /^\d{4}-\d{2}-\d{2}$/.test(untilIso) && todayManilaIso > untilIso) {
+            return false;
+          }
+          return true;
+        });
+
+    if (incrementViews && visibleAnnouncements.length > 0) {
+      const ids = visibleAnnouncements.map((a) => a.id);
+      void prisma.announcement
+        .updateMany({
+          where: { id: { in: ids } },
+          data: { views: { increment: 1 } },
+        })
+        .catch(() => {});
+    }
+
+    return { success: true, announcements: visibleAnnouncements };
   } catch (error: any) {
     console.error('Failed to get announcements from DB:', error);
     return { success: false, error: error.message, announcements: [] };
@@ -89,6 +116,11 @@ export async function getAnnouncements(incrementViews = false) {
 
 export async function saveAnnouncement(ann: any) {
   try {
+    await requireAdmin();
+
+    if (!ann || typeof ann !== 'object' || !String(ann.title || '').trim() || !String(ann.content || '').trim()) {
+      return { success: false, error: 'Title and content are required.' };
+    }
     // Only treat as an update when a valid positive integer id is provided.
     // Reject anything that looks like a Date.now() timestamp (> 9_999_999).
     const rawId = ann.id !== undefined && ann.id !== null ? parseInt(ann.id.toString(), 10) : null;
@@ -139,12 +171,16 @@ export async function saveAnnouncement(ann: any) {
   } catch (error: any) {
     // Log the full error server-side only; never expose stack traces to the client.
     console.error('Failed to save announcement:', error);
+    if (error?.message?.startsWith('Unauthorized') || error?.message?.startsWith('Forbidden')) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: 'Failed to save announcement. Please try again.' };
   }
 }
 
 export async function deleteAnnouncement(id: number) {
   try {
+    await requireAdmin();
     await prisma.announcement.delete({ where: { id } });
     invalidateServerCache('announcements');
     revalidatePath('/admin/announcements');
@@ -158,6 +194,7 @@ export async function deleteAnnouncement(id: number) {
 
 export async function toggleAnnouncementStatus(id: number) {
   try {
+    await requireAdmin();
     const ann = await prisma.announcement.findFirst({ where: { id } });
     if (!ann) throw new Error("Announcement not found");
     await prisma.announcement.update({
@@ -170,6 +207,9 @@ export async function toggleAnnouncementStatus(id: number) {
     return { success: true };
   } catch (error: any) {
     console.error('Failed to toggle status:', error);
+    if (error?.message?.startsWith('Unauthorized') || error?.message?.startsWith('Forbidden')) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: 'Failed to update announcement status. Please try again.' };
   }
 }

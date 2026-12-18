@@ -7,10 +7,103 @@ import { sendEmailOtp, verifyEmailOtp } from '../../actions/otp';
 import { isValidPhilippineNumber, normalizePhilippineNumber } from '../../../lib/sms-utils';
 import styles from './page.module.css';
 
+const PENDING_CERT_DB = 'cemetery_inquiry_files_db';
+const PENDING_CERT_STORE = 'pending_files';
+const PENDING_CERT_KEY = 'death_certificate';
+
+function openPendingCertDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('indexedDB' in window)) {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = window.indexedDB.open(PENDING_CERT_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PENDING_CERT_STORE)) {
+          db.createObjectStore(PENDING_CERT_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function savePendingCertFile(file: File): Promise<void> {
+  const db = await openPendingCertDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_CERT_STORE, 'readwrite');
+      tx.objectStore(PENDING_CERT_STORE).put(file, PENDING_CERT_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+async function loadPendingCertFile(): Promise<File | null> {
+  const db = await openPendingCertDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_CERT_STORE, 'readonly');
+      const req = tx.objectStore(PENDING_CERT_STORE).get(PENDING_CERT_KEY);
+      req.onsuccess = () => {
+        const result = req.result;
+        db.close();
+        resolve(result instanceof File ? result : null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+async function clearPendingCertFile(): Promise<void> {
+  const db = await openPendingCertDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_CERT_STORE, 'readwrite');
+      tx.objectStore(PENDING_CERT_STORE).delete(PENDING_CERT_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
 export default function InquiryPage() {
   const [step, setStep] = useState(1);
   const totalSteps = 3;
-  const stepLabels = ['Personal Info', 'Inquiry Details', 'Review & Confirm'];
+  const stepLabels = ['Personal Info', 'Inquiry Details', 'Review & Verify'];
   const formTopRef = useRef<HTMLDivElement>(null);
 
   const [formData, setFormData] = useState({
@@ -40,6 +133,7 @@ export default function InquiryPage() {
     mime: string;
     size?: number;
   } | null>(null);
+  const [pendingCertFile, setPendingCertFile] = useState<File | null>(null);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [physicalAgreed, setPhysicalAgreed] = useState(false);
@@ -94,39 +188,42 @@ export default function InquiryPage() {
   }, [resendCooldown]);
 
   const DRAFT_STORAGE_KEY = 'cemetery_inquiry_draft_v1';
+  const isExternalAuthRedirectRef = useRef(false);
 
-  const saveDraftToSession = (override?: Partial<typeof formData>) => {
+  const clearSavedInquiryDraft = () => {
     try {
-      sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ ...formData, ...override }));
+      sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch (_) { }
+    clearPendingCertFile().catch(() => { });
+  };
+
+  const saveDraftToSession = (override?: {
+    formData?: Partial<typeof formData>;
+    step?: number;
+    deathCertMethod?: 'UPLOAD' | 'PHYSICAL' | '';
+    uploadedFile?: typeof uploadedFile;
+    physicalAgreed?: boolean;
+  }) => {
+    try {
+      const serialized = JSON.stringify({
+        ...formData,
+        ...(override?.formData || {}),
+        _step: override?.step ?? step,
+        _deathCertMethod:
+          override?.deathCertMethod !== undefined ? override.deathCertMethod : deathCertMethod,
+        _uploadedFile:
+          override?.uploadedFile !== undefined ? override.uploadedFile : uploadedFile,
+        _physicalAgreed:
+          override?.physicalAgreed !== undefined ? override.physicalAgreed : physicalAgreed,
+      });
+      sessionStorage.setItem(DRAFT_STORAGE_KEY, serialized);
+      localStorage.setItem(DRAFT_STORAGE_KEY, serialized);
     } catch (_) { }
   };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-
-    // 1. Restore any in-progress form fields saved before Google / Gmail redirect
-    try {
-      const savedRaw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
-      if (savedRaw) {
-        const parsed = JSON.parse(savedRaw);
-        if (parsed && typeof parsed === 'object') {
-          setFormData(prev => ({
-            ...prev,
-            firstName: parsed.firstName || prev.firstName,
-            lastName: parsed.lastName || prev.lastName,
-            email: parsed.email || prev.email,
-            phone: parsed.phone || prev.phone,
-            relation: parsed.relation || prev.relation,
-            address: parsed.address || prev.address,
-            smsInfo: typeof parsed.smsInfo === 'boolean' ? parsed.smsInfo : prev.smsInfo,
-            reason: parsed.reason || prev.reason,
-            deceased: parsed.deceased || prev.deceased,
-            plot: parsed.plot || prev.plot,
-            notes: parsed.notes || prev.notes,
-          }));
-        }
-      }
-    } catch (_) { }
 
     const params = new URLSearchParams(window.location.search);
     const requestedPlot = params.get('plot')?.trim();
@@ -135,7 +232,79 @@ export default function InquiryPage() {
     const googleEmailParam = params.get('googleEmail');
     const googleNameParam = params.get('googleName');
     const emailVerifiedParam = params.get('emailVerified');
+    const stepParam = params.get('step');
     const errorParam = params.get('error');
+
+    const isReturningFromVerification = Boolean(googleAuthParam || emailVerifiedParam === '1');
+
+    // 1. Only restore draft when returning directly from Google Sign-In or Gmail "Verify Email Address".
+    // Normal page navigation (switching to another page and coming back) always starts with a fresh blank form.
+    if (isReturningFromVerification) {
+      let restoredStep = 1;
+      try {
+        const savedRaw =
+          sessionStorage.getItem(DRAFT_STORAGE_KEY) || localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (savedRaw) {
+          const parsed = JSON.parse(savedRaw);
+          if (parsed && typeof parsed === 'object') {
+            setFormData(prev => ({
+              ...prev,
+              firstName: parsed.firstName || prev.firstName,
+              lastName: parsed.lastName || prev.lastName,
+              email: parsed.email || prev.email,
+              phone: parsed.phone || prev.phone,
+              relation: parsed.relation || prev.relation,
+              address: parsed.address || prev.address,
+              smsInfo: typeof parsed.smsInfo === 'boolean' ? parsed.smsInfo : prev.smsInfo,
+              reason: parsed.reason || prev.reason,
+              deceased: parsed.deceased || prev.deceased,
+              plot: parsed.plot || prev.plot,
+              notes: parsed.notes || prev.notes,
+            }));
+            if (parsed._deathCertMethod === 'UPLOAD' || parsed._deathCertMethod === 'PHYSICAL') {
+              setDeathCertMethod(parsed._deathCertMethod);
+            }
+            if (parsed._uploadedFile && typeof parsed._uploadedFile === 'object' && parsed._uploadedFile.url) {
+              setUploadedFile(parsed._uploadedFile);
+            } else if (parsed._deathCertMethod === 'UPLOAD') {
+              loadPendingCertFile().then((staged) => {
+                if (!staged) return;
+                setPendingCertFile(staged);
+                setUploadedFile({
+                  name: staged.name,
+                  url: '',
+                  mime: staged.type || 'application/octet-stream',
+                  size: staged.size,
+                });
+                if (staged.type.startsWith('image/')) {
+                  const reader = new FileReader();
+                  reader.onload = (e) => setFilePreviewUrl(e.target?.result as string);
+                  reader.readAsDataURL(staged);
+                }
+              });
+            }
+            if (typeof parsed._physicalAgreed === 'boolean') {
+              setPhysicalAgreed(parsed._physicalAgreed);
+            }
+            if (parsed._step === 2 || parsed._step === 3) {
+              restoredStep = parsed._step;
+            }
+          }
+        }
+        sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch (_) { }
+
+      if (stepParam === '3' || googleAuthParam || emailVerifiedParam === '1') {
+        setStep(3);
+      } else if (restoredStep > 1 && !requestedPlot) {
+        setStep(restoredStep);
+      }
+    } else {
+      // Fresh visit or returned from another page: discard any unsaved draft so the user enters fresh info
+      clearSavedInquiryDraft();
+      fetch('/api/email/session', { method: 'DELETE' }).catch(() => { });
+    }
 
     if (requestedPlot && requestedPlot.length <= 240) {
       setFormData(prev => ({
@@ -166,17 +335,24 @@ export default function InquiryPage() {
       setOtpMessage({ text: decodeURIComponent(errorParam), type: 'error' });
     }
 
-    // 2. Always verify email state strictly from server HttpOnly signed cookie (NEVER trust URL params!)
+    // 2. Always verify email state strictly from server HttpOnly signed cookie when returning from verification
     const hydrateSecureEmailState = async () => {
       try {
-        const [sessionRes, googleStatusRes] = await Promise.all([
-          fetch('/api/email/session', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
-          fetch('/api/auth/google/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null),
-        ]);
+        const googleStatusRes = await fetch('/api/auth/google/status', { cache: 'no-store' })
+          .then(r => r.json())
+          .catch(() => null);
 
         if (googleStatusRes && typeof googleStatusRes.oauthEnabled === 'boolean') {
           setGoogleOAuthEnabled(googleStatusRes.oauthEnabled);
         }
+
+        if (!isReturningFromVerification) {
+          return;
+        }
+
+        const sessionRes = await fetch('/api/email/session', { cache: 'no-store' })
+          .then(r => r.json())
+          .catch(() => null);
 
         if (sessionRes?.verified && sessionRes?.email) {
           setFormData(prev => {
@@ -197,8 +373,8 @@ export default function InquiryPage() {
             setOtpMessage({
               text:
                 sessionRes.method === 'google_oauth'
-                  ? `✅ Verified securely via Google Sign-In (${sessionRes.email}).`
-                  : `✅ Email verified securely (${sessionRes.email}).`,
+                  ? `✅ Verified securely via Google Sign-In (${sessionRes.email}). You can now submit your inquiry.`
+                  : `✅ Email verified securely (${sessionRes.email}). You can now submit your inquiry.`,
               type: 'success',
             });
           }
@@ -208,10 +384,58 @@ export default function InquiryPage() {
 
     hydrateSecureEmailState();
 
-    if (googleAuthParam || emailVerifiedParam || errorParam || googleEmailParam || googleNameParam) {
+    if (googleAuthParam || emailVerifiedParam || errorParam || googleEmailParam || googleNameParam || stepParam) {
       window.history.replaceState({}, '', window.location.pathname);
     }
+
+    // Navigating away to another page clears any unsaved inquiry draft (unless leaving for Google OAuth)
+    return () => {
+      if (!isExternalAuthRedirectRef.current) {
+        clearSavedInquiryDraft();
+      }
+    };
   }, []);
+
+  // Automatically detect when user clicks the "Verify Email Address" button in Gmail (another tab or device)
+  useEffect(() => {
+    if (!otpSent || isEmailVerified) return;
+    let active = true;
+
+    const checkLinkVerification = async () => {
+      try {
+        const res = await fetch('/api/email/session', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (active && data?.verified && data?.email) {
+          setFormData(prev => ({ ...prev, email: data.email }));
+          setIsEmailVerified(true);
+          setVerifiedMethod(data.method || 'gmail_otp');
+          setOtpSent(false);
+          setOtpCode('');
+          setErrors(prev => ({ ...prev, email: false, emailNotVerified: false }));
+          setOtpMessage({
+            text: `Email verified securely (${data.email}). You can now submit your inquiry.`,
+            type: 'success',
+          });
+        }
+      } catch (_) { }
+    };
+
+    const interval = setInterval(checkLinkVerification, 3000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        checkLinkVerification();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [otpSent, isEmailVerified]);
 
   const handleInputChange = (field: string, value: string | boolean) => {
     if (field === 'email') {
@@ -229,23 +453,35 @@ export default function InquiryPage() {
     setErrors(prev => ({ ...prev, [field]: false, emailNotVerified: false }));
   };
 
-  const handleGoogleSignInRedirect = (mode: 'direct' | 'otp' = 'direct') => {
-    if (!googleOAuthEnabled) {
-      setOtpMessage({
-        text: 'Direct Google Sign-In requires GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET on the server. Enter your Gmail below and click "Send OTP Code" to verify right away.',
-        type: 'info',
-      });
-      const emailEl = document.getElementById('inq-email') as HTMLInputElement | null;
-      if (emailEl) emailEl.focus();
+  const getGoogleSignInUrl = (mode: 'direct' | 'otp' = 'direct') => {
+    if (googleOAuthEnabled) {
+      const qs = new URLSearchParams({ mode, step: '3' });
+      if (formData.email.trim()) {
+        qs.set('email', formData.email.trim());
+      }
+      return `/api/auth/google/start?${qs.toString()}`;
+    }
+    const clean = formData.email.trim();
+    const gmailContinue = 'https://mail.google.com/mail/u/0/';
+    if (clean) {
+      return `https://accounts.google.com/AccountChooser?service=mail&Email=${encodeURIComponent(clean)}&continue=${encodeURIComponent(gmailContinue)}`;
+    }
+    return `https://accounts.google.com/AccountChooser?service=mail&continue=${encodeURIComponent(gmailContinue)}`;
+  };
+
+  const handleGoogleSignInClick = () => {
+    saveDraftToSession({ step: 3 });
+    if (googleOAuthEnabled) {
+      isExternalAuthRedirectRef.current = true;
+      setIsRedirectingGoogle(true);
       return;
     }
-    setIsRedirectingGoogle(true);
-    saveDraftToSession();
-    const qs = new URLSearchParams({ mode });
-    if (formData.email.trim()) {
-      qs.set('email', formData.email.trim());
-    }
-    window.location.href = `/api/auth/google/start?${qs.toString()}`;
+    setOtpMessage({
+      text: 'Google Sign-In opened in a new tab. Sign in to your Google account, then enter your Gmail below and click "Send OTP Code" to complete verification.',
+      type: 'info',
+    });
+    const emailEl = document.getElementById('inq-email') as HTMLInputElement | null;
+    if (emailEl) emailEl.focus();
   };
 
   const getGmailInboxRedirectUrl = (emailAddr?: string) => {
@@ -268,16 +504,18 @@ export default function InquiryPage() {
 
     setIsSendingOtp(true);
     setOtpMessage({ text: 'Sending 6-digit verification code to your Gmail…', type: 'info' });
+    saveDraftToSession({ step: 3 });
 
     try {
       const applicantName = `${formData.firstName} ${formData.lastName}`.trim() || undefined;
-      const res = await sendEmailOtp(email, applicantName);
+      const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+      const res = await sendEmailOtp(email, applicantName, origin);
 
       if (res.success) {
         setOtpSent(true);
         setResendCooldown(45);
         setOtpMessage({
-          text: res.message || `A 6-digit verification code has been sent to ${email}. Check your inbox and spam folder.`,
+          text: res.message || `A 6-digit verification code has been sent to ${email}. You can enter the code below or click "Verify Email Address" in your Gmail.`,
           type: 'success'
         });
       } else {
@@ -347,6 +585,43 @@ export default function InquiryPage() {
   };
 
   // --- Death Certificate Handlers ---
+  const uploadFileToServer = async (file: File) => {
+    setIsUploadingFile(true);
+    setUploadError(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+
+      const res = await fetch('/api/inquiries/upload', {
+        method: 'POST',
+        body: fd,
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.url) {
+        const uploaded = {
+          name: data.fileName || file.name,
+          url: data.url as string,
+          mime: (data.mime || file.type) as string,
+          size: (data.size || file.size) as number,
+        };
+        setUploadedFile(uploaded);
+        setPendingCertFile(null);
+        await clearPendingCertFile();
+        return { success: true as const, file: uploaded };
+      }
+      const errText = data.message || 'Failed to upload document.';
+      setUploadError(errText);
+      return { success: false as const, error: errText };
+    } catch (err: any) {
+      const errText = err?.message || 'Error communicating with upload server.';
+      setUploadError(errText);
+      return { success: false as const, error: errText };
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
+
   const handleFileUpload = async (file: File) => {
     setUploadError(null);
     if (!file) return;
@@ -374,41 +649,36 @@ export default function InquiryPage() {
       setFilePreviewUrl(null);
     }
 
-    setIsUploadingFile(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-
-      const res = await fetch('/api/inquiries/upload', {
-        method: 'POST',
-        body: fd,
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        setUploadedFile({
-          name: data.fileName,
-          url: data.url,
-          mime: data.mime,
-          size: data.size,
-        });
+    // If Gmail is already verified, upload straight away; otherwise stage securely until Step 3 verification completes
+    if (isEmailVerified) {
+      const result = await uploadFileToServer(file);
+      if (result.success) {
         setDeathCertMethod('UPLOAD');
         setPhysicalAgreed(false);
         setErrors(prev => ({ ...prev, deathCert: false }));
-      } else {
-        setUploadError(data.message || 'Failed to upload document.');
       }
-    } catch (err: any) {
-      setUploadError(err.message || 'Error communicating with upload server.');
-    } finally {
-      setIsUploadingFile(false);
+      return;
     }
+
+    setPendingCertFile(file);
+    setUploadedFile({
+      name: file.name,
+      url: '',
+      mime: file.type || 'application/octet-stream',
+      size: file.size,
+    });
+    setDeathCertMethod('UPLOAD');
+    setPhysicalAgreed(false);
+    setErrors(prev => ({ ...prev, deathCert: false }));
+    await savePendingCertFile(file);
   };
 
   const handleRemoveFile = () => {
     setUploadedFile(null);
+    setPendingCertFile(null);
     setFilePreviewUrl(null);
     setUploadError(null);
+    clearPendingCertFile().catch(() => { });
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -417,8 +687,10 @@ export default function InquiryPage() {
     if (checked) {
       setDeathCertMethod('PHYSICAL');
       setUploadedFile(null);
+      setPendingCertFile(null);
       setFilePreviewUrl(null);
       setUploadError(null);
+      clearPendingCertFile().catch(() => { });
       if (fileInputRef.current) fileInputRef.current.value = '';
       setErrors(prev => ({ ...prev, deathCert: false }));
     } else {
@@ -454,8 +726,6 @@ export default function InquiryPage() {
     const newErrors: Record<string, boolean | string> = {};
     if (formData.firstName.trim().length < 2) newErrors.firstName = true;
     if (formData.lastName.trim().length < 2) newErrors.lastName = true;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) newErrors.email = true;
-    if (!isEmailVerified) newErrors.emailNotVerified = true;
     if (!isValidPhilippineNumber(formData.phone.trim())) newErrors.phone = true;
     if (!formData.relation) newErrors.relation = true;
     if (!formData.smsInfo) newErrors.smsInfo = true;
@@ -477,7 +747,7 @@ export default function InquiryPage() {
     // Must select either Upload (with uploaded file) or Physical submission
     if (!deathCertMethod) {
       newErrors.deathCert = 'Please select a Death Certificate option: Upload a copy or bring physical document.';
-    } else if (deathCertMethod === 'UPLOAD' && !uploadedFile?.url) {
+    } else if (deathCertMethod === 'UPLOAD' && !uploadedFile?.url && !pendingCertFile) {
       newErrors.deathCert = 'Please upload a scanned copy or clear photo of the Death Certificate (PDF, JPG, PNG).';
     } else if (deathCertMethod === 'PHYSICAL' && !physicalAgreed) {
       newErrors.deathCert = 'Please confirm that you will personally bring the Death Certificate to the Cemetery Office.';
@@ -494,6 +764,7 @@ export default function InquiryPage() {
 
   const goToStep2 = () => {
     if (validateStep1()) {
+      saveDraftToSession({ step: 2 });
       setStep(2);
       scrollToFormTop();
     }
@@ -501,6 +772,7 @@ export default function InquiryPage() {
 
   const goToStep3 = () => {
     if (validateStep2()) {
+      saveDraftToSession({ step: 3 });
       setStep(3);
       scrollToFormTop();
     }
@@ -523,9 +795,35 @@ export default function InquiryPage() {
   const handleFinalSubmit = async () => {
     setSubmitError(null);
 
-    if (!isEmailVerified) {
-      setSubmitError('Your email address must be verified before submitting. Please return to Step 1 and verify your email.');
+    if (
+      formData.firstName.trim().length < 2 ||
+      formData.lastName.trim().length < 2 ||
+      !isValidPhilippineNumber(formData.phone.trim()) ||
+      !formData.relation ||
+      !formData.smsInfo
+    ) {
+      setSubmitError('Please complete your personal details in Step 1 before submitting.');
       setStep(1);
+      scrollToFormTop();
+      return;
+    }
+
+    if (
+      !formData.reason ||
+      !deathCertMethod ||
+      (deathCertMethod === 'UPLOAD' && !uploadedFile?.url && !pendingCertFile) ||
+      (deathCertMethod === 'PHYSICAL' && !physicalAgreed)
+    ) {
+      setSubmitError('Please complete your inquiry category and Death Certificate option in Step 2 before submitting.');
+      setStep(2);
+      scrollToFormTop();
+      return;
+    }
+
+    if (!isEmailVerified || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      setErrors(prev => ({ ...prev, emailNotVerified: true }));
+      setSubmitError('Please verify your Gmail address below using Sign in with Google or the 6-digit OTP code before submitting.');
+      scrollToFirstError(['emailNotVerified', 'email']);
       return;
     }
 
@@ -533,6 +831,25 @@ export default function InquiryPage() {
     const ref = 'APP-' + Date.now().toString().slice(-6);
 
     try {
+      // If Death Certificate was staged in Step 2 prior to Step 3 Gmail verification, upload it now with the verified session
+      let finalCert = uploadedFile;
+      if (deathCertMethod === 'UPLOAD' && !finalCert?.url) {
+        const fileToUpload = pendingCertFile || (await loadPendingCertFile());
+        if (!fileToUpload) {
+          setIsSubmitting(false);
+          setSubmitError('Please re-attach your Death Certificate document in Step 2.');
+          setStep(2);
+          return;
+        }
+        const uploadRes = await uploadFileToServer(fileToUpload);
+        if (!uploadRes.success) {
+          setIsSubmitting(false);
+          setSubmitError(uploadRes.error || 'Could not upload your Death Certificate. Please try again.');
+          return;
+        }
+        finalCert = uploadRes.file;
+      }
+
       const res = await submitInquiry({
         APP_ID: ref,
         FAMILY_NAME: formData.firstName.trim() + ' ' + formData.lastName.trim(),
@@ -545,9 +862,9 @@ export default function InquiryPage() {
         REQUESTED_PLOT: formData.plot.trim(),
         notes: formData.notes.trim(),
         deathCertificateMethod: deathCertMethod as 'UPLOAD' | 'PHYSICAL',
-        deathCertificateUrl: deathCertMethod === 'UPLOAD' ? (uploadedFile?.url || undefined) : undefined,
-        deathCertificateFileName: deathCertMethod === 'UPLOAD' ? (uploadedFile?.name || undefined) : undefined,
-        deathCertificateMime: deathCertMethod === 'UPLOAD' ? (uploadedFile?.mime || undefined) : undefined,
+        deathCertificateUrl: deathCertMethod === 'UPLOAD' ? (finalCert?.url || undefined) : undefined,
+        deathCertificateFileName: deathCertMethod === 'UPLOAD' ? (finalCert?.name || undefined) : undefined,
+        deathCertificateMime: deathCertMethod === 'UPLOAD' ? (finalCert?.mime || undefined) : undefined,
       });
 
       if (!res.success) {
@@ -559,6 +876,8 @@ export default function InquiryPage() {
       setRefNum(ref);
       try {
         sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        await clearPendingCertFile();
       } catch (_) { }
     } catch (e: any) {
       console.error("Failed to submit inquiry to db", e);
@@ -566,25 +885,6 @@ export default function InquiryPage() {
       setSubmitError(e?.message || 'A network error occurred while submitting.');
       return;
     }
-
-    // Update local notifications so the admin bell icon works
-    const fullName = formData.firstName.trim() + ' ' + formData.lastName.trim();
-    let notifications = [];
-    try {
-      notifications = JSON.parse(localStorage.getItem('notifications') || '[]');
-    } catch (e) {
-      notifications = [];
-    }
-    notifications.push({
-      id: Date.now(),
-      type: 'new_inquiry',
-      message: `New verified inquiry request from ${fullName}`,
-      ref: ref,
-      read: false,
-      timestamp: new Date().toISOString()
-    });
-    localStorage.setItem('notifications', JSON.stringify(notifications));
-    window.dispatchEvent(new Event('storage'));
 
     setIsSubmitting(false);
     setIsSuccess(true);
@@ -612,39 +912,21 @@ export default function InquiryPage() {
     const tagText = selectedTags.length > 0 ? `[${selectedTags.join(', ')}] ` : '';
     const fullComment = `${tagText}${feedbackComment}`.trim() || 'Great service experience!';
 
-    const feedbackPayload = {
-      id: Date.now(),
-      user_id: userName,
-      rating: feedbackRating,
-      comment: fullComment,
-      date: new Date().toISOString()
-    };
-
-    // Save locally for admin reports & dashboard
+    // Persist feedback strictly to PostgreSQL via /api/feedback
     try {
-      const userFeedbacks = JSON.parse(localStorage.getItem('user_feedback') || '[]');
-      userFeedbacks.unshift(feedbackPayload);
-      localStorage.setItem('user_feedback', JSON.stringify(userFeedbacks));
-
-      const adminFeedbacks = JSON.parse(localStorage.getItem('cemeteryFeedback') || '[]');
-      adminFeedbacks.unshift(feedbackPayload);
-      localStorage.setItem('cemeteryFeedback', JSON.stringify(adminFeedbacks));
-      window.dispatchEvent(new Event('storage'));
-    } catch (e) {
-      console.error('Local feedback save error:', e);
-    }
-
-    // Sync to backend
-    try {
-      await fetch('/api/feedback', {
+      const res = await fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: userName,
           rating: feedbackRating,
-          comment: fullComment
-        })
+          comment: fullComment,
+        }),
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        console.error('Feedback API returned error:', errBody?.error || res.statusText);
+      }
     } catch (err) {
       console.error('Failed to sync feedback to backend API:', err);
     }
@@ -883,7 +1165,7 @@ export default function InquiryPage() {
                       <span className={styles.cardStepBadge}>Step 1 of 3</span>
                       <h2 className={styles.sectionHeading}>Personal &amp; Contact Information</h2>
                       <p className={styles.sectionSubheading}>
-                        Provide your verified email and mobile number so we can send automatic approval alerts.
+                        Provide your personal details and mobile number so we can send automatic approval alerts. You&apos;ll verify your Gmail at the final step.
                       </p>
                     </div>
                   </div>
@@ -923,184 +1205,6 @@ export default function InquiryPage() {
                         />
                         {errors.lastName && <div className={styles.errMsg}>Please enter your last name.</div>}
                       </div>
-                    </div>
-
-                    {/* Email Address — 2 Clear Choices: Continue with Google OR 6-Digit Email OTP */}
-                    <div className={styles.formGroup} data-field="email">
-                      <label className={styles.formLabel} htmlFor="inq-email">
-                        <span>Gmail / Email Verification <span className={styles.req}>*</span></span>
-                        {isEmailVerified && (
-                          <span className={styles.inlineVerifiedTag}>
-                            ✓ Verified ({verifiedMethod === 'google_oauth' ? 'Google Login' : 'Email OTP'})
-                          </span>
-                        )}
-                      </label>
-
-                      {!isEmailVerified ? (
-                        <div className={styles.verifyChoicesCard} data-field="emailNotVerified">
-                          {/* Choice 1: Full-Width Pill "Continue with Google" Button (Direct Gmail Login) */}
-                          <button
-                            type="button"
-                            className={styles.btnContinueGoogle}
-                            onClick={() => handleGoogleSignInRedirect('direct')}
-                            disabled={isRedirectingGoogle || isSendingOtp}
-                          >
-                            <span className={styles.googleLogoCircle} aria-hidden="true">
-                              <svg width="18" height="18" viewBox="0 0 24 24">
-                                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
-                                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
-                                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z" />
-                                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
-                              </svg>
-                            </span>
-                            <span>
-                              {isRedirectingGoogle ? 'Redirecting to Google Login…' : 'Continue with Google'}
-                            </span>
-                          </button>
-
-                          {/* Clean Divider between the 2 Verification Choices */}
-                          <div className={styles.verifyDivider}>
-                            <span>or verify with 6-digit OTP code</span>
-                          </div>
-
-                          {/* Choice 2: Enter Email + Send 6-Digit OTP */}
-                          <div className={styles.emailInputWrap}>
-                            <input
-                              id="inq-email"
-                              className={`${styles.formInput} ${errors.email || errors.emailNotVerified ? styles.formInputErr : ''}`}
-                              type="email"
-                              inputMode="email"
-                              autoComplete="email"
-                              autoCapitalize="none"
-                              placeholder="e.g. juan@gmail.com"
-                              value={formData.email}
-                              onChange={e => handleInputChange('email', e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className={styles.btnSendOtp}
-                              onClick={() => {
-                                saveDraftToSession();
-                                handleSendOtp();
-                              }}
-                              disabled={isSendingOtp || !formData.email || resendCooldown > 0}
-                            >
-                              {isSendingOtp ? (
-                                <><svg className={styles.spin} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Sending…</>
-                              ) : resendCooldown > 0 ? (
-                                `Wait (${resendCooldown}s)`
-                              ) : otpSent ? (
-                                'Resend OTP'
-                              ) : (
-                                'Send OTP Code'
-                              )}
-                            </button>
-                          </div>
-
-                          {/* OTP Input Panel once Code is Sent */}
-                          {otpSent && (
-                            <div className={styles.otpVerificationBox}>
-                              <div className={styles.otpBoxHeaderRow}>
-                                <div className={styles.otpBoxHeader}>
-                                  <span>✉️ Enter 6-Digit OTP Sent to {formData.email}</span>
-                                </div>
-                                <a
-                                  href={getGmailInboxRedirectUrl(formData.email)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className={styles.btnOpenGmail}
-                                >
-                                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
-                                    <path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z" />
-                                  </svg>
-                                  Open Gmail Inbox ↗
-                                </a>
-                              </div>
-
-                              <p className={styles.otpHintText}>
-                                Check your Gmail inbox (or spam folder) and enter the 6-digit code below. Codes expire in 5 minutes.
-                              </p>
-
-                              <div className={styles.otpInputsRow}>
-                                <input
-                                  className={styles.otpInput}
-                                  type="text"
-                                  inputMode="numeric"
-                                  autoComplete="one-time-code"
-                                  maxLength={6}
-                                  placeholder="000000"
-                                  value={otpCode}
-                                  onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                                  onKeyDown={e => {
-                                    if (e.key === 'Enter' && otpCode.length === 6) {
-                                      e.preventDefault();
-                                      handleVerifyOtp();
-                                    }
-                                  }}
-                                  autoFocus
-                                />
-                                <button
-                                  type="button"
-                                  className={styles.btnVerifyOtp}
-                                  onClick={handleVerifyOtp}
-                                  disabled={isVerifyingOtp || otpCode.length !== 6}
-                                >
-                                  {isVerifyingOtp ? 'Verifying…' : 'Confirm Code'}
-                                </button>
-                              </div>
-
-                              {otpMessage && (
-                                <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
-                                  {otpMessage.text}
-                                </div>
-                              )}
-
-                              <div className={styles.otpResendText}>
-                                <span>Didn&apos;t receive code? Check spam folder.</span>
-                                {resendCooldown > 0 ? (
-                                  <span>Resend in {resendCooldown}s</span>
-                                ) : (
-                                  <button type="button" className={styles.btnResendCode} onClick={handleSendOtp} disabled={isSendingOtp}>
-                                    Resend Code Now
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          <div className={styles.securityHintRow}>
-                            <span>🔒 Verified securely via Google OAuth 2.0 or SHA-256 OTP &amp; HttpOnly session binding.</span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className={styles.verifiedEmailCard}>
-                          <div className={styles.verifiedEmailLeft}>
-                            <span className={styles.verifiedCheckCircle}>✓</span>
-                            <div className={styles.verifiedEmailMeta}>
-                              <div className={styles.verifiedEmailAddress}>{formData.email}</div>
-                              <div className={styles.verifiedSecurityNote}>
-                                🔒 Verified via {verifiedMethod === 'google_oauth' ? 'Google Login' : '6-Digit Email OTP'} · Protected session
-                              </div>
-                            </div>
-                          </div>
-                          <button type="button" className={styles.btnChangeEmailPill} onClick={handleChangeEmail}>
-                            Change
-                          </button>
-                        </div>
-                      )}
-
-                      {errors.email && <div className={styles.errMsg}>Please enter a valid email address.</div>}
-                      {errors.emailNotVerified && !isEmailVerified && (
-                        <div className={styles.errMsg}>
-                          ⚠️ Please verify your email using <strong>Continue with Google</strong> or the <strong>6-digit OTP code</strong>.
-                        </div>
-                      )}
-
-                      {otpMessage && (!otpSent || isEmailVerified) && (
-                        <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
-                          {otpMessage.text}
-                        </div>
-                      )}
                     </div>
 
                     <div className={styles.formRow2}>
@@ -1449,7 +1553,7 @@ export default function InquiryPage() {
                       Back
                     </button>
                     <button type="button" className={styles.btnNext} onClick={goToStep3} disabled={isSubmitting}>
-                      Review &amp; Confirm
+                      Review &amp; Verify
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
                     </button>
                   </div>
@@ -1463,9 +1567,9 @@ export default function InquiryPage() {
                   <div className={styles.cardHeader}>
                     <div className={styles.cardHeaderLeft}>
                       <span className={styles.cardStepBadge}>Step 3 of 3</span>
-                      <h2 className={styles.sectionHeading}>Review &amp; Confirm Inquiry</h2>
+                      <h2 className={styles.sectionHeading}>Review &amp; Verify Inquiry</h2>
                       <p className={styles.sectionSubheading}>
-                        Verify your details below before submitting. Tap Edit on either section to make changes.
+                        Review your details below, then complete Gmail verification at the bottom to submit your inquiry.
                       </p>
                     </div>
                   </div>
@@ -1479,7 +1583,16 @@ export default function InquiryPage() {
                         </button>
                       </div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Full Name</div><div className={styles.reviewVal}>{formData.firstName} {formData.lastName}</div></div>
-                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Email</div><div className={styles.reviewVal}>{formData.email} <span className={styles.inlineVerifiedTag}>✓ Verified</span></div></div>
+                      <div className={styles.reviewRow}>
+                        <div className={styles.reviewKey}>Email</div>
+                        <div className={styles.reviewVal}>
+                          {isEmailVerified && formData.email ? (
+                            <>{formData.email} <span className={styles.inlineVerifiedTag}>✓ Verified</span></>
+                          ) : (
+                            <span style={{ color: 'var(--text-tertiary)' }}>Verify your Gmail below to submit</span>
+                          )}
+                        </div>
+                      </div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Mobile (SMS)</div><div className={styles.reviewVal}>{normalizedPhone || formData.phone}</div></div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Relationship</div><div className={styles.reviewVal}>{formData.relation}</div></div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Address</div><div className={styles.reviewVal}>{formData.address || 'Not provided'}</div></div>
@@ -1508,6 +1621,190 @@ export default function InquiryPage() {
                       </div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Notes</div><div className={styles.reviewVal}>{formData.notes || 'None'}</div></div>
                     </div>
+                  </div>
+
+                  {/* Final Step: Gmail / Email Verification (Placed Last in Form) */}
+                  <div className={styles.finalVerifySection} data-field="email">
+                    <label className={styles.formLabel} htmlFor="inq-email">
+                      <span>Final Step: Gmail / Email Verification <span className={styles.req}>*</span></span>
+                      {isEmailVerified && (
+                        <span className={styles.inlineVerifiedTag}>
+                          ✓ Verified ({verifiedMethod === 'google_oauth' ? 'Google Sign-In' : 'Email OTP'})
+                        </span>
+                      )}
+                    </label>
+
+                    {!isEmailVerified ? (
+                      <div className={styles.verifyChoicesCard} data-field="emailNotVerified">
+                        {/* Choice 1: Direct Link to Google Sign-In */}
+                        <a
+                          href={getGoogleSignInUrl('direct')}
+                          target={googleOAuthEnabled ? undefined : '_blank'}
+                          rel={googleOAuthEnabled ? undefined : 'noopener noreferrer'}
+                          className={styles.btnContinueGoogle}
+                          onClick={handleGoogleSignInClick}
+                          aria-disabled={isRedirectingGoogle || isSendingOtp}
+                        >
+                          <span className={styles.googleLogoCircle} aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24">
+                              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z" />
+                              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z" />
+                              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                            </svg>
+                          </span>
+                          <span>
+                            {isRedirectingGoogle
+                              ? 'Redirecting to Google Sign-In…'
+                              : googleOAuthEnabled
+                                ? 'Sign in with Google'
+                                : 'Sign in with Google ↗'}
+                          </span>
+                        </a>
+
+                        {/* Clean Divider between the 2 Verification Choices */}
+                        <div className={styles.verifyDivider}>
+                          <span>or verify with 6-digit OTP code</span>
+                        </div>
+
+                        {/* Choice 2: Enter Email + Send 6-Digit OTP */}
+                        <div className={styles.emailInputWrap}>
+                          <input
+                            id="inq-email"
+                            className={`${styles.formInput} ${errors.email || errors.emailNotVerified ? styles.formInputErr : ''}`}
+                            type="email"
+                            inputMode="email"
+                            autoComplete="email"
+                            autoCapitalize="none"
+                            placeholder="e.g. juan@gmail.com"
+                            value={formData.email}
+                            onChange={e => handleInputChange('email', e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className={styles.btnSendOtp}
+                            onClick={() => {
+                              saveDraftToSession({ step: 3 });
+                              handleSendOtp();
+                            }}
+                            disabled={isSendingOtp || !formData.email || resendCooldown > 0}
+                          >
+                            {isSendingOtp ? (
+                              <><svg className={styles.spin} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg> Sending…</>
+                            ) : resendCooldown > 0 ? (
+                              `Wait (${resendCooldown}s)`
+                            ) : otpSent ? (
+                              'Resend OTP'
+                            ) : (
+                              'Send OTP Code'
+                            )}
+                          </button>
+                        </div>
+
+                        {/* OTP Input Panel once Code is Sent */}
+                        {otpSent && (
+                          <div className={styles.otpVerificationBox}>
+                            <div className={styles.otpBoxHeaderRow}>
+                              <div className={styles.otpBoxHeader}>
+                                <span>✉️ Enter 6-Digit OTP Sent to {formData.email}</span>
+                              </div>
+                              <a
+                                href={getGmailInboxRedirectUrl(formData.email)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.btnOpenGmail}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                                  <path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z" />
+                                </svg>
+                                Open Gmail Inbox ↗
+                              </a>
+                            </div>
+
+                            <p className={styles.otpHintText}>
+                              Check your Gmail inbox (or spam folder) and enter the 6-digit code below. Codes expire in 5 minutes.
+                            </p>
+
+                            <div className={styles.otpInputsRow}>
+                              <input
+                                className={styles.otpInput}
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={6}
+                                placeholder="000000"
+                                value={otpCode}
+                                onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' && otpCode.length === 6) {
+                                    e.preventDefault();
+                                    handleVerifyOtp();
+                                  }
+                                }}
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                className={styles.btnVerifyOtp}
+                                onClick={handleVerifyOtp}
+                                disabled={isVerifyingOtp || otpCode.length !== 6}
+                              >
+                                {isVerifyingOtp ? 'Verifying…' : 'Confirm Code'}
+                              </button>
+                            </div>
+
+                            {otpMessage && (
+                              <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
+                                {otpMessage.text}
+                              </div>
+                            )}
+
+                            <div className={styles.otpResendText}>
+                              <span>Didn&apos;t receive code? Check spam folder.</span>
+                              {resendCooldown > 0 ? (
+                                <span>Resend in {resendCooldown}s</span>
+                              ) : (
+                                <button type="button" className={styles.btnResendCode} onClick={handleSendOtp} disabled={isSendingOtp}>
+                                  Resend Code Now
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className={styles.securityHintRow}>
+                          <span>🔒 Verified securely via Google OAuth 2.0 or SHA-256 OTP &amp; HttpOnly session binding.</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={styles.verifiedEmailCard}>
+                        <div className={styles.verifiedEmailLeft}>
+                          <span className={styles.verifiedCheckCircle}>✓</span>
+                          <div className={styles.verifiedEmailMeta}>
+                            <div className={styles.verifiedEmailAddress}>{formData.email}</div>
+                            <div className={styles.verifiedSecurityNote}>
+                              🔒 Verified via {verifiedMethod === 'google_oauth' ? 'Google Sign-In' : '6-Digit Email OTP'} · Ready to submit
+                            </div>
+                          </div>
+                        </div>
+                        <button type="button" className={styles.btnChangeEmailPill} onClick={handleChangeEmail}>
+                          Change
+                        </button>
+                      </div>
+                    )}
+
+                    {errors.email && <div className={styles.errMsg}>Please enter a valid email address.</div>}
+                    {errors.emailNotVerified && !isEmailVerified && (
+                      <div className={styles.errMsg}>
+                        ⚠️ Please verify your email using <strong>Sign in with Google</strong> or the <strong>6-digit OTP code</strong>.
+                      </div>
+                    )}
+
+                    {otpMessage && (!otpSent || isEmailVerified) && (
+                      <div className={`${styles.otpStatusMsg} ${otpMessage.type === 'success' ? styles.otpStatusSuccess : otpMessage.type === 'error' ? styles.otpStatusError : styles.otpStatusInfo}`}>
+                        {otpMessage.text}
+                      </div>
+                    )}
                   </div>
 
                   {submitError && (

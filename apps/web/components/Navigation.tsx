@@ -5,8 +5,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import styles from './Navigation.module.css';
 import { ThemeHeaderControls } from './ThemeCustomizer';
-import { PORTAL_NAV_ITEMS } from '@repo/portal-shared';
-
 export default function Navigation() {
   const pathname = usePathname();
   const [isMobileApp, setIsMobileApp] = useState(false);
@@ -90,24 +88,29 @@ export default function Navigation() {
     return null;
   }
 
-  const navItems = PORTAL_NAV_ITEMS.map(({ label, path }) => ({ name: label, path }));
+  const navItems = [
+    { name: 'HOME', path: '/home' },
+    { name: 'INQUIRIES', path: '/inquiries' },
+    { name: 'GRAVE MAPPING', path: '/grave-mapping' },
+    { name: 'ANNOUNCEMENTS', path: '/announcements' },
+    { name: 'ABOUT US', path: '/about-us' },
+    { name: 'CONTACT US', path: '/contact-us' },
+  ];
 
   const isItemActive = (itemPath: string) => {
-    if (itemPath === '/dashboard') {
-      return pathname === '/dashboard' || pathname === '/';
+    if (itemPath === '/home') {
+      return pathname === '/home' || pathname === '/';
     }
     return pathname === itemPath || pathname.startsWith(itemPath + '/');
   };
 
   const renderNavIcon = (path: string) => {
     switch (path) {
-      case '/dashboard':
+      case '/home':
         return (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className={styles.sidebarItemIcon} aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1.5" />
-            <rect x="14" y="3" width="7" height="7" rx="1.5" />
-            <rect x="3" y="14" width="7" height="7" rx="1.5" />
-            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            <path d="M3 10.5L12 3l9 7.5" />
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
           </svg>
         );
       case '/inquiries':
@@ -187,7 +190,7 @@ export default function Navigation() {
               )}
             </button>
 
-            <Link href="/dashboard" className={styles.navLogo} aria-label="Eternal Rest Home">
+            <Link href="/home" className={styles.navLogo} aria-label="Eternal Rest Home">
               {systemLogo ? (
                 <img src={systemLogo} alt="Eternal Rest Logo" className={styles.logoImg} />
               ) : (
@@ -229,20 +232,6 @@ export default function Navigation() {
           {/* Right Action Buttons */}
           <div className={styles.navActions}>
             <ThemeHeaderControls variant="navbar" />
-            <Link href="/admin" className={styles.actionBtn} aria-label="Admin Portal">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                className={styles.actionIcon}
-                aria-hidden="true"
-              >
-                <rect x="4" y="10" width="16" height="11" rx="2" />
-                <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-              </svg>
-              <span>ADMIN</span>
-            </Link>
           </div>
         </nav>
       </header>
@@ -263,7 +252,7 @@ export default function Navigation() {
       >
         <div className={styles.sidebarHeader}>
           <Link
-            href="/dashboard"
+            href="/home"
             className={styles.sidebarBrand}
             onClick={() => setMobileMenuOpen(false)}
           >
@@ -320,24 +309,6 @@ export default function Navigation() {
         </nav>
 
         <div className={styles.sidebarFooter}>
-          <Link
-            href="/admin"
-            className={styles.sidebarAdminBtn}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              className={styles.actionIcon}
-              aria-hidden="true"
-            >
-              <rect x="4" y="10" width="16" height="11" rx="2" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-            </svg>
-            <span>ADMIN PORTAL</span>
-          </Link>
           <div className={styles.sidebarFooterNote}>Municipality of Jasaan · MEEDO</div>
         </div>
       </aside>

@@ -2,22 +2,49 @@
 
 import { prisma } from '../../lib/prisma';
 import { revalidatePath } from 'next/cache';
-import { verifyPassword, hashPassword } from '../../lib/crypto';
+import { verifyPassword, hashPassword, computePasswordFingerprint } from '../../lib/crypto';
 import { sendSmsNotification } from './sms';
 import { getSemaphoreConfig } from '../../lib/semaphore-client';
-import { sendTestSystemEmail } from '../../lib/email';
-import { requireAdmin, requireRole } from '../../lib/auth';
+import { sendTestSystemEmail, sendOutgoingEmail, clearGmailAccessTokenCache } from '../../lib/email';
+import {
+  buildAdminSecurityOtpEmail,
+  buildAdminSecurityAlertEmail,
+  escapeEmailHtml,
+} from '../../lib/email-templates';
+import {
+  getConnectedGmailApiConnection,
+  disconnectStoredGmailApiToken,
+} from '../../lib/gmail-api-store';
+import {
+  requireAdmin,
+  requireRole,
+  clearSessionCookie,
+  createSessionToken,
+  setSessionCookie,
+} from '../../lib/auth';
+import {
+  validateStrongPassword,
+  revokeSessionJti,
+  invalidateAdminSessionCache,
+} from '../../lib/login-security';
 import { invalidateServerCache } from '../../lib/server-cache';
+import { invalidateSmsRuntimeConfigCache } from '../../lib/sms-control';
 import crypto from 'crypto';
 
 /**
- * Internal helper to record administrative actions into the audit log.
+ * Neutralizes CSV formula injection (=, +, -, @, tab, CR) and escapes RFC 4180 quotes.
  */
-export async function recordAuditLog(
+function csvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+async function writeAuditLogInternal(
   activity: string,
   category: string,
   status: 'Success' | 'Failed' | 'Warning' = 'Success',
-  admin: string = 'System Admin',
+  admin: string = 'System Administrator',
   details?: string
 ) {
   try {
@@ -36,9 +63,26 @@ export async function recordAuditLog(
 }
 
 /**
- * Returns or initializes the singleton system configuration row.
+ * Authenticated helper to record administrative actions into the audit log.
  */
-export async function getOrCreateSystemSettings() {
+export async function recordAuditLog(
+  activity: string,
+  category: string,
+  status: 'Success' | 'Failed' | 'Warning' = 'Success',
+  _admin?: string,
+  details?: string
+) {
+  const session = await requireAdmin();
+  await writeAuditLogInternal(
+    activity,
+    category,
+    status,
+    session.name || session.email,
+    details
+  );
+}
+
+async function ensureSystemSettingsRow() {
   let settings = await prisma.systemSetting.findUnique({
     where: { id: 'default' },
   });
@@ -81,7 +125,7 @@ export async function getOrCreateSystemSettings() {
         sidebarBehavior: 'expanded',
         layoutDensity: 'normal',
         itemsPerPage: 25,
-        defaultDashboardPage: '/admin/cemetery-overview',
+        defaultDashboardPage: '/admin/dashboard',
         language: 'English',
         backupStatus: 'Ready',
         autoBackupEnabled: true,
@@ -95,12 +139,20 @@ export async function getOrCreateSystemSettings() {
 }
 
 /**
+ * Returns or initializes the singleton system configuration row (Admin only).
+ */
+export async function getOrCreateSystemSettings() {
+  await requireAdmin();
+  return ensureSystemSettingsRow();
+}
+
+/**
  * Gathers complete settings data for the Admin Settings dashboard in a single fast call.
  */
-export async function getSettingsData(adminEmail?: string) {
+export async function getSettingsData(_adminEmail?: string) {
   try {
     const session = await requireAdmin();
-    const targetEmail = adminEmail || session.email;
+    const targetEmail = session.email;
     const [
       settings,
       admin,
@@ -108,7 +160,7 @@ export async function getSettingsData(adminEmail?: string) {
       adminAccounts,
       countsRow,
     ] = await Promise.all([
-      getOrCreateSystemSettings(),
+      ensureSystemSettingsRow(),
       prisma.admin.findUnique({
         where: { email: targetEmail },
         select: {
@@ -180,14 +232,65 @@ export async function getSettingsData(adminEmail?: string) {
     const announcementCount = Number(c?.announcementCount ?? 0);
     const smsCount = Number(c?.smsCount ?? 0);
 
-    // Check backend status of SMS and Email gateways strictly from server environment variables
+    // Check backend status of SMS and Email gateways (including Gmail API OAuth2 connection)
     const semaphoreCfg = getSemaphoreConfig();
     const isSmsConfigured = semaphoreCfg.isConfigured;
 
-    const isEmailConfigured = !!(
+    const gmailApiConn = await getConnectedGmailApiConnection();
+    const hasSmtpPass = !!(
       (process.env.EMAIL_USER || process.env.SMTP_USER || process.env.GMAIL_SENDER_EMAIL) &&
       (process.env.EMAIL_APP_PASSWORD || process.env.EMAIL_PASSWORD || process.env.SMTP_PASS || process.env.GMAIL_API_KEY)
     );
+    const isEmailConfigured = gmailApiConn.connected || hasSmtpPass;
+
+    // Check if the current administrator's connected email has been verified via Admin Gmail OTP
+    const activeAdminId = admin?.id || session.adminId;
+    const activeAdminEmail = (admin?.email || targetEmail).trim().toLowerCase();
+    const nowForVerif = new Date();
+    const [verifiedGmailRec, pendingGmailRec, oldChangeAuthRec] = await Promise.all([
+      prisma.emailVerification
+        .findFirst({
+          where: {
+            email: activeAdminEmail,
+            codeHash: { startsWith: `admin-otp:${activeAdminId}:` },
+            verifiedAt: { not: null },
+          },
+          orderBy: { verifiedAt: 'desc' },
+          select: { verifiedAt: true },
+        })
+        .catch(() => null),
+      prisma.emailVerification
+        .findFirst({
+          where: {
+            codeHash: { startsWith: `admin-otp:${activeAdminId}:` },
+            verifiedAt: null,
+            expiresAt: { gt: nowForVerif },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { email: true, createdAt: true },
+        })
+        .catch(() => null),
+      prisma.emailVerification
+        .findFirst({
+          where: {
+            email: activeAdminEmail,
+            codeHash: { startsWith: `change-old-authorized:${activeAdminId}:` },
+            verifiedAt: { not: null },
+            expiresAt: { gt: nowForVerif },
+          },
+          orderBy: { verifiedAt: 'desc' },
+          select: { expiresAt: true },
+        })
+        .catch(() => null),
+    ]);
+
+    const pendingElapsedMs = pendingGmailRec
+      ? Date.now() - pendingGmailRec.createdAt.getTime()
+      : 60_000;
+    const pendingCooldownSeconds =
+      pendingGmailRec && pendingElapsedMs < 60_000
+        ? Math.ceil((60_000 - pendingElapsedMs) / 1000)
+        : 0;
 
     return {
       success: true,
@@ -203,6 +306,21 @@ export async function getSettingsData(adminEmail?: string) {
         avatar: null,
         sessionTimeout: 60,
         createdAt: new Date(),
+      },
+      adminEmailVerification: {
+        verified: Boolean(verifiedGmailRec?.verifiedAt),
+        verifiedAt: verifiedGmailRec?.verifiedAt ? verifiedGmailRec.verifiedAt.toISOString() : null,
+        pendingEmail: pendingGmailRec?.email || null,
+        pendingCooldownSeconds,
+        oldEmailChangeAuthorized: Boolean(oldChangeAuthRec?.expiresAt),
+      },
+      gmailApi: {
+        clientConfigured: gmailApiConn.clientConfigured,
+        connected: gmailApiConn.connected,
+        source: gmailApiConn.source,
+        senderEmail: gmailApiConn.senderEmail,
+        connectedAt: gmailApiConn.connectedAt,
+        callbackPath: '/api/admin/gmail/callback',
       },
       auditLogs,
       auditCount,
@@ -222,7 +340,9 @@ export async function getSettingsData(adminEmail?: string) {
         smsConfigured: isSmsConfigured,
         smsProvider: settings.smsProvider,
         emailConfigured: isEmailConfigured,
-        emailProvider: 'Gmail SMTP (Nodemailer)',
+        emailProvider: gmailApiConn.connected
+          ? 'Gmail REST API (OAuth2 HTTPS)'
+          : 'Gmail SMTP (Nodemailer)',
         databaseStatus: 'Connected (PostgreSQL)',
       },
     };
@@ -251,7 +371,7 @@ export async function updateAdminProfile(
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetEmail = email || session.email;
+    const targetEmail = session.email;
 
     if (!targetEmail || !data.name?.trim()) {
       return { success: false, error: 'Full name is required.' };
@@ -309,7 +429,7 @@ export async function updateAdminProfile(
       revalidatePath('/admin/settings');
     } catch {}
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated Admin Profile: ${updated.name} (${targetEmail})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -328,27 +448,16 @@ export async function updateAdminProfile(
  * 2. Account Security: Update administrator password with scrypt hashing.
  */
 export async function updateAdminPassword(
-  email: string,
+  _email: string,
   currentPassword: string,
   newPassword: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetEmail = email || session.email;
+    const targetEmail = session.email;
 
     if (!targetEmail || !currentPassword || !newPassword) {
       return { success: false, error: 'Please enter all required password fields.' };
-    }
-
-    if (newPassword.length < 8) {
-      return { success: false, error: 'New password must be at least 8 characters long.' };
-    }
-
-    if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-      return {
-        success: false,
-        error: 'New password must contain at least one uppercase letter, one lowercase letter, and one number.',
-      };
     }
 
     const admin = await prisma.admin.findUnique({
@@ -359,19 +468,30 @@ export async function updateAdminPassword(
       return { success: false, error: 'Administrator account not found.' };
     }
 
+    const strength = validateStrongPassword(newPassword, {
+      email: targetEmail,
+      username: admin.username,
+    });
+    if (!strength.valid) {
+      return {
+        success: false,
+        error: strength.error || 'New password does not meet security requirements.',
+      };
+    }
+
     // Verify current password securely using constant-time scrypt verification
     const isCurrentValid = verifyPassword(currentPassword, admin.password);
     if (!isCurrentValid) {
-      await recordAuditLog(
+      await writeAuditLogInternal(
         `Failed Password Change Attempt (Incorrect current password)`,
         'PASSWORD_CHANGED',
         'Failed',
-        admin.name || email
+        targetEmail
       );
       return { success: false, error: 'Current password is incorrect.' };
     }
 
-    // Hash the new password with a fresh random salt using scrypt
+    // Hash the new password with a fresh random salt using memory-hard scrypt2
     const hashedNewPassword = hashPassword(newPassword);
 
     await prisma.admin.update({
@@ -381,14 +501,29 @@ export async function updateAdminPassword(
       },
     });
 
-    await recordAuditLog(
+    // Invalidate all prior sessions across every device and reissue only the current session
+    revokeSessionJti(session.jti);
+    invalidateAdminSessionCache(targetEmail);
+    const refreshedToken = await createSessionToken({
+      adminId: admin.id,
+      email: admin.email,
+      name: admin.name || session.name,
+      role: admin.role || session.role,
+      department: admin.department || session.department,
+      pwdFp: computePasswordFingerprint(hashedNewPassword),
+      sessionTimeoutMinutes: admin.sessionTimeout || 60,
+    });
+    await setSessionCookie(refreshedToken);
+
+    await writeAuditLogInternal(
       `Account Password Changed Successfully`,
       'PASSWORD_CHANGED',
       'Success',
-      admin.name || email
+      targetEmail,
+      'Password updated and all other browser sessions were invalidated.'
     );
 
-    return { success: true, message: 'Password updated successfully!' };
+    return { success: true, message: 'Password updated successfully! All other devices have been signed out.' };
   } catch (error: any) {
     console.error('updateAdminPassword error:', error);
     return { success: false, error: error?.message || 'Failed to update password.' };
@@ -396,23 +531,1053 @@ export async function updateAdminPassword(
 }
 
 /**
- * 2. Account Security: Invalidate all sessions / Logout from all devices.
+ * 2b. Account Security: Send a 6-digit verification OTP to verify or change the administrator's
+ * connected Gmail (used for Admin Sign-In and Forgot Password recovery links).
  */
-export async function logoutAllDevices(email?: string) {
+export async function requestAdminGmailVerification(
+  targetEmail: string,
+  currentPassword?: string
+) {
+  try {
+    const session = await requireAdmin();
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      return { success: false, error: 'Please enter a valid Gmail or email address.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    const currentEmail = admin.email.trim().toLowerCase();
+    const isChangingEmail = cleanEmail !== currentEmail;
+
+    if (isChangingEmail) {
+      // If the admin ALREADY has a verified recovery Gmail, enforce the 2-phase Old -> New Gmail verification flow
+      const existingVerified = await prisma.emailVerification.findFirst({
+        where: {
+          email: currentEmail,
+          codeHash: { startsWith: `admin-otp:${admin.id}:` },
+          verifiedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (existingVerified) {
+        return {
+          success: false,
+          requiresOldEmailVerification: true,
+          error:
+            'Your recovery Gmail is already verified. Use "Change Recovery Email" to verify your current recovery Gmail first before setting a new one.',
+        };
+      }
+
+      if (!currentPassword || !currentPassword.trim()) {
+        return {
+          success: false,
+          error: 'Please enter your current password to set your administrator recovery Gmail.',
+        };
+      }
+      if (!verifyPassword(currentPassword, admin.password)) {
+        await writeAuditLogInternal(
+          `Failed Admin Gmail Setup Attempt (Incorrect current password)`,
+          'SETTINGS_CHANGED',
+          'Failed',
+          admin.email
+        );
+        return { success: false, error: 'Current password is incorrect.' };
+      }
+
+      const duplicate = await prisma.admin.findUnique({ where: { email: cleanEmail } });
+      if (duplicate && duplicate.id !== admin.id) {
+        return {
+          success: false,
+          error: 'This Gmail address is already connected to another administrator account.',
+        };
+      }
+    }
+
+    // 60-second cooldown per admin + email (only for active, unexpired OTP codes)
+    const prefix = `admin-otp:${admin.id}:`;
+    const now = new Date();
+    const recent = await prisma.emailVerification.findFirst({
+      where: {
+        email: cleanEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recent) {
+      const elapsed = Date.now() - recent.createdAt.getTime();
+      if (elapsed < 60_000) {
+        const waitSec = Math.ceil((60_000 - elapsed) / 1000);
+        return {
+          success: false,
+          alreadySent: true,
+          targetEmail: cleanEmail,
+          retryAfterSeconds: waitSec,
+          error: `A verification code was already sent to ${cleanEmail}. Enter the 6-digit code below, or wait ${waitSec}s to resend.`,
+        };
+      }
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpDigest = crypto.createHash('sha256').update(otpCode).digest('hex');
+    const codeHash = `${prefix}${otpDigest}`;
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+    await prisma.$transaction([
+      prisma.emailVerification.updateMany({
+        where: {
+          codeHash: { startsWith: prefix },
+          verifiedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: now },
+      }),
+      prisma.emailVerification.create({
+        data: {
+          email: cleanEmail,
+          codeHash,
+          expiresAt,
+          attempts: 0,
+        },
+      }),
+    ]);
+
+    const otpTemplate = buildAdminSecurityOtpEmail({
+      subject: 'Admin Recovery Gmail Verification Code | Eternal Rest',
+      title: 'Verify Administrator Recovery Gmail',
+      subtitle: 'Confirm this Gmail address as your official recovery email in Admin Settings.',
+      adminName: admin.name,
+      introText:
+        'Enter the 6-digit verification code below in Admin Settings → Account & Security to verify and connect this Gmail address for administrator sign-in and Forgot Password recovery:',
+      otpCode,
+    });
+    const mailResult = await sendOutgoingEmail({
+      to: cleanEmail,
+      subject: otpTemplate.subject,
+      text: otpTemplate.text,
+      html: otpTemplate.html,
+      emailType: 'Admin Gmail Verification',
+    });
+
+    if (!mailResult.success) {
+      await prisma.emailVerification
+        .deleteMany({
+          where: { email: cleanEmail, codeHash, verifiedAt: null },
+        })
+        .catch(() => {});
+      return {
+        success: false,
+        error:
+          mailResult.error ||
+          'Could not deliver the verification code. Please check your Email / Gmail gateway settings under SMS, Email & Alerts.',
+      };
+    }
+
+    await writeAuditLogInternal(
+      isChangingEmail
+        ? `Requested Gmail change & verification code for ${cleanEmail}`
+        : `Requested Gmail verification code for ${cleanEmail}`,
+      'SETTINGS_CHANGED',
+      'Success',
+      admin.email,
+      '6-digit verification code sent via email.'
+    );
+
+    return {
+      success: true,
+      targetEmail: cleanEmail,
+      message: `A 6-digit verification code was sent to ${cleanEmail}. Check your inbox (or spam folder) and enter it below.`,
+    };
+  } catch (error: any) {
+    console.error('requestAdminGmailVerification error:', error);
+    return { success: false, error: error?.message || 'Failed to send verification code.' };
+  }
+}
+
+/**
+ * 2c. Account Security: Confirms the 6-digit OTP, marks the Gmail verified in PostgreSQL,
+ * updates Admin.email if changed, connects it to Forgot Password, and refreshes the admin session.
+ */
+export async function confirmAdminGmailVerification(
+  targetEmail: string,
+  otpCode: string,
+  currentPassword?: string
+) {
+  try {
+    const session = await requireAdmin();
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+    const cleanCode = (otpCode || '').trim().replace(/\s+/g, '');
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      return { success: false, error: 'Invalid email address.' };
+    }
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { success: false, error: 'Please enter the exact 6-digit verification code.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    const isChangingEmail = cleanEmail !== oldEmail;
+
+    if (isChangingEmail) {
+      const existingVerified = await prisma.emailVerification.findFirst({
+        where: {
+          email: oldEmail,
+          codeHash: { startsWith: `admin-otp:${admin.id}:` },
+          verifiedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (existingVerified) {
+        return {
+          success: false,
+          error:
+            'Changing an already-verified recovery Gmail requires verifying your current recovery Gmail first.',
+        };
+      }
+
+      if (!currentPassword || !verifyPassword(currentPassword, admin.password)) {
+        return { success: false, error: 'Current password is required to update your connected Gmail.' };
+      }
+      const duplicate = await prisma.admin.findUnique({ where: { email: cleanEmail } });
+      if (duplicate && duplicate.id !== admin.id) {
+        return {
+          success: false,
+          error: 'This Gmail address is already connected to another administrator account.',
+        };
+      }
+    }
+
+    const prefix = `admin-otp:${admin.id}:`;
+    const now = new Date();
+    const record = await prisma.emailVerification.findFirst({
+      where: {
+        email: cleanEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!record) {
+      return {
+        success: false,
+        error: 'Verification code is invalid or expired. Please request a new 6-digit code.',
+      };
+    }
+
+    if (record.attempts >= 5) {
+      await prisma.emailVerification.update({
+        where: { id: record.id },
+        data: { expiresAt: now },
+      });
+      return {
+        success: false,
+        error: 'Too many incorrect attempts. Please request a new 6-digit verification code.',
+      };
+    }
+
+    const expectedHash = `${prefix}${crypto.createHash('sha256').update(cleanCode).digest('hex')}`;
+    const a = Buffer.from(record.codeHash, 'utf8');
+    const b = Buffer.from(expectedHash, 'utf8');
+    const matches = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    if (!matches) {
+      const nextAttempts = record.attempts + 1;
+      await prisma.emailVerification.update({
+        where: { id: record.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= 5 ? { expiresAt: now } : {}),
+        },
+      });
+      const remaining = Math.max(0, 5 - nextAttempts);
+      return {
+        success: false,
+        error:
+          remaining > 0
+            ? `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+            : 'Too many incorrect attempts. Please request a new 6-digit code.',
+      };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.emailVerification.update({
+        where: { id: record.id },
+        data: { verifiedAt: now },
+      });
+
+      if (isChangingEmail) {
+        await tx.admin.update({
+          where: { id: admin.id },
+          data: { email: cleanEmail },
+        });
+        await tx.passwordReset.updateMany({
+          where: { email: oldEmail, usedAt: null },
+          data: { usedAt: now },
+        });
+      }
+    });
+
+    // Refresh current session cookie with the verified email & revoke previous session JTI
+    revokeSessionJti(session.jti);
+    invalidateAdminSessionCache(oldEmail);
+    invalidateAdminSessionCache(cleanEmail);
+
+    const refreshedToken = await createSessionToken({
+      adminId: admin.id,
+      email: cleanEmail,
+      name: admin.name || session.name,
+      role: admin.role || session.role,
+      department: admin.department || session.department,
+      pwdFp: computePasswordFingerprint(admin.password),
+      sessionTimeoutMinutes: admin.sessionTimeout || 60,
+    });
+    await setSessionCookie(refreshedToken);
+
+    await writeAuditLogInternal(
+      isChangingEmail
+        ? `Administrator Gmail changed & verified (${oldEmail} → ${cleanEmail})`
+        : `Administrator Gmail verified (${cleanEmail})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      cleanEmail,
+      'Verified Gmail is now connected to administrator login and Forgot Password recovery.'
+    );
+
+    revalidatePath('/admin/settings');
+
+    return {
+      success: true,
+      email: cleanEmail,
+      emailChanged: isChangingEmail,
+      verifiedAt: now.toISOString(),
+      message: isChangingEmail
+        ? `Gmail verified and updated to ${cleanEmail}! Use this email for Admin Sign-In and Forgot Password recovery.`
+        : `Gmail (${cleanEmail}) is now verified and connected to Forgot Password recovery!`,
+    };
+  } catch (error: any) {
+    console.error('confirmAdminGmailVerification error:', error);
+    return { success: false, error: error?.message || 'Failed to verify Gmail address.' };
+  }
+}
+
+/**
+ * 2d. Account Security: Disconnects the admin-authorized Gmail REST API OAuth token.
+ */
+export async function disconnectAdminGmailApi() {
+  try {
+    const session = await requireAdmin();
+    await disconnectStoredGmailApiToken();
+    clearGmailAccessTokenCache();
+    await writeAuditLogInternal(
+      'Disconnected Gmail REST API OAuth connection',
+      'SETTINGS_CHANGED',
+      'Success',
+      session.email,
+      'Email delivery will use Gmail SMTP fallback if configured.'
+    );
+    revalidatePath('/admin/settings');
+    return {
+      success: true,
+      message: 'Gmail API OAuth connection disconnected.',
+    };
+  } catch (error: any) {
+    console.error('disconnectAdminGmailApi error:', error);
+    return {
+      success: false,
+      error: error?.message || 'Failed to disconnect Gmail API.',
+    };
+  }
+}
+
+/**
+ * 2e. Change Verified Recovery Gmail — Phase 1a:
+ * Verifies current password and sends a 6-digit OTP to the CURRENTLY registered recovery Gmail.
+ */
+export async function requestOldRecoveryGmailOtp(currentPassword: string) {
+  try {
+    const session = await requireAdmin();
+    if (!currentPassword || !currentPassword.trim()) {
+      return { success: false, error: 'Please enter your current administrator password.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    if (!verifyPassword(currentPassword, admin.password)) {
+      await writeAuditLogInternal(
+        'Failed Recovery Email Change (Incorrect current password)',
+        'SETTINGS_CHANGED',
+        'Failed',
+        admin.email
+      );
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    const prefix = `change-old-otp:${admin.id}:`;
+    const now = new Date();
+
+    const recent = await prisma.emailVerification.findFirst({
+      where: {
+        email: oldEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recent) {
+      const elapsed = Date.now() - recent.createdAt.getTime();
+      if (elapsed < 60_000) {
+        const waitSec = Math.ceil((60_000 - elapsed) / 1000);
+        return {
+          success: false,
+          alreadySent: true,
+          retryAfterSeconds: waitSec,
+          error: `A verification code was already sent to ${oldEmail}. Enter the code below or wait ${waitSec}s to resend.`,
+        };
+      }
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const codeHash = `${prefix}${crypto.createHash('sha256').update(otpCode).digest('hex')}`;
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await prisma.$transaction([
+      prisma.emailVerification.updateMany({
+        where: {
+          codeHash: { startsWith: prefix },
+          verifiedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: now },
+      }),
+      prisma.emailVerification.create({
+        data: {
+          email: oldEmail,
+          codeHash,
+          expiresAt,
+          attempts: 0,
+        },
+      }),
+    ]);
+
+    const oldOtpTemplate = buildAdminSecurityOtpEmail({
+      subject: 'Authorize Recovery Email Change | Eternal Rest',
+      title: 'Authorize Recovery Gmail Change',
+      subtitle: 'Verify ownership of your currently registered recovery Gmail.',
+      adminName: admin.name,
+      introText:
+        'A request was made in Admin Settings → Account & Security to change your official recovery Gmail. Enter the 6-digit verification code below to confirm ownership of your current Gmail:',
+      otpCode,
+      securityNotes: [
+        'This verification code expires after <strong>5 minutes</strong>.',
+        'This code can only be used <strong>once</strong>.',
+        '<strong>Never share</strong> this verification code with anyone.',
+        'If you did not request this change, update your administrator password immediately.',
+      ],
+    });
+    const mailResult = await sendOutgoingEmail({
+      to: oldEmail,
+      subject: oldOtpTemplate.subject,
+      text: oldOtpTemplate.text,
+      html: oldOtpTemplate.html,
+      emailType: 'Recovery Email Change (Current Gmail)',
+    });
+
+    if (!mailResult.success) {
+      await prisma.emailVerification
+        .deleteMany({ where: { email: oldEmail, codeHash, verifiedAt: null } })
+        .catch(() => {});
+      return {
+        success: false,
+        error: mailResult.error || 'Could not send verification code to your current recovery Gmail.',
+      };
+    }
+
+    await writeAuditLogInternal(
+      `Sent current recovery Gmail verification code (${oldEmail})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      admin.email,
+      'Phase 1 of recovery email change initiated.'
+    );
+
+    return {
+      success: true,
+      retryAfterSeconds: 60,
+      message: `A 6-digit verification code was sent to your current recovery Gmail (${oldEmail}).`,
+    };
+  } catch (error: any) {
+    console.error('requestOldRecoveryGmailOtp error:', error);
+    return { success: false, error: error?.message || 'Failed to send verification code.' };
+  }
+}
+
+/**
+ * 2f. Change Verified Recovery Gmail — Phase 1b:
+ * Verifies the 6-digit OTP sent to the CURRENT recovery Gmail and unlocks Phase 2 (10-minute backend authorization).
+ */
+export async function verifyOldRecoveryGmailOtp(otpCode: string) {
+  try {
+    const session = await requireAdmin();
+    const cleanCode = (otpCode || '').trim().replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { success: false, error: 'Please enter the exact 6-digit code sent to your current Gmail.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    const prefix = `change-old-otp:${admin.id}:`;
+    const now = new Date();
+
+    const record = await prisma.emailVerification.findFirst({
+      where: {
+        email: oldEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!record) {
+      return {
+        success: false,
+        error: 'Verification code is invalid or expired. Please request a new code for your current Gmail.',
+      };
+    }
+
+    if (record.attempts >= 5) {
+      await prisma.emailVerification.update({ where: { id: record.id }, data: { expiresAt: now } });
+      return {
+        success: false,
+        error: 'Too many incorrect attempts. Please request a new verification code.',
+      };
+    }
+
+    const expectedHash = `${prefix}${crypto.createHash('sha256').update(cleanCode).digest('hex')}`;
+    const bufA = Buffer.from(record.codeHash, 'utf8');
+    const bufB = Buffer.from(expectedHash, 'utf8');
+    const matches = bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+
+    if (!matches) {
+      const nextAttempts = record.attempts + 1;
+      await prisma.emailVerification.update({
+        where: { id: record.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= 5 ? { expiresAt: now } : {}),
+        },
+      });
+      const remaining = Math.max(0, 5 - nextAttempts);
+      return {
+        success: false,
+        error:
+          remaining > 0
+            ? `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+            : 'Too many incorrect attempts. Please request a new verification code.',
+      };
+    }
+
+    const authPrefix = `change-old-authorized:${admin.id}:`;
+    const authToken = crypto.randomBytes(24).toString('hex');
+    const authExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes to finish Phase 2
+
+    const claimed = await prisma.$transaction(async (tx) => {
+      const claimRes = await tx.emailVerification.updateMany({
+        where: { id: record.id, verifiedAt: null, expiresAt: { gt: now } },
+        data: { verifiedAt: now },
+      });
+      if (claimRes.count !== 1) return false;
+
+      await tx.emailVerification.updateMany({
+        where: { codeHash: { startsWith: authPrefix }, expiresAt: { gt: now } },
+        data: { expiresAt: now },
+      });
+
+      await tx.emailVerification.create({
+        data: {
+          email: oldEmail,
+          codeHash: `${authPrefix}${authToken}`,
+          attempts: 0,
+          verifiedAt: now,
+          expiresAt: authExpiresAt,
+        },
+      });
+
+      return true;
+    });
+
+    if (!claimed) {
+      return { success: false, error: 'This code was already used or expired. Please request a new code.' };
+    }
+
+    await writeAuditLogInternal(
+      `Verified current recovery Gmail (${oldEmail}) to authorize change`,
+      'SETTINGS_CHANGED',
+      'Success',
+      admin.email,
+      'Phase 1 completed; new recovery Gmail entry unlocked for 10 minutes.'
+    );
+
+    return {
+      success: true,
+      message: 'Current recovery Gmail verified! You may now enter and verify your new recovery Gmail.',
+    };
+  } catch (error: any) {
+    console.error('verifyOldRecoveryGmailOtp error:', error);
+    return { success: false, error: error?.message || 'Failed to verify current recovery Gmail.' };
+  }
+}
+
+/**
+ * 2g. Change Verified Recovery Gmail — Phase 2a:
+ * Strictly requires Phase 1 authorization in PostgreSQL before sending a 6-digit OTP to the NEW Gmail.
+ */
+export async function requestNewRecoveryGmailOtp(newEmail: string) {
+  try {
+    const session = await requireAdmin();
+    const cleanNewEmail = (newEmail || '').trim().toLowerCase();
+
+    if (!cleanNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanNewEmail)) {
+      return { success: false, error: 'Please enter a valid new Gmail address.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    if (cleanNewEmail === oldEmail) {
+      return { success: false, error: 'Please enter a different Gmail address than your current recovery email.' };
+    }
+
+    // Backend enforcement: Phase 1 (old recovery Gmail verification) MUST be valid and unexpired
+    const now = new Date();
+    const phase1Auth = await prisma.emailVerification.findFirst({
+      where: {
+        email: oldEmail,
+        codeHash: { startsWith: `change-old-authorized:${admin.id}:` },
+        verifiedAt: { not: null },
+        expiresAt: { gt: now },
+      },
+      orderBy: { verifiedAt: 'desc' },
+    });
+
+    if (!phase1Auth) {
+      return {
+        success: false,
+        phase1Expired: true,
+        error: 'Please verify your current recovery Gmail first before entering a new Gmail address.',
+      };
+    }
+
+    const duplicate = await prisma.admin.findUnique({ where: { email: cleanNewEmail } });
+    if (duplicate && duplicate.id !== admin.id) {
+      return {
+        success: false,
+        error: 'This Gmail address is already connected to another administrator account.',
+      };
+    }
+
+    const prefix = `change-new-otp:${admin.id}:`;
+    const recent = await prisma.emailVerification.findFirst({
+      where: {
+        email: cleanNewEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (recent) {
+      const elapsed = Date.now() - recent.createdAt.getTime();
+      if (elapsed < 60_000) {
+        const waitSec = Math.ceil((60_000 - elapsed) / 1000);
+        return {
+          success: false,
+          alreadySent: true,
+          targetEmail: cleanNewEmail,
+          retryAfterSeconds: waitSec,
+          error: `A verification code was already sent to ${cleanNewEmail}. Enter it below or wait ${waitSec}s to resend.`,
+        };
+      }
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const codeHash = `${prefix}${crypto.createHash('sha256').update(otpCode).digest('hex')}`;
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await prisma.$transaction([
+      prisma.emailVerification.updateMany({
+        where: {
+          codeHash: { startsWith: prefix },
+          verifiedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: now },
+      }),
+      prisma.emailVerification.create({
+        data: {
+          email: cleanNewEmail,
+          codeHash,
+          expiresAt,
+          attempts: 0,
+        },
+      }),
+    ]);
+
+    const newOtpTemplate = buildAdminSecurityOtpEmail({
+      subject: 'Verify New Recovery Gmail | Eternal Rest',
+      title: 'Verify New Recovery Gmail',
+      subtitle: 'Complete the change to your official administrator recovery email.',
+      adminName: admin.name,
+      introText: `Enter the 6-digit verification code below in Admin Settings → Account & Security to confirm ${cleanNewEmail} as your new official administrator recovery Gmail:`,
+      otpCode,
+      securityNotes: [
+        'This verification code expires after <strong>5 minutes</strong> and can only be used <strong>once</strong>.',
+        'Your previous recovery Gmail remains unchanged until this code is verified.',
+        '<strong>Never share</strong> this verification code with anyone.',
+      ],
+    });
+    const mailResult = await sendOutgoingEmail({
+      to: cleanNewEmail,
+      subject: newOtpTemplate.subject,
+      text: newOtpTemplate.text,
+      html: newOtpTemplate.html,
+      emailType: 'Recovery Email Change (New Gmail)',
+    });
+
+    if (!mailResult.success) {
+      await prisma.emailVerification
+        .deleteMany({ where: { email: cleanNewEmail, codeHash, verifiedAt: null } })
+        .catch(() => {});
+      return {
+        success: false,
+        error: mailResult.error || 'Could not deliver verification code to the new Gmail address.',
+      };
+    }
+
+    await writeAuditLogInternal(
+      `Sent new recovery Gmail verification code (${cleanNewEmail})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      admin.email,
+      'Phase 2 verification code dispatched.'
+    );
+
+    return {
+      success: true,
+      targetEmail: cleanNewEmail,
+      retryAfterSeconds: 60,
+      message: `A 6-digit verification code was sent to ${cleanNewEmail}. Enter it below to complete the change.`,
+    };
+  } catch (error: any) {
+    console.error('requestNewRecoveryGmailOtp error:', error);
+    return { success: false, error: error?.message || 'Failed to send verification code.' };
+  }
+}
+
+/**
+ * 2h. Change Verified Recovery Gmail — Phase 2b:
+ * Verifies BOTH Phase 1 authorization AND the new Gmail 6-digit OTP, atomically replaces Admin.email,
+ * refreshes the session cookie, writes audit log, and notifies BOTH previous and new Gmail addresses.
+ */
+export async function confirmNewRecoveryGmailOtp(newEmail: string, otpCode: string) {
+  try {
+    const session = await requireAdmin();
+    const cleanNewEmail = (newEmail || '').trim().toLowerCase();
+    const cleanCode = (otpCode || '').trim().replace(/\s+/g, '');
+
+    if (!cleanNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanNewEmail)) {
+      return { success: false, error: 'Invalid new Gmail address.' };
+    }
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return { success: false, error: 'Please enter the exact 6-digit verification code.' };
+    }
+
+    const admin =
+      (await prisma.admin.findUnique({ where: { id: session.adminId } })) ||
+      (await prisma.admin.findUnique({ where: { email: session.email } }));
+
+    if (!admin) {
+      return { success: false, error: 'Administrator account not found.' };
+    }
+
+    const oldEmail = admin.email.trim().toLowerCase();
+    const now = new Date();
+
+    // Backend enforcement: Phase 1 authorization MUST still be active
+    const phase1Auth = await prisma.emailVerification.findFirst({
+      where: {
+        email: oldEmail,
+        codeHash: { startsWith: `change-old-authorized:${admin.id}:` },
+        verifiedAt: { not: null },
+        expiresAt: { gt: now },
+      },
+      orderBy: { verifiedAt: 'desc' },
+    });
+
+    if (!phase1Auth) {
+      return {
+        success: false,
+        phase1Expired: true,
+        error: 'Your current-Gmail verification expired. Please restart the Change Recovery Email process.',
+      };
+    }
+
+    const duplicate = await prisma.admin.findUnique({ where: { email: cleanNewEmail } });
+    if (duplicate && duplicate.id !== admin.id) {
+      return {
+        success: false,
+        error: 'This Gmail address is already connected to another administrator account.',
+      };
+    }
+
+    const prefix = `change-new-otp:${admin.id}:`;
+    const record = await prisma.emailVerification.findFirst({
+      where: {
+        email: cleanNewEmail,
+        codeHash: { startsWith: prefix },
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!record) {
+      return {
+        success: false,
+        error: 'Verification code is invalid or expired. Please request a new code for the new Gmail.',
+      };
+    }
+
+    if (record.attempts >= 5) {
+      await prisma.emailVerification.update({ where: { id: record.id }, data: { expiresAt: now } });
+      return {
+        success: false,
+        error: 'Too many incorrect attempts. Please request a new verification code.',
+      };
+    }
+
+    const expectedHash = `${prefix}${crypto.createHash('sha256').update(cleanCode).digest('hex')}`;
+    const bufA = Buffer.from(record.codeHash, 'utf8');
+    const bufB = Buffer.from(expectedHash, 'utf8');
+    const matches = bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+
+    if (!matches) {
+      const nextAttempts = record.attempts + 1;
+      await prisma.emailVerification.update({
+        where: { id: record.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= 5 ? { expiresAt: now } : {}),
+        },
+      });
+      const remaining = Math.max(0, 5 - nextAttempts);
+      return {
+        success: false,
+        error:
+          remaining > 0
+            ? `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+            : 'Too many incorrect attempts. Please request a new code.',
+      };
+    }
+
+    // Atomic transaction: claim OTP, expire Phase 1 auth, write official verified marker, update Admin.email
+    const verifiedHash = `admin-otp:${admin.id}:verified-change:${crypto.randomBytes(12).toString('hex')}`;
+    const claimed = await prisma.$transaction(async (tx) => {
+      const claimRes = await tx.emailVerification.updateMany({
+        where: { id: record.id, verifiedAt: null, expiresAt: { gt: now } },
+        data: { verifiedAt: now },
+      });
+      if (claimRes.count !== 1) return false;
+
+      await tx.emailVerification.updateMany({
+        where: {
+          codeHash: { startsWith: `change-old-authorized:${admin.id}:` },
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: now },
+      });
+
+      await tx.emailVerification.create({
+        data: {
+          email: cleanNewEmail,
+          codeHash: verifiedHash,
+          attempts: 0,
+          verifiedAt: now,
+          expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+        },
+      });
+
+      await tx.admin.update({
+        where: { id: admin.id },
+        data: { email: cleanNewEmail },
+      });
+
+      await tx.passwordReset.updateMany({
+        where: { email: oldEmail, usedAt: null },
+        data: { usedAt: now },
+      });
+
+      return true;
+    });
+
+    if (!claimed) {
+      return { success: false, error: 'This code was already used or expired. Please request a new code.' };
+    }
+
+    // Refresh HttpOnly admin session cookie with new verified email & revoke previous JTI
+    revokeSessionJti(session.jti);
+    invalidateAdminSessionCache(oldEmail);
+    invalidateAdminSessionCache(cleanNewEmail);
+
+    const refreshedToken = await createSessionToken({
+      adminId: admin.id,
+      email: cleanNewEmail,
+      name: admin.name || session.name,
+      role: admin.role || session.role,
+      department: admin.department || session.department,
+      pwdFp: computePasswordFingerprint(admin.password),
+      sessionTimeoutMinutes: admin.sessionTimeout || 60,
+    });
+    await setSessionCookie(refreshedToken);
+
+    await writeAuditLogInternal(
+      `Recovery Gmail changed & verified (${oldEmail} → ${cleanNewEmail})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      cleanNewEmail,
+      'Verified both previous and new recovery Gmail addresses. Security notices dispatched to both inboxes.'
+    );
+
+    // Notify BOTH previous and new email addresses about the recovery email change (best-effort)
+    const timestamp = new Date().toLocaleString('en-US', { timeZone: 'Asia/Manila' });
+    const oldNotice = buildAdminSecurityAlertEmail({
+      subject: 'Security Notice: Recovery Gmail Changed | Eternal Rest',
+      badgeLabel: 'Security Alert',
+      badgeTone: 'warning',
+      title: 'Recovery Gmail Updated',
+      adminName: admin.name,
+      message:
+        'The official recovery Gmail for your Eternal Rest Administrator account has been updated. This previous address will no longer receive Forgot Password verification codes.',
+      details: [
+        { label: 'Previous Recovery Gmail', valueHtml: escapeEmailHtml(oldEmail) },
+        { label: 'New Recovery Gmail', valueHtml: escapeEmailHtml(cleanNewEmail) },
+        { label: 'Date & Time', valueHtml: escapeEmailHtml(`${timestamp} PHT`) },
+      ],
+      footnote:
+        'If you did not authorize this change, please contact the municipal system administrator immediately.',
+    });
+    const newNotice = buildAdminSecurityAlertEmail({
+      subject: 'New Recovery Gmail Confirmed | Eternal Rest',
+      badgeLabel: 'Verified & Active',
+      badgeTone: 'approved',
+      title: 'New Recovery Gmail Active',
+      adminName: admin.name,
+      message:
+        'This Gmail address is now verified and active as your official Eternal Rest Administrator login and Forgot Password recovery email.',
+      details: [
+        { label: 'Active Recovery Gmail', valueHtml: escapeEmailHtml(cleanNewEmail) },
+        { label: 'Previous Recovery Gmail', valueHtml: escapeEmailHtml(oldEmail) },
+        { label: 'Verified Date & Time', valueHtml: escapeEmailHtml(`${timestamp} PHT`) },
+      ],
+      footnote:
+        'Keep this email for your security records. You can manage your recovery Gmail anytime in Admin Settings.',
+    });
+
+    await Promise.allSettled([
+      sendOutgoingEmail({
+        to: oldEmail,
+        subject: oldNotice.subject,
+        text: oldNotice.text,
+        html: oldNotice.html,
+        emailType: 'Recovery Email Changed Notice (Previous)',
+      }),
+      sendOutgoingEmail({
+        to: cleanNewEmail,
+        subject: newNotice.subject,
+        text: newNotice.text,
+        html: newNotice.html,
+        emailType: 'Recovery Email Changed Notice (New)',
+      }),
+    ]);
+
+    revalidatePath('/admin/settings');
+
+    return {
+      success: true,
+      email: cleanNewEmail,
+      verifiedAt: now.toISOString(),
+      message: `Recovery Gmail updated to ${cleanNewEmail}! Security notices were sent to both your previous and new email addresses.`,
+    };
+  } catch (error: any) {
+    console.error('confirmNewRecoveryGmailOtp error:', error);
+    return { success: false, error: error?.message || 'Failed to update recovery Gmail.' };
+  }
+}
+
+/**
+ * 2. Account Security: Invalidate current session / Logout.
+ */
+export async function logoutAllDevices(_email?: string) {
   try {
     const session = await requireAdmin();
     const targetEmail = session.email;
-    const admin = await prisma.admin.findUnique({ where: { email: targetEmail } });
-    await recordAuditLog(
-      `Administrator logged out from all active sessions & devices`,
-      'LOGOUT',
+    revokeSessionJti(session.jti);
+    invalidateAdminSessionCache(targetEmail);
+    await writeAuditLogInternal(
+      `Administrator signed out of all active browser sessions`,
+      'LOGOUT_ALL',
       'Success',
-      session.name || targetEmail
+      targetEmail,
+      'All previously issued sessions for this administrator account were invalidated.'
     );
-    return { success: true, message: 'Successfully revoked all active sessions.' };
+    await clearSessionCookie();
+    return { success: true, message: 'Successfully terminated all active sessions.' };
   } catch (error: any) {
     console.error('logoutAllDevices error:', error);
-    return { success: false, error: error?.message || 'Failed to terminate all sessions.' };
+    return { success: false, error: error?.message || 'Failed to terminate session.' };
   }
 }
 
@@ -431,25 +1596,35 @@ export async function updateSystemSettings(
     dateFormat?: string;
     timeFormat?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
     const targetAdmin = session.name || session.email;
 
+    const cleanData = {
+      ...(data.systemName !== undefined ? { systemName: String(data.systemName).trim() } : {}),
+      ...(data.systemDescription !== undefined ? { systemDescription: String(data.systemDescription).trim() } : {}),
+      ...(data.systemLogo !== undefined ? { systemLogo: data.systemLogo } : {}),
+      ...(data.contactNumber !== undefined ? { contactNumber: String(data.contactNumber).trim() } : {}),
+      ...(data.officialEmail !== undefined ? { officialEmail: String(data.officialEmail).trim() } : {}),
+      ...(data.officeAddress !== undefined ? { officeAddress: String(data.officeAddress).trim() } : {}),
+      ...(data.timeZone !== undefined ? { timeZone: String(data.timeZone).trim() } : {}),
+      ...(data.dateFormat !== undefined ? { dateFormat: String(data.dateFormat).trim() } : {}),
+      ...(data.timeFormat !== undefined ? { timeFormat: String(data.timeFormat).trim() } : {}),
+    };
+
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
-      `Updated System Configuration: ${data.systemName || updated.systemName}`,
+    await writeAuditLogInternal(
+      `Updated System Configuration: ${cleanData.systemName || updated.systemName}`,
       'SYSTEM_CONFIG_CHANGED',
       'Success',
       targetAdmin,
@@ -462,7 +1637,6 @@ export async function updateSystemSettings(
       revalidatePath('/admin/settings');
     } catch {}
 
-    invalidateServerCache('settings', 'notifications');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateSystemSettings error:', error);
@@ -484,24 +1658,33 @@ export async function updateNotificationSettings(
     notifGraveLocator?: boolean;
     notifSystem?: boolean;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
     const targetAdmin = session.name || session.email;
 
+    const cleanToggles = {
+      ...(toggles.notifNewInquiry !== undefined ? { notifNewInquiry: Boolean(toggles.notifNewInquiry) } : {}),
+      ...(toggles.notifInquiryAccepted !== undefined ? { notifInquiryAccepted: Boolean(toggles.notifInquiryAccepted) } : {}),
+      ...(toggles.notifInquiryRejected !== undefined ? { notifInquiryRejected: Boolean(toggles.notifInquiryRejected) } : {}),
+      ...(toggles.notifPayment !== undefined ? { notifPayment: Boolean(toggles.notifPayment) } : {}),
+      ...(toggles.notifOverduePayment !== undefined ? { notifOverduePayment: Boolean(toggles.notifOverduePayment) } : {}),
+      ...(toggles.notifAnnouncement !== undefined ? { notifAnnouncement: Boolean(toggles.notifAnnouncement) } : {}),
+      ...(toggles.notifGraveLocator !== undefined ? { notifGraveLocator: Boolean(toggles.notifGraveLocator) } : {}),
+      ...(toggles.notifSystem !== undefined ? { notifSystem: Boolean(toggles.notifSystem) } : {}),
+    };
+
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...toggles,
-      },
+      update: cleanToggles,
       create: {
         id: 'default',
-        ...toggles,
+        ...cleanToggles,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated System Notification Preferences`,
       'NOTIFICATION_SETTINGS_CHANGED',
       'Success',
@@ -526,24 +1709,30 @@ export async function updateSmsSettings(
     smsProvider?: string;
     smsSenderName?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
     const targetAdmin = session.name || session.email;
 
+    const cleanData = {
+      ...(data.smsEnabled !== undefined ? { smsEnabled: Boolean(data.smsEnabled) } : {}),
+      ...(data.smsProvider !== undefined ? { smsProvider: String(data.smsProvider).trim() } : {}),
+      ...(data.smsSenderName !== undefined ? { smsSenderName: String(data.smsSenderName).trim() } : {}),
+    };
+
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    invalidateSmsRuntimeConfigCache();
+
+    await writeAuditLogInternal(
       `Updated SMS Configuration (Enabled: ${updated.smsEnabled}, Provider: ${updated.smsProvider}, Sender: ${updated.smsSenderName})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -556,7 +1745,7 @@ export async function updateSmsSettings(
       revalidatePath('/admin/settings');
     } catch {}
 
-    invalidateServerCache('settings', 'notifications');
+    invalidateServerCache('settings', 'notifications', 'sms');
     return { success: true, settings: updated };
   } catch (error: any) {
     console.error('updateSmsSettings error:', error);
@@ -569,9 +1758,12 @@ export async function updateSmsSettings(
  */
 export async function testSmsConnection(
   recipientPhone: string,
-  adminEmail: string = 'admin@jasaan.gov.ph'
+  _adminEmail?: string
 ) {
   try {
+    const session = await requireRole(['Super Administrator']);
+    const targetAdmin = session.name || session.email;
+
     if (!recipientPhone?.trim()) {
       return { success: false, error: 'Please enter a valid mobile number for the SMS test.' };
     }
@@ -583,16 +1775,16 @@ export async function testSmsConnection(
       recipientName: 'Administrator Test',
       message: testMessage,
       type: 'CUSTOM',
-      sentBy: adminEmail,
+      sentBy: targetAdmin,
     });
 
     if (result.success) {
       const providerStatus = result.status || 'Queued';
-      await recordAuditLog(
+      await writeAuditLogInternal(
         `Executed SMS Gateway Test to ${result.recipient || recipientPhone} (Provider Status: ${providerStatus}${result.messageId ? `, ID: ${result.messageId}` : ''})`,
         'SETTINGS_CHANGED',
         'Success',
-        adminEmail
+        targetAdmin
       );
       return {
         success: true,
@@ -601,11 +1793,11 @@ export async function testSmsConnection(
         message: `Test SMS accepted by Semaphore for ${result.recipient || recipientPhone} (Status: ${providerStatus}${result.messageId ? `, Ref #${result.messageId}` : ''}).`,
       };
     } else {
-      await recordAuditLog(
+      await writeAuditLogInternal(
         `Failed SMS Gateway Test to ${recipientPhone} (${result.error || 'Gateway error'})`,
         'SETTINGS_CHANGED',
         'Warning',
-        adminEmail
+        targetAdmin
       );
       return {
         success: false,
@@ -628,24 +1820,28 @@ export async function updateEmailSettings(
     emailSenderName?: string;
     emailSenderAddress?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
+
+    const cleanData = {
+      ...(data.emailEnabled !== undefined ? { emailEnabled: Boolean(data.emailEnabled) } : {}),
+      ...(data.emailSenderName !== undefined ? { emailSenderName: String(data.emailSenderName).trim() } : {}),
+      ...(data.emailSenderAddress !== undefined ? { emailSenderAddress: String(data.emailSenderAddress).trim() } : {}),
+    };
 
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated Email Configuration (Enabled: ${updated.emailEnabled}, Sender: ${updated.emailSenderName})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -665,21 +1861,21 @@ export async function updateEmailSettings(
  */
 export async function testEmailConnection(
   recipientEmail: string,
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
 
     if (!recipientEmail?.trim()) {
       return { success: false, error: 'Please enter a valid email address for the test.' };
     }
 
-    const settings = await getOrCreateSystemSettings();
+    const settings = await ensureSystemSettingsRow();
     const result = await sendTestSystemEmail(recipientEmail.trim(), settings.emailSenderName);
 
     if (result.success) {
-      await recordAuditLog(
+      await writeAuditLogInternal(
         `Executed SMTP Email Test to ${recipientEmail} (Successful)`,
         'SETTINGS_CHANGED',
         'Success',
@@ -690,7 +1886,7 @@ export async function testEmailConnection(
         message: `Test email sent successfully to ${recipientEmail}!`,
       };
     } else {
-      await recordAuditLog(
+      await writeAuditLogInternal(
         `Failed SMTP Email Test to ${recipientEmail} (${result.error || 'SMTP error'})`,
         'SETTINGS_CHANGED',
         'Warning',
@@ -721,24 +1917,32 @@ export async function updateUserMobileSettings(
     maintenanceMode?: boolean;
     maintenanceMessage?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
+
+    const cleanData = {
+      ...(data.userAccessEnabled !== undefined ? { userAccessEnabled: Boolean(data.userAccessEnabled) } : {}),
+      ...(data.mobileAppEnabled !== undefined ? { mobileAppEnabled: Boolean(data.mobileAppEnabled) } : {}),
+      ...(data.inquiriesEnabled !== undefined ? { inquiriesEnabled: Boolean(data.inquiriesEnabled) } : {}),
+      ...(data.announcementsEnabled !== undefined ? { announcementsEnabled: Boolean(data.announcementsEnabled) } : {}),
+      ...(data.graveLocatorEnabled !== undefined ? { graveLocatorEnabled: Boolean(data.graveLocatorEnabled) } : {}),
+      ...(data.maintenanceMode !== undefined ? { maintenanceMode: Boolean(data.maintenanceMode) } : {}),
+      ...(data.maintenanceMessage !== undefined ? { maintenanceMessage: String(data.maintenanceMessage).trim() } : {}),
+    };
 
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated User & Mobile Access Controls (Maintenance Mode: ${updated.maintenanceMode ? 'ENABLED' : 'DISABLED'})`,
       'SYSTEM_CONFIG_CHANGED',
       updated.maintenanceMode ? 'Warning' : 'Success',
@@ -763,24 +1967,28 @@ export async function updateAppearanceSettings(
     sidebarBehavior?: string;
     layoutDensity?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
+
+    const cleanData = {
+      ...(data.defaultTheme !== undefined ? { defaultTheme: String(data.defaultTheme).trim() } : {}),
+      ...(data.sidebarBehavior !== undefined ? { sidebarBehavior: String(data.sidebarBehavior).trim() } : {}),
+      ...(data.layoutDensity !== undefined ? { layoutDensity: String(data.layoutDensity).trim() } : {}),
+    };
 
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated Dashboard Appearance Settings (Theme: ${updated.defaultTheme}, Sidebar: ${updated.sidebarBehavior}, Density: ${updated.layoutDensity})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -807,24 +2015,31 @@ export async function updateSystemPreferences(
     timeFormat?: string;
     timeZone?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
+
+    const cleanData = {
+      ...(data.itemsPerPage !== undefined ? { itemsPerPage: Math.min(200, Math.max(5, Number(data.itemsPerPage) || 25)) } : {}),
+      ...(data.defaultDashboardPage !== undefined ? { defaultDashboardPage: String(data.defaultDashboardPage).trim() } : {}),
+      ...(data.language !== undefined ? { language: String(data.language).trim() } : {}),
+      ...(data.dateFormat !== undefined ? { dateFormat: String(data.dateFormat).trim() } : {}),
+      ...(data.timeFormat !== undefined ? { timeFormat: String(data.timeFormat).trim() } : {}),
+      ...(data.timeZone !== undefined ? { timeZone: String(data.timeZone).trim() } : {}),
+    };
 
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated System Preferences (ItemsPerPage: ${updated.itemsPerPage}, Lang: ${updated.language}, DefaultPage: ${updated.defaultDashboardPage})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -842,10 +2057,12 @@ export async function updateSystemPreferences(
 /**
  * 10. Data & Backup: Generates a complete, structured JSON backup of cemetery databases.
  */
-export async function triggerManualBackup(adminEmail?: string) {
-  let targetAdmin = adminEmail || 'System Administrator';
+export async function triggerManualBackup(_adminEmail?: string) {
+  let targetAdmin = '';
+  let authorized = false;
   try {
     const session = await requireRole(['Super Administrator']);
+    authorized = true;
     targetAdmin = session.name || session.email;
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -906,7 +2123,7 @@ export async function triggerManualBackup(adminEmail?: string) {
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Manual Database Backup Created: ${filename} (Total Records: ${deceased.length + payments.length + inquiries.length})`,
       'BACKUP',
       'Success',
@@ -924,12 +2141,14 @@ export async function triggerManualBackup(adminEmail?: string) {
     };
   } catch (error: any) {
     console.error('triggerManualBackup error:', error);
-    await recordAuditLog(
-      `Manual Database Backup Attempt Failed: ${error?.message || 'Unknown error'}`,
-      'BACKUP',
-      'Failed',
-      targetAdmin
-    );
+    if (authorized) {
+      await writeAuditLogInternal(
+        `Manual Database Backup Attempt Failed: ${error?.message || 'Unknown error'}`,
+        'BACKUP',
+        'Failed',
+        targetAdmin
+      );
+    }
     return {
       success: false,
       error: error?.message || 'Failed to complete system backup.',
@@ -945,24 +2164,27 @@ export async function updateBackupConfig(
     autoBackupEnabled?: boolean;
     backupFrequency?: string;
   },
-  adminEmail?: string
+  _adminEmail?: string
 ) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
+
+    const cleanData = {
+      ...(data.autoBackupEnabled !== undefined ? { autoBackupEnabled: Boolean(data.autoBackupEnabled) } : {}),
+      ...(data.backupFrequency !== undefined ? { backupFrequency: String(data.backupFrequency).trim() } : {}),
+    };
 
     const updated = await prisma.systemSetting.upsert({
       where: { id: 'default' },
-      update: {
-        ...data,
-      },
+      update: cleanData,
       create: {
         id: 'default',
-        ...data,
+        ...cleanData,
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated Backup Schedule (Auto-backup: ${updated.autoBackupEnabled}, Frequency: ${updated.backupFrequency})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -1061,7 +2283,7 @@ export async function exportAuditLogsCsv(params: {
       take: 1000,
     });
 
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = csvCell;
     const header = ['Timestamp', 'Category', 'Status', 'Administrator', 'Activity', 'Details'].join(',');
     const rows = logs.map((l) =>
       [
@@ -1074,7 +2296,7 @@ export async function exportAuditLogsCsv(params: {
       ].join(',')
     );
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Exported Audit Trail CSV (${logs.length} entries)`,
       'SETTINGS_CHANGED',
       'Success',
@@ -1113,13 +2335,14 @@ export async function updateSessionTimeout(timeoutMinutes: number) {
       }),
     ]);
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Updated Session Inactivity Timeout to ${cleanMinutes} minutes`,
       'SETTINGS_CHANGED',
       'Success',
       session.name || session.email
     );
 
+    invalidateServerCache('settings');
     return { success: true, sessionTimeout: cleanMinutes };
   } catch (error: any) {
     console.error('updateSessionTimeout error:', error);
@@ -1151,8 +2374,12 @@ export async function createAdminAccount(data: {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return { success: false, error: 'Please enter a valid email address.' };
     }
-    if (data.password.length < 8 || !/[A-Z]/.test(data.password) || !/[a-z]/.test(data.password) || !/[0-9]/.test(data.password)) {
-      return { success: false, error: 'Password must be at least 8 characters and include uppercase, lowercase, and a number.' };
+    const strength = validateStrongPassword(data.password, { email, username });
+    if (!strength.valid) {
+      return {
+        success: false,
+        error: strength.error || 'Password does not meet security requirements.',
+      };
     }
 
     const existingEmail = await prisma.admin.findUnique({ where: { email } });
@@ -1189,7 +2416,7 @@ export async function createAdminAccount(data: {
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Created Admin Account: ${created.name} (${created.email})`,
       'SETTINGS_CHANGED',
       'Success',
@@ -1233,8 +2460,9 @@ export async function deleteAdminAccount(targetAdminId: string) {
     }
 
     await prisma.admin.delete({ where: { id: targetAdminId } });
+    invalidateAdminSessionCache(target.email);
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Removed Admin Account: ${target.name || target.email} (${target.role})`,
       'SETTINGS_CHANGED',
       'Warning',
@@ -1267,7 +2495,7 @@ export async function resetSystemSettingsToDefaults() {
         dateFormat: 'YYYY-MM-DD',
         timeFormat: '12-hour',
         itemsPerPage: 25,
-        defaultDashboardPage: '/admin/cemetery-overview',
+        defaultDashboardPage: '/admin/dashboard',
         language: 'English',
       },
       create: {
@@ -1275,7 +2503,7 @@ export async function resetSystemSettingsToDefaults() {
       },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       'Reset System Configuration to Jasaan Municipal Defaults',
       'SYSTEM_CONFIG_CHANGED',
       'Warning',
@@ -1293,10 +2521,10 @@ export async function resetSystemSettingsToDefaults() {
 /**
  * 11. Audit & Activity: Clear or reset audit logs with administrative confirmation.
  */
-export async function clearAuditLogs(adminEmail?: string) {
+export async function clearAuditLogs(_adminEmail?: string) {
   try {
     const session = await requireRole(['Super Administrator']);
-    const targetAdmin = adminEmail || session.name || session.email;
+    const targetAdmin = session.name || session.email;
 
     await prisma.adminAuditLog.deleteMany({});
 
@@ -1438,7 +2666,7 @@ export async function standardizeAnnualRentalRate(rate: number, scope: 'missing_
       data: { annualRentalRate: cleanRate },
     });
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Standardized Annual Grave Rental Rate to ₱${cleanRate.toLocaleString()} (${result.count} records updated)`,
       'SYSTEM_CONFIG_CHANGED',
       'Success',
@@ -1446,6 +2674,7 @@ export async function standardizeAnnualRentalRate(rate: number, scope: 'missing_
       `Scope: ${scope === 'missing_only' ? 'Records missing a rental rate' : 'All active grave records'}`
     );
 
+    invalidateServerCache('deceased', 'payors', 'payments', 'overview', 'sms');
     return { success: true, updatedCount: result.count, rate: cleanRate };
   } catch (error: any) {
     console.error('standardizeAnnualRentalRate error:', error);
@@ -1464,7 +2693,7 @@ export async function exportDeceasedMasterlistCsv() {
       orderBy: { NAME_OF_DECEASED: 'asc' },
     });
 
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = csvCell;
     const fmtDate = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
     const header = [
       'Ref No.',
@@ -1510,7 +2739,7 @@ export async function exportDeceasedMasterlistCsv() {
       ].join(',')
     );
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Exported Active Deceased Masterlist CSV (${records.length} records)`,
       'BACKUP',
       'Success',
@@ -1536,10 +2765,16 @@ export async function exportPaymentLedgerCsv() {
   try {
     const session = await requireRole(['Super Administrator']);
     const payments = await prisma.paymentRecord.findMany({
+      where: {
+        isArchived: false,
+        isPlaceholder: false,
+        PAID: { gt: 0 },
+        NOT: { paymentType: 'BALANCE_RESET' },
+      },
       orderBy: { createdAt: 'desc' },
     });
 
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = csvCell;
     const header = [
       'Ref No.',
       'OR No.',
@@ -1574,7 +2809,7 @@ export async function exportPaymentLedgerCsv() {
       ].join(',')
     );
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Exported Payment Ledger CSV (${payments.length} transactions)`,
       'BACKUP',
       'Success',
@@ -1607,7 +2842,7 @@ export async function exportOverdueAccountsCsv() {
       orderBy: { BALANCE: 'desc' },
     });
 
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = csvCell;
     const header = [
       'Ref No.',
       'Payor Name',
@@ -1638,7 +2873,7 @@ export async function exportOverdueAccountsCsv() {
       ].join(',')
     );
 
-    await recordAuditLog(
+    await writeAuditLogInternal(
       `Exported Overdue & Unpaid Collection List CSV (${overdue.length} accounts)`,
       'BACKUP',
       'Success',

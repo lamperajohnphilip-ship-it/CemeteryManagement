@@ -1,5 +1,16 @@
 import nodemailer from 'nodemailer';
 import { prisma } from './prisma';
+import { getConnectedGmailApiConnection } from './gmail-api-store';
+import {
+  buildInquiryVerificationOtpEmail,
+  buildInquiryReceivedEmail,
+  buildInquiryApprovedEmail,
+  buildInquiryRejectedEmail,
+  buildRentalPaymentReminderEmail,
+  buildAdminSecurityAlertEmail,
+  escapeEmailHtml,
+  type RentalReminderTemplateParams,
+} from './email-templates';
 
 export interface InquiryEmailData {
   inquiryId?: number | null;
@@ -12,6 +23,7 @@ export interface InquiryEmailData {
   burialDate?: string | null;
   burialTime?: string | null;
   remarks?: string | null;
+  submissionDate?: Date | string | null;
 }
 
 export interface InquiryRejectionEmailData {
@@ -22,19 +34,6 @@ export interface InquiryRejectionEmailData {
   requestType: string;
   deceasedName?: string | null;
   reason?: string | null;
-}
-
-/**
- * Escapes HTML characters in user input to prevent email injection & XSS attacks.
- */
-function escapeHtml(str: string | null | undefined): string {
-  if (!str) return 'N/A';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
 }
 
 /**
@@ -107,26 +106,38 @@ export function getBaseUrl(): string {
 }
 
 // In-memory cache for Google OAuth2 access token to eliminate repeated token requests in warm serverless instances
-let cachedGmailToken: { token: string; expiresAt: number } | null = null;
+let cachedGmailToken: { token: string; expiresAt: number; cacheKey: string } | null = null;
+
+/**
+ * Clears the cached Gmail REST API access token (called when admin connects or disconnects Gmail API).
+ */
+export function clearGmailAccessTokenCache() {
+  cachedGmailToken = null;
+}
 
 /**
  * Exchanges the Gmail OAuth2 Refresh Token for a short-lived access token via HTTPS.
+ * Supports both Admin Settings OAuth-connected tokens (encrypted in PostgreSQL) and env variables.
  * Caches the token in memory for its duration (typically 3600 seconds).
  */
-async function getGmailAccessToken(): Promise<string> {
-  const clientId = process.env.GMAIL_CLIENT_ID?.trim();
-  const clientSecret = process.env.GMAIL_CLIENT_SECRET?.trim();
-  const refreshToken = process.env.GMAIL_REFRESH_TOKEN?.trim();
+async function getGmailAccessToken(): Promise<{ accessToken: string; senderEmail: string | null }> {
+  const conn = await getConnectedGmailApiConnection();
 
-  if (!clientId || !clientSecret || !refreshToken) {
+  if (!conn.connected || !conn.clientId || !conn.clientSecret || !conn.refreshToken) {
     throw new Error(
-      'Missing Gmail OAuth credentials. Ensure GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN are configured in Vercel environment variables.'
+      'Gmail API is not connected yet. Connect your Gmail in Admin Settings → Account & Security or set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN.'
     );
   }
 
-  // Reuse cached token if valid for at least another 60 seconds
-  if (cachedGmailToken && Date.now() < cachedGmailToken.expiresAt - 60000) {
-    return cachedGmailToken.token;
+  const cacheKey = `${conn.source}:${conn.senderEmail || ''}:${conn.refreshToken.slice(-8)}`;
+
+  // Reuse cached token if valid for at least another 60 seconds and matches active connection
+  if (
+    cachedGmailToken &&
+    cachedGmailToken.cacheKey === cacheKey &&
+    Date.now() < cachedGmailToken.expiresAt - 60000
+  ) {
+    return { accessToken: cachedGmailToken.token, senderEmail: conn.senderEmail };
   }
 
   const response = await fetch('https://oauth2.googleapis.com/token', {
@@ -135,11 +146,12 @@ async function getGmailAccessToken(): Promise<string> {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
+      client_id: conn.clientId,
+      client_secret: conn.clientSecret,
+      refresh_token: conn.refreshToken,
       grant_type: 'refresh_token',
     }),
+    signal: AbortSignal.timeout(10000),
   });
 
   const data = await response.json().catch(() => ({}));
@@ -148,8 +160,9 @@ async function getGmailAccessToken(): Promise<string> {
     const errorDesc = data.error_description || data.error || 'Failed to exchange refresh token';
     console.error('[Gmail OAuth Error]:', errorDesc);
     if (data.error === 'invalid_grant') {
+      cachedGmailToken = null;
       throw new Error(
-        'Gmail OAuth Refresh Token is expired or revoked. Important: If your Google Cloud OAuth Consent Screen is in "Testing" status, refresh tokens expire in 7 days. Switch your OAuth Consent Screen status to "In Production" to obtain permanent refresh tokens.'
+        'Gmail API OAuth token expired or was revoked. Reconnect your Gmail in Admin Settings → Account & Security (and set your Google Cloud OAuth Consent Screen to "In Production" for permanent tokens).'
       );
     }
     throw new Error(`Gmail OAuth authentication failed: ${errorDesc}`);
@@ -159,9 +172,10 @@ async function getGmailAccessToken(): Promise<string> {
   cachedGmailToken = {
     token: data.access_token,
     expiresAt: Date.now() + expiresIn * 1000,
+    cacheKey,
   };
 
-  return data.access_token;
+  return { accessToken: data.access_token, senderEmail: conn.senderEmail };
 }
 
 /**
@@ -175,7 +189,7 @@ async function sendViaGmailRestApi(options: {
   text?: string;
   html?: string;
 }): Promise<{ success: boolean; messageId: string }> {
-  const accessToken = await getGmailAccessToken();
+  const { accessToken } = await getGmailAccessToken();
 
   // Use nodemailer's streamTransport to construct compliant RFC 2822 MIME message
   const streamTransporter = nodemailer.createTransport({
@@ -216,6 +230,7 @@ async function sendViaGmailRestApi(options: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ raw: base64UrlMessage }),
+    signal: AbortSignal.timeout(10000),
   });
 
   const sendResult = await sendResponse.json().catch(() => ({}));
@@ -232,11 +247,24 @@ async function sendViaGmailRestApi(options: {
   };
 }
 
+function isSelfSignedTlsError(err: any): boolean {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'ERR_TLS_CERT_ALTNAME_INVALID' ||
+    msg.includes('self-signed certificate') ||
+    msg.includes('unable to verify the first certificate')
+  );
+}
+
 /**
  * Creates and returns a Nodemailer transporter configured via environment variables.
  * Used as a fallback if Gmail REST API OAuth credentials are not provided.
  */
-function createTransporter() {
+function createTransporter(forceAllowSelfSigned = false) {
   const oauthUser = process.env.GMAIL_SENDER_EMAIL || process.env.EMAIL_USER;
   const clientId = process.env.GMAIL_CLIENT_ID;
   const clientSecret = process.env.GMAIL_CLIENT_SECRET;
@@ -265,6 +293,9 @@ function createTransporter() {
     return null;
   }
 
+  const allowSelfSignedTls =
+    forceAllowSelfSigned || process.env.SMTP_ALLOW_SELF_SIGNED === 'true';
+
   // Gmail SMTP configuration with strict serverless timeouts
   if (host.includes('gmail.com') || !process.env.EMAIL_HOST) {
     return nodemailer.createTransport({
@@ -274,7 +305,7 @@ function createTransporter() {
         pass: pass.replace(/\s+/g, ''),
       },
       tls: {
-        rejectUnauthorized: false,
+        rejectUnauthorized: !allowSelfSignedTls,
       },
       connectionTimeout: 5000,
       greetingTimeout: 5000,
@@ -291,7 +322,7 @@ function createTransporter() {
       pass: pass.trim(),
     },
     tls: {
-      rejectUnauthorized: false,
+      rejectUnauthorized: !allowSelfSignedTls,
     },
     family: 4,
     connectionTimeout: 5000,
@@ -303,8 +334,21 @@ function createTransporter() {
 /**
  * Returns a properly formatted RFC 5322 "From" header: `"Display Name" <email@domain.com>`.
  */
-export function getEmailSenderHeader(): string {
-  const senderEmail = (process.env.GMAIL_SENDER_EMAIL || process.env.EMAIL_USER || process.env.SMTP_USER || 'noreply@example.com').trim();
+export function getEmailSenderHeader(overrides?: {
+  senderName?: string | null;
+  senderAddress?: string | null;
+}): string {
+  const senderEmail = (
+    overrides?.senderAddress?.trim() ||
+    process.env.GMAIL_SENDER_EMAIL ||
+    process.env.EMAIL_USER ||
+    process.env.SMTP_USER ||
+    'noreply@example.com'
+  ).trim();
+  const overrideName = overrides?.senderName?.replace(/"/g, '').trim();
+  if (overrideName) {
+    return `"${overrideName}" <${senderEmail}>`;
+  }
   const rawFrom = (process.env.EMAIL_FROM || process.env.SMTP_FROM)?.trim();
   if (!rawFrom) {
     return `"Municipality of Jasaan Cemetery Management System" <${senderEmail}>`;
@@ -333,21 +377,61 @@ export async function sendOutgoingEmail(options: {
   emailType?: string;
   inquiryId?: number | null;
   inquiryAppId?: string | null;
+  customSenderName?: string;
 }): Promise<{ success: boolean; messageId?: string; error?: string; unconfigured?: boolean; method?: string }> {
-  const fromHeader = getEmailSenderHeader();
+  let dbSenderName: string | null = options.customSenderName || null;
+  let dbSenderAddress: string | null = null;
+  try {
+    const sysCfg = await prisma.systemSetting.findUnique({
+      where: { id: 'default' },
+      select: { emailSenderName: true, emailSenderAddress: true },
+    });
+    if (sysCfg) {
+      if (!dbSenderName && sysCfg.emailSenderName) dbSenderName = sysCfg.emailSenderName;
+      if (sysCfg.emailSenderAddress) dbSenderAddress = sysCfg.emailSenderAddress;
+    }
+  } catch {
+    // Fallback cleanly to environment defaults
+  }
+  const fromHeader = getEmailSenderHeader({
+    senderName: dbSenderName,
+    senderAddress: dbSenderAddress,
+  });
   const recipient = options.to.trim();
 
-  // Check 1: Primary Method - Gmail REST API via OAuth2 HTTPS
-  const hasGmailOauth = !!(
-    process.env.GMAIL_CLIENT_ID &&
-    process.env.GMAIL_CLIENT_SECRET &&
-    process.env.GMAIL_REFRESH_TOKEN
-  );
-
-  if (hasGmailOauth) {
+  // Respect global emailEnabled setting for non-test dispatches
+  const emailTypeLower = (options.emailType || '').toLowerCase();
+  if (emailTypeLower !== 'test' && emailTypeLower !== 'system test') {
     try {
+      const setting = await prisma.systemSetting.findUnique({
+        where: { id: 'default' },
+        select: { emailEnabled: true },
+      });
+      if (setting && setting.emailEnabled === false) {
+        return {
+          success: false,
+          error: 'Email notifications are currently disabled in System Settings.',
+        };
+      }
+    } catch {
+      // If DB check fails, do not block critical transactional emails
+    }
+  }
+
+  // Check 1: Primary Method - Gmail REST API via OAuth2 HTTPS (Admin OAuth DB token or .env)
+  const gmailConn = await getConnectedGmailApiConnection();
+
+  if (gmailConn.connected) {
+    try {
+      const apiFromHeader = gmailConn.senderEmail
+        ? getEmailSenderHeader({
+            senderName: dbSenderName,
+            senderAddress: gmailConn.senderEmail,
+          })
+        : fromHeader;
+
       const res = await sendViaGmailRestApi({
-        from: fromHeader,
+        from: apiFromHeader,
         to: recipient,
         subject: options.subject,
         text: options.text,
@@ -406,6 +490,38 @@ export async function sendOutgoingEmail(options: {
 
       return { success: true, messageId: info.messageId, method: 'Gmail SMTP' };
     } catch (smtpErr: any) {
+      // On local Windows dev machines, antivirus Mail Shield / corporate proxies often intercept
+      // SMTPS with a local inspection CA ("self-signed certificate in certificate chain").
+      // Keep strict TLS first and in production, but retry safely once in local dev.
+      if (process.env.NODE_ENV !== 'production' && isSelfSignedTlsError(smtpErr)) {
+        try {
+          console.warn(
+            '[Email SMTP Dev TLS Retry] Local proxy/antivirus self-signed certificate detected; retrying SMTP delivery...'
+          );
+          const devRetryTransporter = createTransporter(true);
+          if (devRetryTransporter) {
+            const retryInfo = await devRetryTransporter.sendMail({
+              from: fromHeader,
+              to: recipient,
+              subject: options.subject,
+              text: options.text,
+              html: options.html,
+            });
+            await recordEmailLog({
+              recipient,
+              emailType: options.emailType || 'General',
+              subject: options.subject,
+              status: 'Sent',
+              inquiryId: options.inquiryId,
+              inquiryAppId: options.inquiryAppId,
+            });
+            return { success: true, messageId: retryInfo.messageId, method: 'Gmail SMTP' };
+          }
+        } catch (retryErr: any) {
+          smtpErr = retryErr;
+        }
+      }
+
       console.error('[Email Send Error - SMTP]:', smtpErr?.message || smtpErr);
 
       if (process.env.NODE_ENV !== 'production' && isSmtpAuthError(smtpErr)) {
@@ -466,7 +582,8 @@ export async function sendOutgoingEmail(options: {
 export async function sendVerificationOtpEmail(
   recipientEmail: string,
   otpCode: string,
-  recipientName?: string
+  recipientName?: string,
+  originOverride?: string
 ): Promise<{ success: boolean; messageId?: string; error?: string; unconfigured?: boolean; method?: string }> {
   try {
     if (!recipientEmail || !recipientEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
@@ -474,100 +591,20 @@ export async function sendVerificationOtpEmail(
     }
 
     const cleanEmail = recipientEmail.trim().toLowerCase();
-    const displayName = recipientName ? escapeHtml(recipientName) : 'Applicant';
-    const safeOtp = escapeHtml(otpCode);
-
-    const baseUrl = getBaseUrl();
+    const baseUrl = (originOverride && originOverride.trim() ? originOverride.trim() : getBaseUrl()).replace(/\/+$/, '');
     const verifyLink = `${baseUrl}/api/email/verify?email=${encodeURIComponent(cleanEmail)}&code=${encodeURIComponent(otpCode.trim())}`;
 
-    const textContent = `Dear ${recipientName || 'Applicant'},
-
-Your 6-digit verification code for the Municipality of Jasaan Cemetery Inquiry Form is:
-
-${otpCode}
-
-Or click this secure one-click link to verify your email immediately:
-${verifyLink}
-
-This code and link will expire in 5 minutes. Please enter this code on the inquiry form or click the link above.
-
-If you did not request this verification code, please ignore this email.
-
-Thank you,
-Municipality of Jasaan Cemetery Management System
-`;
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>Verify Your Email Address</title></head>
-<body style="margin: 0; padding: 0; background-color: #12100e; font-family: 'Segoe UI', Roboto, sans-serif; color: #e8e0d0; line-height: 1.6;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #12100e; padding: 30px 10px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width: 540px; background-color: #1c1916; border: 1px solid #c8a84b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);" cellspacing="0" cellpadding="0" border="0">
-          <tr>
-            <td style="background: linear-gradient(135deg, #2a241c 0%, #171410 100%); padding: 28px 24px; text-align: center; border-bottom: 2px solid #c8a84b;">
-              <div style="font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #c8a84b; margin-bottom: 6px; font-weight: 600;">MUNICIPALITY OF JASAAN · CEMETERY OFFICE</div>
-              <h1 style="margin: 0; color: #f5eedc; font-size: 20px;">Email Verification</h1>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding: 30px 24px; text-align: center;">
-              <p style="margin: 0 0 14px 0; font-size: 15px; color: #f5eedc; text-align: left;">Dear <strong>${displayName}</strong>,</p>
-              <p style="margin: 0 0 24px 0; font-size: 14px; color: #d0c8b8; text-align: left;">
-                Please confirm your email address to submit your cemetery inquiry. You can click the secure button below to verify instantly, or enter the 6-digit code manually.
-              </p>
-
-              <!-- One-Click Instant Verification Button -->
-              <div style="margin: 0 auto 24px; text-align: center;">
-                <a href="${verifyLink}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: linear-gradient(135deg, #c8a84b 0%, #9e7f27 100%); color: #12100e; font-weight: 700; font-size: 15px; padding: 14px 28px; border-radius: 8px; text-decoration: none; letter-spacing: 0.5px; box-shadow: 0 4px 15px rgba(200, 168, 75, 0.35);">
-                  ✓ Click to Verify Email Address
-                </a>
-                <div style="font-size: 11px; color: #8a8274; margin-top: 8px;">
-                  Secured One-Click Verification · Instant Confirmation
-                </div>
-              </div>
-
-              <!-- Divider -->
-              <div style="margin: 20px 0; text-align: center; position: relative;">
-                <span style="background-color: #1c1916; padding: 0 12px; font-size: 11px; color: #8a8274; text-transform: uppercase; letter-spacing: 1px;">OR ENTER 6-DIGIT CODE</span>
-              </div>
-
-              <!-- OTP Code Box -->
-              <div style="background-color: #24201a; border: 2px dashed #c8a84b; border-radius: 10px; padding: 18px; margin: 0 auto 24px; max-width: 280px; text-align: center;">
-                <div style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #a09888; margin-bottom: 6px;">YOUR VERIFICATION CODE</div>
-                <div style="font-family: monospace, Consolas, sans-serif; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #e2c97e;">
-                  ${safeOtp}
-                </div>
-                <div style="font-size: 11px; color: #a09888; margin-top: 8px;">⏳ Expires in 5 minutes</div>
-              </div>
-
-              <p style="margin: 0 0 16px 0; font-size: 13px; color: #9c9588; text-align: left;">
-                To protect against scams and spam, inquiries require a verified email address. If the button above does not work, copy and paste this link into your browser:<br />
-                <a href="${verifyLink}" style="color: #c8a84b; word-break: break-all; font-size: 12px;">${verifyLink}</a>
-              </p>
-
-              <div style="border-top: 1px dashed rgba(200, 168, 75, 0.2); margin: 20px 0 16px 0;"></div>
-
-              <p style="margin: 0; font-size: 12px; color: #7a7366; text-align: left;">
-                Municipality of Jasaan Cemetery Management System · Jasaan, Misamis Oriental
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-`;
+    const template = buildInquiryVerificationOtpEmail({
+      recipientName,
+      otpCode,
+      verifyLink,
+    });
 
     return await sendOutgoingEmail({
       to: cleanEmail,
-      subject: `Your Cemetery Inquiry Verification Code: ${otpCode}`,
-      text: textContent,
-      html: htmlContent,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
       emailType: 'Verification',
     });
   } catch (error: any) {
@@ -592,96 +629,29 @@ export async function sendInquiryReceivedEmail(
       requestedPlot,
       burialDate,
       burialTime,
+      submissionDate,
     } = data;
 
     if (!recipientEmail || !recipientEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
       return { success: false, error: 'Invalid recipient email address' };
     }
 
-    const safeAppId = escapeHtml(appId);
-    const safeName = escapeHtml(recipientName);
-    const safeDeceased = escapeHtml(deceasedName);
-    const safePlot = escapeHtml(requestedPlot);
-    const safeDate = escapeHtml(burialDate);
-    const safeTime = escapeHtml(burialTime);
-    const safeReason = escapeHtml(requestType);
-
-    const formattedDeceased = deceasedName?.trim() || 'N/A';
-    const formattedPlot = requestedPlot?.trim() || 'N/A';
-    const formattedDate = burialDate?.trim() || 'N/A';
-    const formattedTime = burialTime?.trim() || 'N/A';
-    const formattedReason = requestType?.trim() || 'General Inquiry / Service';
-
-    const textContent = `Dear ${recipientName},
-
-Thank you for submitting your inquiry to the Municipality of Jasaan Cemetery Management System. We have received your request and it is currently pending review by our administration.
-
-Inquiry Reference Details:
-• Reference ID: ${appId}
-• Name: ${recipientName}
-• Deceased: ${formattedDeceased}
-• Request Type: ${formattedReason}
-• Requested Plot: ${formattedPlot}
-• Preferred Date: ${formattedDate}
-• Preferred Time: ${formattedTime}
-• Status: PENDING REVIEW
-
-You will receive an official acceptance email once the cemetery office reviews and approves your inquiry.
-
-Thank you,
-Municipality of Jasaan Cemetery Management System
-`;
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>Inquiry Received</title></head>
-<body style="margin: 0; padding: 0; background-color: #12100e; font-family: 'Segoe UI', Roboto, sans-serif; color: #e8e0d0; line-height: 1.6;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #12100e; padding: 30px 10px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width: 600px; background-color: #1c1916; border: 1px solid #c8a84b; border-radius: 12px; overflow: hidden;" cellspacing="0" cellpadding="0" border="0">
-          <tr>
-            <td style="background: linear-gradient(135deg, #2a241c 0%, #171410 100%); padding: 28px 24px; text-align: center; border-bottom: 2px solid #c8a84b;">
-              <div style="font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #c8a84b; margin-bottom: 6px;">MUNICIPALITY OF JASAAN · CEMETERY OFFICE</div>
-              <h1 style="margin: 0; color: #f5eedc; font-size: 20px;">Inquiry Received &amp; Under Review</h1>
-              <div style="margin-top: 10px; display: inline-block; background-color: rgba(200, 168, 75, 0.15); border: 1px solid rgba(200, 168, 75, 0.4); color: #e2c97e; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 600;">
-                REFERENCE ID: ${safeAppId}
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding: 28px 24px;">
-              <p style="margin: 0 0 16px 0; font-size: 15px; color: #f5eedc;">Dear <strong>${safeName}</strong>,</p>
-              <p style="margin: 0 0 20px 0; font-size: 14px; color: #d0c8b8;">We have received your cemetery inquiry. Our administrative office is currently reviewing your schedule and details.</p>
-              
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="background-color: #24201a; border: 1px solid rgba(200, 168, 75, 0.25); border-radius: 8px; font-size: 13px; margin-bottom: 20px;">
-                <tr><td width="40%" style="color: #9c9588;">Reference No:</td><td style="color: #c8a84b; font-weight: bold; font-family: monospace;">${safeAppId}</td></tr>
-                <tr><td style="color: #9c9588;">Applicant:</td><td style="color: #f5eedc;">${safeName}</td></tr>
-                <tr><td style="color: #9c9588;">Deceased:</td><td style="color: #f5eedc;">${safeDeceased}</td></tr>
-                <tr><td style="color: #9c9588;">Request Type:</td><td style="color: #f5eedc;">${safeReason}</td></tr>
-                <tr><td style="color: #9c9588;">Requested Plot:</td><td style="color: #f5eedc;">${safePlot}</td></tr>
-                <tr><td style="color: #9c9588;">Schedule:</td><td style="color: #f5eedc;">${safeDate} at ${safeTime}</td></tr>
-                <tr><td style="color: #9c9588;">Status:</td><td><span style="background-color: rgba(200, 132, 58, 0.2); color: #e6b064; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;">PENDING REVIEW</span></td></tr>
-              </table>
-
-              <p style="margin: 0 0 16px 0; font-size: 13px; color: #b8b0a0;">You will receive an official approval email once our cemetery administrator accepts your booking.</p>
-              <p style="margin: 0; font-size: 13px; color: #d0c8b8;">Thank you,<br><strong style="color: #c8a84b;">Municipality of Jasaan Cemetery Management System</strong></p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-`;
+    const template = buildInquiryReceivedEmail({
+      appId,
+      recipientName,
+      requestType,
+      submissionDate: submissionDate || new Date(),
+      deceasedName,
+      requestedPlot,
+      burialDate,
+      burialTime,
+    });
 
     return await sendOutgoingEmail({
       to: recipientEmail,
-      subject: `Inquiry Received - ${appId} | Municipality of Jasaan Cemetery Office`,
-      text: textContent,
-      html: htmlContent,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
       emailType: 'Inquiry Received',
       inquiryId: data.inquiryId,
       inquiryAppId: appId,
@@ -709,9 +679,9 @@ export async function sendInquiryAcceptanceEmail(
       requestedPlot,
       burialDate,
       burialTime,
+      remarks,
     } = data;
 
-    // Validate recipient email address
     if (!recipientEmail || !recipientEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
       return {
         success: false,
@@ -719,168 +689,22 @@ export async function sendInquiryAcceptanceEmail(
       };
     }
 
-    const safeAppId = escapeHtml(appId);
-    const safeName = escapeHtml(recipientName);
-    const safeDeceased = escapeHtml(deceasedName);
-    const safePlot = escapeHtml(requestedPlot);
-    const safeDate = escapeHtml(burialDate);
-    const safeTime = escapeHtml(burialTime);
-    const safeReason = escapeHtml(requestType);
-
-    const formattedDeceased = deceasedName?.trim() || 'N/A';
-    const formattedPlot = requestedPlot?.trim() || 'N/A';
-    const formattedDate = burialDate?.trim() || 'N/A';
-    const formattedTime = burialTime?.trim() || 'N/A';
-    const formattedReason = requestType?.trim() || 'General Inquiry / Service';
-
-    // Plain text content
-    const textContent = `Dear ${recipientName},
-
-We are pleased to inform you that your inquiry submitted to the Municipality of Jasaan Cemetery Management System has been successfully accepted.
-
-Inquiry Details:
-• Inquiry ID: ${appId}
-• Name: ${recipientName}
-• Deceased: ${formattedDeceased}
-• Request Type: ${formattedReason}
-• Requested Plot: ${formattedPlot}
-• Burial Date: ${formattedDate}
-• Burial Time: ${formattedTime}
-• Status: ACCEPTED
-
-Please keep this email for your records. If you have any questions or need further assistance, please contact the cemetery administration.
-
-Thank you.
-
-Municipality of Jasaan Cemetery Management System
-Jasaan, Misamis Oriental
-cemetery@jasaan.gov.ph
-`;
-
-    // Rich HTML email template
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cemetery Inquiry Successfully Accepted</title>
-</head>
-<body style="margin: 0; padding: 0; background-color: #12100e; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #e8e0d0; line-height: 1.6;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #12100e; padding: 30px 10px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width: 600px; background-color: #1c1916; border: 1px solid #c8a84b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);" cellspacing="0" cellpadding="0" border="0">
-          
-          <!-- Header Banner -->
-          <tr>
-            <td style="background: linear-gradient(135deg, #2a241c 0%, #171410 100%); padding: 30px 24px; text-align: center; border-bottom: 2px solid #c8a84b;">
-              <div style="font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #c8a84b; margin-bottom: 8px; font-weight: 600;">
-                MUNICIPALITY OF JASAAN · CEMETERY OFFICE
-              </div>
-              <h1 style="margin: 0; color: #f5eedc; font-size: 22px; font-weight: 700; letter-spacing: 0.5px;">
-                Cemetery Inquiry Successfully Accepted
-              </h1>
-              <div style="margin-top: 10px; display: inline-block; background-color: rgba(200, 168, 75, 0.15); border: 1px solid rgba(200, 168, 75, 0.4); color: #e2c97e; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 600; letter-spacing: 1px;">
-                INQUIRY REF: ${safeAppId}
-              </div>
-            </td>
-          </tr>
-
-          <!-- Main Body -->
-          <tr>
-            <td style="padding: 32px 28px;">
-              <p style="margin: 0 0 16px 0; font-size: 16px; color: #f5eedc;">
-                Dear <strong>${safeName}</strong>,
-              </p>
-              <p style="margin: 0 0 24px 0; font-size: 14px; color: #d0c8b8; line-height: 1.7;">
-                We are pleased to inform you that your inquiry submitted to the <strong>Municipality of Jasaan Cemetery Management System</strong> has been successfully accepted by the administration.
-              </p>
-
-              <!-- Details Card -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #24201a; border: 1px solid rgba(200, 168, 75, 0.25); border-radius: 8px; margin-bottom: 24px; overflow: hidden;">
-                <tr>
-                  <td style="padding: 14px 18px; background-color: rgba(200, 168, 75, 0.1); border-bottom: 1px solid rgba(200, 168, 75, 0.2);">
-                    <strong style="font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: #c8a84b;">
-                      📋 Inquiry Summary
-                    </strong>
-                  </td>
-                </tr>
-                <tr>
-                  <td style="padding: 16px 18px;">
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="font-size: 13px;">
-                      <tr>
-                        <td width="38%" style="color: #9c9588; font-weight: 500;">Inquiry ID:</td>
-                        <td style="color: #c8a84b; font-weight: 700; font-family: monospace;">${safeAppId}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Name:</td>
-                        <td style="color: #f5eedc; font-weight: 600;">${safeName}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Deceased:</td>
-                        <td style="color: #f5eedc;">${safeDeceased}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Request Type:</td>
-                        <td style="color: #f5eedc;">${safeReason}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Requested Plot:</td>
-                        <td style="color: #f5eedc;">${safePlot}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Burial Date:</td>
-                        <td style="color: #f5eedc;">${safeDate}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Burial Time:</td>
-                        <td style="color: #f5eedc;">${safeTime}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Status:</td>
-                        <td><span style="background-color: rgba(46, 125, 50, 0.25); color: #a5d6a7; border: 1px solid rgba(46, 125, 50, 0.4); padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">ACCEPTED</span></td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin: 0 0 16px 0; font-size: 13px; color: #b8b0a0; line-height: 1.6;">
-                Please keep this email for your records. If you have any questions, wish to follow up on your requested date, or need further assistance, please contact the cemetery administration office.
-              </p>
-
-              <div style="border-top: 1px dashed rgba(200, 168, 75, 0.25); margin: 24px 0 18px 0;"></div>
-
-              <p style="margin: 0; font-size: 13px; color: #d0c8b8;">
-                Thank you,<br />
-                <strong style="color: #c8a84b;">Municipality of Jasaan Cemetery Management System</strong>
-              </p>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="background-color: #14120f; padding: 20px 24px; text-align: center; font-size: 11px; color: #7a7366; border-top: 1px solid rgba(200, 168, 75, 0.15);">
-              <div>Official Communication from the Municipality of Jasaan Cemetery Administration Office</div>
-              <div style="margin-top: 6px;">Jasaan, Misamis Oriental · cemetery@jasaan.gov.ph</div>
-              <div style="margin-top: 8px; color: #5a554c;">This is an automated notification. Please do not reply directly to this email.</div>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-`;
+    const template = buildInquiryApprovedEmail({
+      appId,
+      recipientName,
+      requestType,
+      deceasedName,
+      requestedPlot,
+      burialDate,
+      burialTime,
+      remarks,
+    });
 
     return await sendOutgoingEmail({
       to: recipientEmail,
-      subject: 'Cemetery Inquiry Successfully Accepted',
-      text: textContent,
-      html: htmlContent,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
       emailType: 'Inquiry Accepted',
       inquiryId,
       inquiryAppId: appId,
@@ -910,150 +734,19 @@ export async function sendInquiryRejectionEmail(
       };
     }
 
-    const safeAppId = escapeHtml(appId);
-    const safeName = escapeHtml(recipientName);
-    const safeDeceased = escapeHtml(deceasedName);
-    const safeReason = escapeHtml(requestType);
-    const safeRejectionReason = escapeHtml(reason || 'Requirements not met or schedule conflict. Please contact the office for details.');
-
-    const subject = `Update Regarding Your Cemetery Inquiry - ${appId}`;
-
-    const textContent = `Dear ${recipientName},
-
-We are writing to update you regarding your inquiry (${appId}) submitted to the Municipality of Jasaan Cemetery Management System.
-
-After administrative review, we regret to inform you that your inquiry has been REJECTED.
-
-Details:
-• Inquiry ID: ${appId}
-• Applicant: ${recipientName}
-• Request Type: ${requestType || 'General Inquiry'}
-• Deceased: ${deceasedName || 'N/A'}
-• Status: REJECTED
-• Reason / Remarks: ${reason || 'Requirements not met or schedule conflict.'}
-
-If you would like to clarify this decision, submit missing documentation, or apply for an alternate schedule, please contact the Cemetery Administration Office directly at cemetery@jasaan.gov.ph or visit our municipal office.
-
-Sincerely,
-Municipality of Jasaan Cemetery Management System
-Jasaan, Misamis Oriental
-`;
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Update Regarding Your Cemetery Inquiry</title>
-</head>
-<body style="margin: 0; padding: 0; background-color: #12100e; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #e8e0d0; line-height: 1.6;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #12100e; padding: 30px 10px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width: 600px; background-color: #1c1916; border: 1px solid #c8a84b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);" cellspacing="0" cellpadding="0" border="0">
-          
-          <!-- Header Banner -->
-          <tr>
-            <td style="background: linear-gradient(135deg, #2a1c1c 0%, #171010 100%); padding: 30px 24px; text-align: center; border-bottom: 2px solid #b91c1c;">
-              <div style="font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #f87171; margin-bottom: 8px; font-weight: 600;">
-                MUNICIPALITY OF JASAAN · CEMETERY OFFICE
-              </div>
-              <h1 style="margin: 0; color: #fecaca; font-size: 22px; font-weight: 700; letter-spacing: 0.5px;">
-                Inquiry Status Update: Rejected
-              </h1>
-              <div style="margin-top: 10px; display: inline-block; background-color: rgba(185, 28, 28, 0.2); border: 1px solid rgba(185, 28, 28, 0.5); color: #fca5a5; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 600; letter-spacing: 1px;">
-                INQUIRY REF: ${safeAppId}
-              </div>
-            </td>
-          </tr>
-
-          <!-- Main Body -->
-          <tr>
-            <td style="padding: 32px 28px;">
-              <p style="margin: 0 0 16px 0; font-size: 16px; color: #f5eedc;">
-                Dear <strong>${safeName}</strong>,
-              </p>
-              <p style="margin: 0 0 24px 0; font-size: 14px; color: #d0c8b8; line-height: 1.7;">
-                Thank you for reaching out to the <strong>Municipality of Jasaan Cemetery Management System</strong>. After administrative review, we regret to inform you that your inquiry could not be approved at this time.
-              </p>
-
-              <!-- Details Card -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #24201a; border: 1px solid rgba(200, 168, 75, 0.25); border-radius: 8px; margin-bottom: 24px; overflow: hidden;">
-                <tr>
-                  <td style="padding: 14px 18px; background-color: rgba(185, 28, 28, 0.15); border-bottom: 1px solid rgba(185, 28, 28, 0.25);">
-                    <strong style="font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: #fca5a5;">
-                      📋 Inquiry Review Details
-                    </strong>
-                  </td>
-                </tr>
-                <tr>
-                  <td style="padding: 16px 18px;">
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="font-size: 13px;">
-                      <tr>
-                        <td width="38%" style="color: #9c9588; font-weight: 500;">Inquiry ID:</td>
-                        <td style="color: #c8a84b; font-weight: 700; font-family: monospace;">${safeAppId}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Applicant:</td>
-                        <td style="color: #f5eedc; font-weight: 600;">${safeName}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Request Type:</td>
-                        <td style="color: #f5eedc;">${safeReason}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Deceased:</td>
-                        <td style="color: #f5eedc;">${safeDeceased}</td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500;">Status:</td>
-                        <td><span style="background-color: rgba(185, 28, 28, 0.25); color: #fca5a5; border: 1px solid rgba(185, 28, 28, 0.4); padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">REJECTED</span></td>
-                      </tr>
-                      <tr>
-                        <td style="color: #9c9588; font-weight: 500; vertical-align: top;">Reason / Remarks:</td>
-                        <td style="color: #fca5a5; font-weight: 500; line-height: 1.5;">${safeRejectionReason}</td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin: 0 0 16px 0; font-size: 13px; color: #b8b0a0; line-height: 1.6;">
-                If you believe this was an error, need to supply additional documents, or wish to schedule on an alternative date, please contact the Cemetery Administration Office directly.
-              </p>
-
-              <div style="border-top: 1px dashed rgba(200, 168, 75, 0.25); margin: 24px 0 18px 0;"></div>
-
-              <p style="margin: 0; font-size: 13px; color: #d0c8b8;">
-                Sincerely,<br />
-                <strong style="color: #c8a84b;">Municipality of Jasaan Cemetery Management System</strong>
-              </p>
-            </td>
-          </tr>
-
-          <!-- Footer -->
-          <tr>
-            <td style="background-color: #14120f; padding: 20px 24px; text-align: center; font-size: 11px; color: #7a7366; border-top: 1px solid rgba(200, 168, 75, 0.15);">
-              <div>Official Communication from the Municipality of Jasaan Cemetery Administration Office</div>
-              <div style="margin-top: 6px;">Jasaan, Misamis Oriental · cemetery@jasaan.gov.ph</div>
-              <div style="margin-top: 8px; color: #5a554c;">This is an automated notification. Please do not reply directly to this email.</div>
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-`;
+    const template = buildInquiryRejectedEmail({
+      appId,
+      recipientName,
+      requestType,
+      deceasedName,
+      reason,
+    });
 
     return await sendOutgoingEmail({
       to: recipientEmail,
-      subject,
-      text: textContent,
-      html: htmlContent,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
       emailType: 'Inquiry Rejected',
       inquiryId,
       inquiryAppId: appId,
@@ -1068,7 +761,36 @@ Jasaan, Misamis Oriental
 }
 
 /**
- * Sends a test email to verify SMTP gateway configuration.
+ * Sends a dignified annual cemetery rental payment reminder email using the Emerald Garden & Ivory design.
+ */
+export async function sendRentalPaymentReminderEmail(
+  recipientEmail: string,
+  data: RentalReminderTemplateParams
+): Promise<{ success: boolean; messageId?: string; error?: string; unconfigured?: boolean }> {
+  try {
+    if (!recipientEmail || !recipientEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
+      return { success: false, error: 'Invalid recipient email address.' };
+    }
+
+    const template = buildRentalPaymentReminderEmail(data);
+    return await sendOutgoingEmail({
+      to: recipientEmail.trim(),
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
+      emailType: 'Rental Payment Reminder',
+    });
+  } catch (error: any) {
+    console.error('[Email Service Error - Rental Reminder]', error);
+    return {
+      success: false,
+      error: error?.message || 'Failed to send rental payment reminder email.',
+    };
+  }
+}
+
+/**
+ * Sends a test email to verify email gateway configuration.
  */
 export async function sendTestSystemEmail(
   recipientEmail: string,
@@ -1079,61 +801,32 @@ export async function sendTestSystemEmail(
       return { success: false, error: 'Please provide a valid recipient email address.' };
     }
 
-
-
-    const htmlContent = `
-<!DOCTYPE html>
-<html>
-<body style="margin: 0; padding: 0; background-color: #0f0d0a; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #f0ede6;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #0f0d0a; padding: 30px 15px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" style="max-width: 580px; background-color: #1a1814; border: 1px solid rgba(200, 168, 75, 0.35); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.6);">
-          <tr>
-            <td style="background: linear-gradient(135deg, #1f1b14 0%, #15130f 100%); padding: 26px 30px; border-bottom: 2px solid #C8A84B; text-align: center;">
-              <h1 style="margin: 0; color: #E2C97E; font-size: 20px; letter-spacing: 1.5px; text-transform: uppercase;">Jasaan Cemetery Management</h1>
-              <p style="margin: 6px 0 0 0; color: #a19a8e; font-size: 13px;">SMTP Test Notification</p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding: 30px;">
-              <div style="background: rgba(74, 103, 65, 0.15); border: 1px solid rgba(74, 103, 65, 0.4); border-radius: 8px; padding: 16px; margin-bottom: 20px; text-align: center;">
-                <span style="font-size: 24px;">✓</span>
-                <h3 style="margin: 8px 0 4px 0; color: #86efac; font-size: 16px;">Email Gateway Connection Successful</h3>
-                <p style="margin: 0; color: #cbd5e1; font-size: 13px;">Your email notification settings are operating properly.</p>
-              </div>
-              <p style="color: #cbd5e1; font-size: 14px; line-height: 1.6; margin: 0 0 12px 0;">
-                This test message confirms that the <strong>Municipality of Jasaan Cemetery Management System</strong> is capable of dispatching automated transactional and inquiry emails.
-              </p>
-              <table width="100%" style="font-size: 12px; color: #94a3b8; border-top: 1px solid #2e2a22; margin-top: 20px; padding-top: 14px;">
-                <tr>
-                  <td><strong>Timestamp:</strong> ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Manila' })} (PHT)</td>
-                </tr>
-                <tr>
-                  <td><strong>Target Recipient:</strong> ${recipientEmail}</td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="background-color: #12100d; padding: 18px; text-align: center; font-size: 11px; color: #6b7280; border-top: 1px solid rgba(200, 168, 75, 0.15);">
-              © 2026 Municipality of Jasaan · Cemetery Administration Portal
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-    `;
+    const cleanRecipient = recipientEmail.trim();
+    const sentAt = new Date().toLocaleString('en-US', { timeZone: 'Asia/Manila' });
+    const template = buildAdminSecurityAlertEmail({
+      subject: 'Email Gateway Connection Test | Eternal Rest',
+      badgeLabel: 'Connection Verified',
+      badgeTone: 'approved',
+      title: 'Email Gateway Operating Normally',
+      adminName: 'Administrator',
+      message:
+        'This test notification confirms that Eternal Rest (Municipality of Jasaan Cemetery Management System) is properly configured to deliver official inquiry, payment reminder, and security emails.',
+      details: [
+        { label: 'Target Recipient', valueHtml: escapeEmailHtml(cleanRecipient) },
+        { label: 'Timestamp (Asia/Manila)', valueHtml: escapeEmailHtml(`${sentAt} PHT`) },
+        { label: 'Gateway Status', valueHtml: 'Active &amp; Ready' },
+      ],
+      footnote:
+        'No action is required. This test email was triggered from Admin Settings.',
+    });
 
     return await sendOutgoingEmail({
-      to: recipientEmail.trim(),
-      subject: '✓ [Test Email] Cemetery Management System Notification Gateway',
-      text: 'This is a test notification from the Jasaan Cemetery Management System. Your email gateway configuration is working properly.',
-      html: htmlContent,
+      to: cleanRecipient,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
       emailType: 'System Test',
+      customSenderName,
     });
   } catch (error: any) {
     console.error('[Email Service Error - Test Email]', error);

@@ -38,8 +38,8 @@ import {
 } from '../../../../lib/admin-client-cache';
 import { useDebouncedValue } from '../../../../lib/use-debounced-value';
 
-type ActiveView = 'payors' | 'compose' | 'history';
-type FilterMode = 'all' | 'paid' | 'partial' | 'unpaid' | 'sms_sent' | 'sms_not_sent';
+type ActiveView = 'payors' | 'history';
+type FilterMode = 'all' | 'due_7d' | 'paid' | 'partial' | 'unpaid' | 'sms_sent' | 'sms_not_sent';
 type SortField = 'payorName' | 'balance' | 'unpaidYears' | 'deceasedCount' | 'smsDate';
 type ComposeMode = 'payor' | 'inquiry' | 'manual';
 type TemplateKey =
@@ -91,23 +91,6 @@ function fmtDateTime(iso: string | Date | null | undefined) {
       year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
-      hour12: true,
-    });
-  } catch {
-    return '—';
-  }
-}
-
-function fmtDateTimeWithSeconds(iso: string | Date | null | undefined) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('en-PH', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      second: '2-digit',
       hour12: true,
     });
   } catch {
@@ -197,10 +180,6 @@ export default function SMSNotificationsPage() {
     error: null,
   });
 
-  const [thresholdDraft, setThresholdDraft] = useState<string>(
-    String(DEFAULT_SMS_LOW_CREDIT_THRESHOLD)
-  );
-  const [savingThreshold, setSavingThreshold] = useState(false);
   const [toggleConfirmTarget, setToggleConfirmTarget] = useState<boolean | null>(null);
 
   const [creditInfo, setCreditInfo] = useState<{
@@ -260,8 +239,19 @@ export default function SMSNotificationsPage() {
     recipientPhone?: string;
     messageText?: string;
   }>({});
+  const [showComposeModal, setShowComposeModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isSending, setIsSending] = useState(false);
+
+  // Close floating Compose SMS modal on Escape (unless confirm modal is open on top)
+  useEffect(() => {
+    if (!showComposeModal || showConfirmModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSending) setShowComposeModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showComposeModal, showConfirmModal, isSending]);
 
   // Payor Details Modal
   const [detailPayor, setDetailPayor] = useState<SmsPayorTableRow | null>(null);
@@ -345,9 +335,6 @@ export default function SMSNotificationsPage() {
           updatedAt: data.config.updatedAt || null,
           error: null,
         });
-        setThresholdDraft(
-          String(Number(data.config.lowCreditThreshold) || DEFAULT_SMS_LOW_CREDIT_THRESHOLD)
-        );
       } else {
         setSmsConfig((prev) => ({
           ...prev,
@@ -364,10 +351,11 @@ export default function SMSNotificationsPage() {
     }
   };
 
-  const fetchCreditBalance = async () => {
+  const fetchCreditBalance = async (force = false) => {
     setCreditInfo((prev) => ({ ...prev, loading: true }));
     try {
-      const res = await fetch('/api/admin/sms/balance', { cache: 'no-store' });
+      const url = force ? '/api/admin/sms/balance?refresh=1' : '/api/admin/sms/balance';
+      const res = await fetch(url, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.success && typeof data.creditBalance === 'number') {
         const threshold = Number(data.lowCreditThreshold) || smsConfig.lowCreditThreshold;
@@ -479,64 +467,49 @@ export default function SMSNotificationsPage() {
     }
   };
 
-  const handleSaveThreshold = async () => {
-    const parsed = Math.floor(Number(thresholdDraft));
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100000) {
-      setAlertFeedback({
-        type: 'warning',
-        title: 'Invalid Threshold',
-        message: 'Enter a whole number between 1 and 100,000 credits.',
-      });
-      return;
-    }
+  const applyUrlDeepLinks = async (
+    rows: SmsPayorTableRow[],
+    inqs: SmsInquiryContext[]
+  ) => {
+    if (deepLinkAppliedRef.current || typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const decId = sp.get('deceasedId');
+    const pId = sp.get('payorId');
+    const payorDetailsId = sp.get('payor');
+    const inqId = sp.get('inquiryId');
+    if (!decId && !pId && !payorDetailsId && !inqId) return;
 
-    setSavingThreshold(true);
-    try {
-      const res = await fetch('/api/admin/sms/config', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lowCreditThreshold: parsed }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success && data.config) {
-        const nextThreshold = Number(data.config.lowCreditThreshold) || parsed;
-        setSmsConfig((prev) => ({
-          ...prev,
-          lowCreditThreshold: nextThreshold,
-          updatedAt: data.config.updatedAt || prev.updatedAt,
-        }));
-        setThresholdDraft(String(nextThreshold));
-        // Reclassify current live balance immediately against the new threshold
-        setCreditInfo((prev) => {
-          if (prev.creditBalance === null) return prev;
-          const reclassified = classifySmsCreditBalance(prev.creditBalance, nextThreshold);
-          return {
-            ...prev,
-            creditLevel: reclassified.level,
-            creditLabel: reclassified.label,
-            creditDescription: reclassified.description,
-          };
-        });
-        setAlertFeedback({
-          type: 'success',
-          title: 'Warning Threshold Saved',
-          message: `Low-credit warning will trigger when Semaphore balance reaches ${nextThreshold} credits or below.`,
-        });
-      } else {
-        setAlertFeedback({
-          type: 'error',
-          title: 'Threshold Save Failed',
-          message: data.error || 'Could not update low-credit threshold.',
-        });
+    deepLinkAppliedRef.current = true;
+    if (payorDetailsId) {
+      const match = rows.find((r) => r.payorId === payorDetailsId);
+      if (match) {
+        setActiveView('payors');
+        setDetailPayor(match);
       }
-    } catch (e: any) {
-      setAlertFeedback({
-        type: 'error',
-        title: 'Network Error',
-        message: e?.message || 'Could not save threshold.',
-      });
-    } finally {
-      setSavingThreshold(false);
+    } else if (decId) {
+      const match = rows.find((r) => r.deceasedList.some((d) => d.deceasedId === decId));
+      if (match) loadPayorIntoComposer(match, decId);
+    } else if (pId) {
+      const match = rows.find((r) => r.payorId === pId);
+      if (match) loadPayorIntoComposer(match);
+    } else if (inqId) {
+      const match = inqs.find((i) => String(i.inquiryId) === inqId);
+      if (match) {
+        loadInquiryIntoComposer(match);
+      } else {
+        const numericId = Number(inqId);
+        if (Number.isFinite(numericId)) {
+          const singleRes = await getSmsInquiryContextById(numericId);
+          if (singleRes.success && singleRes.inquiry) {
+            setInquiryContexts((prev) =>
+              prev.some((i) => i.inquiryId === singleRes.inquiry!.inquiryId)
+                ? prev
+                : [singleRes.inquiry!, ...prev]
+            );
+            loadInquiryIntoComposer(singleRes.inquiry);
+          }
+        }
+      }
     }
   };
 
@@ -553,6 +526,7 @@ export default function SMSNotificationsPage() {
       setInquiryContexts(cached.data.inquiryContexts);
       setUnassignedCount(cached.data.unassignedDeceasedCount);
       setLoading(false);
+      await applyUrlDeepLinks(cached.data.payorRows, cached.data.inquiryContexts);
       if (!cached.isStale) return;
     } else if (payorRows.length === 0) {
       setLoading(true);
@@ -579,39 +553,7 @@ export default function SMSNotificationsPage() {
           setDetailPayor(updated);
         }
 
-        if (!deepLinkAppliedRef.current && typeof window !== 'undefined') {
-          deepLinkAppliedRef.current = true;
-          const sp = new URLSearchParams(window.location.search);
-          const decId = sp.get('deceasedId');
-          const pId = sp.get('payorId');
-          const inqId = sp.get('inquiryId');
-
-          if (decId) {
-            const match = res.payorRows.find((r) => r.deceasedList.some((d) => d.deceasedId === decId));
-            if (match) loadPayorIntoComposer(match, decId);
-          } else if (pId) {
-            const match = res.payorRows.find((r) => r.payorId === pId);
-            if (match) loadPayorIntoComposer(match);
-          } else if (inqId) {
-            const match = res.inquiryContexts.find((i) => String(i.inquiryId) === inqId);
-            if (match) {
-              loadInquiryIntoComposer(match);
-            } else {
-              const numericId = Number(inqId);
-              if (Number.isFinite(numericId)) {
-                const singleRes = await getSmsInquiryContextById(numericId);
-                if (singleRes.success && singleRes.inquiry) {
-                  setInquiryContexts((prev) =>
-                    prev.some((i) => i.inquiryId === singleRes.inquiry!.inquiryId)
-                      ? prev
-                      : [singleRes.inquiry!, ...prev]
-                  );
-                  loadInquiryIntoComposer(singleRes.inquiry);
-                }
-              }
-            }
-          }
-        }
+        await applyUrlDeepLinks(res.payorRows, res.inquiryContexts);
       }
     } catch (e) {
       console.error('Failed to load SMS payor table:', e);
@@ -620,11 +562,12 @@ export default function SMSNotificationsPage() {
     }
   };
 
-  const fetchHistory = async () => {
+  const fetchHistory = async (pageOverride?: number) => {
     setHistoryLoading(true);
     try {
+      const targetPage = pageOverride ?? historyPage;
       const res = await getSmsHistory({
-        page: historyPage,
+        page: targetPage,
         limit: 10,
         search: historySearch,
         status: historyStatusFilter,
@@ -673,6 +616,8 @@ export default function SMSNotificationsPage() {
             outstandingBalance: d.outstandingBalance,
             unpaidYearsCount: d.unpaidYearsCount,
             unpaidYearsRange: d.unpaidYearsRange,
+            dueDateDisplay: d.dueDateDisplay,
+            dueStatus: d.dueStatus,
           })),
         });
       }
@@ -684,6 +629,8 @@ export default function SMSNotificationsPage() {
           outstandingBalance: singleDeceased.outstandingBalance,
           unpaidYearsCount: singleDeceased.unpaidYearsCount,
           unpaidYearsRange: singleDeceased.unpaidYearsRange,
+          dueDateDisplay: singleDeceased.dueDateDisplay,
+          dueStatus: singleDeceased.dueStatus,
         });
       }
       return `Good day, ${payor.payorName}. Friendly reminder from Jasaan Cemetery Office regarding your cemetery rental account. Please visit the Municipal Office for assistance. Thank you.`;
@@ -763,8 +710,8 @@ export default function SMSNotificationsPage() {
     setRecipientPhone(payor.contactNo !== '—' ? payor.contactNo : '');
     setMessageText(generateMessageForPayor(payor, defaultTarget, defaultTemplate, inquiryContexts));
     setFormErrors({});
-    setActiveView('compose');
-    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+    setDetailPayor(null);
+    setShowComposeModal(true);
   };
 
   const loadInquiryIntoComposer = (inq: SmsInquiryContext) => {
@@ -792,8 +739,8 @@ export default function SMSNotificationsPage() {
       })
     );
     setFormErrors({});
-    setActiveView('compose');
-    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+    setDetailPayor(null);
+    setShowComposeModal(true);
   };
 
   const handleComposeModeSwitch = (mode: ComposeMode) => {
@@ -949,8 +896,12 @@ export default function SMSNotificationsPage() {
         recipientName: recipientName.trim() || selectedPayorObj?.payorName || undefined,
         message: messageText.trim(),
         type: templateKey,
-        sentBy: 'Admin Superuser',
-        payorId: composeMode === 'payor' && selectedPayorObj ? selectedPayorObj.payorId : undefined,
+        payorId:
+          composeMode === 'payor' &&
+          selectedPayorObj &&
+          !selectedPayorObj.payorId.startsWith('deceased-contact:')
+            ? selectedPayorObj.payorId
+            : undefined,
         deceasedRecordId: targetedDeceased?.deceasedId,
         paymentRecordId:
           templateKey === 'PAYMENT_RECEIVED' ? targetedDeceased?.latestPayment?.id : undefined,
@@ -960,6 +911,7 @@ export default function SMSNotificationsPage() {
       setShowConfirmModal(false);
 
       if (res.success) {
+        setShowComposeModal(false);
         const statusInfo = getSmsDeliveryStatusInfo(res.status);
         setAlertFeedback({
           type: 'success',
@@ -1056,6 +1008,15 @@ export default function SMSNotificationsPage() {
     const q = debouncedSearchQuery.toLowerCase().trim();
     return payorRows
       .filter((row) => {
+        if (filterMode === 'due_7d') {
+          const hasDue7 = row.deceasedList.some(
+            (d) =>
+              d.dueStatus === 'Due in 7 Days' ||
+              d.dueStatus === 'Due Soon' ||
+              d.dueStatus === 'Due Today'
+          );
+          if (!hasDue7) return false;
+        }
         if (filterMode === 'paid' && row.paymentStatus !== 'Paid') return false;
         if (filterMode === 'partial' && row.paymentStatus !== 'Partially Paid') return false;
         if (filterMode === 'unpaid' && row.paymentStatus !== 'Unpaid') return false;
@@ -1129,12 +1090,20 @@ export default function SMSNotificationsPage() {
 
   const counts = useMemo(() => {
     const totalPayors = payorRows.length;
+    const dueWithin7 = payorRows.filter((r) =>
+      r.deceasedList.some(
+        (d) =>
+          d.dueStatus === 'Due in 7 Days' ||
+          d.dueStatus === 'Due Soon' ||
+          d.dueStatus === 'Due Today'
+      )
+    ).length;
     const paid = payorRows.filter((r) => r.paymentStatus === 'Paid').length;
     const partial = payorRows.filter((r) => r.paymentStatus === 'Partially Paid').length;
     const unpaid = payorRows.filter((r) => r.paymentStatus === 'Unpaid').length;
     const smsSent = payorRows.filter((r) => r.smsStatus === 'Sent' || r.smsStatus === 'Pending').length;
     const smsNotSent = totalPayors - smsSent;
-    return { totalPayors, paid, partial, unpaid, smsSent, smsNotSent };
+    return { totalPayors, dueWithin7, paid, partial, unpaid, smsSent, smsNotSent };
   }, [payorRows]);
 
   const segmentInfo = useMemo(() => calculateSmsSegments(messageText), [messageText]);
@@ -1191,11 +1160,26 @@ export default function SMSNotificationsPage() {
     );
   };
 
-  const exportHistoryCsv = () => {
-    if (historyLogs.length === 0) return alert('No SMS history logs to export.');
+  const exportHistoryCsv = async () => {
+    let logsToExport: SmsLogItem[] = historyLogs;
+    try {
+      const res = await getSmsHistory({
+        page: 1,
+        limit: 500,
+        search: historySearch.trim() || undefined,
+        status: historyStatusFilter !== 'all' ? historyStatusFilter : undefined,
+        type: historyTypeFilter !== 'all' ? historyTypeFilter : undefined,
+      });
+      if (res.success && Array.isArray(res.records) && res.records.length > 0) {
+        logsToExport = res.records as SmsLogItem[];
+      }
+    } catch {
+      // Fallback to currently loaded page if fetch fails
+    }
+    if (logsToExport.length === 0) return alert('No SMS history logs to export.');
     let csv =
       'SMS_ID,Recipient,Recipient_Name,Linked_Deceased,Linked_Payor,Linked_Inquiry,Message,Semaphore_ID,Status,Type,Sent_By,Sent_At,Error\n';
-    historyLogs.forEach((log) => {
+    logsToExport.forEach((log) => {
       const safeMsg = (log.message || '').replace(/"/g, '""');
       const safeErr = (log.errorMessage || '').replace(/"/g, '""');
       csv += `"${log.id}","${log.recipient}","${log.recipientName || ''}","${log.deceasedRecord?.NAME_OF_DECEASED || ''}","${log.payor?.name || ''}","${log.inquiry?.APP_ID || ''}","${safeMsg}","${log.semaphoreId || ''}","${log.status}","${log.type || ''}","${log.sentBy || ''}","${fmtDateTime(log.createdAt)}","${safeErr}"\n`;
@@ -1215,9 +1199,6 @@ export default function SMSNotificationsPage() {
       <div className={styles.pageHeader}>
         <div>
           <h3 className={styles.pageTitle}>SMS Management</h3>
-          <p className={styles.pageSubtitle}>
-            Control global SMS sending, monitor live Semaphore credits, and manage payor reminders, inquiry approvals, and SMS logs.
-          </p>
         </div>
 
         <div className={styles.headerActions}>
@@ -1232,244 +1213,17 @@ export default function SMSNotificationsPage() {
           <button
             type="button"
             className={styles.btnPrimary}
-            onClick={() => setActiveView('compose')}
+            onClick={() => setShowComposeModal(true)}
             disabled={isSmsDisabled}
             title={
               isSmsDisabled
                 ? 'Outgoing SMS is currently disabled. Turn ON the Global SMS switch to compose and send.'
-                : 'Compose a manual or payor SMS notification'
+                : 'Open floating Compose SMS form'
             }
           >
             + Compose SMS
           </button>
         </div>
-      </div>
-
-      {/* =====================================================================
-          SMS CONTROL & SEMAPHORE CREDIT BALANCE DECK
-         ===================================================================== */}
-      <div className={styles.controlDeckGrid}>
-        {/* Card 1: Global SMS ON/OFF Control */}
-        <section
-          className={`${styles.controlCard} ${
-            isSmsDisabled ? styles.controlCardOff : styles.controlCardOn
-          }`}
-          aria-label="Global SMS Service Control"
-        >
-          <div className={styles.controlCardTop}>
-            <div>
-              <span className={styles.controlEyebrow}>GLOBAL SMS CONTROL</span>
-              <h4 className={styles.controlTitle}>Outgoing SMS Service</h4>
-            </div>
-
-            <div className={styles.switchCluster}>
-              <span
-                className={`${styles.switchStateLabel} ${
-                  isSmsDisabled ? styles.switchStateOff : styles.switchStateOn
-                }`}
-              >
-                {smsConfig.loading ? '…' : isSmsDisabled ? 'OFF' : 'ON'}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={smsConfig.smsEnabled}
-                aria-label={
-                  smsConfig.smsEnabled
-                    ? 'Disable outgoing SMS notifications'
-                    : 'Enable outgoing SMS notifications'
-                }
-                className={`${styles.toggleSwitch} ${
-                  smsConfig.smsEnabled ? styles.toggleSwitchOn : styles.toggleSwitchOff
-                }`}
-                disabled={smsConfig.loading || smsConfig.saving}
-                onClick={() => setToggleConfirmTarget(!smsConfig.smsEnabled)}
-              >
-                <span className={styles.toggleThumb} />
-              </button>
-            </div>
-          </div>
-
-          <div
-            className={`${styles.statusIndicatorBox} ${
-              isSmsDisabled ? styles.statusIndicatorOff : styles.statusIndicatorOn
-            }`}
-            role="status"
-          >
-            <span
-              className={`${styles.statusDot} ${
-                isSmsDisabled ? styles.dotError : styles.dotOnline
-              }`}
-            />
-            <div>
-              <div className={styles.statusIndicatorTitle}>
-                {isSmsDisabled
-                  ? 'Disabled – SMS sending is temporarily stopped.'
-                  : 'Enabled – SMS notifications are active.'}
-              </div>
-              <div className={styles.statusIndicatorSub}>
-                {isSmsDisabled
-                  ? 'No SMS will be sent via Semaphore (inquiry approvals, reminders, and manual sends are blocked and logged as Skipped). Other cemetery operations work normally.'
-                  : 'Automatic inquiry approval alerts, payment confirmations, rental reminders, and manual SMS sending are allowed.'}
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.controlFootRow}>
-            <span className={styles.controlMetaText}>
-              {smsConfig.updatedAt
-                ? `Setting updated: ${fmtDateTime(smsConfig.updatedAt)}`
-                : 'Persisted globally across all modules'}
-            </span>
-            <button
-              type="button"
-              className={isSmsDisabled ? styles.btnPrimary : styles.btnDangerOutline}
-              disabled={smsConfig.loading || smsConfig.saving}
-              onClick={() => setToggleConfirmTarget(!smsConfig.smsEnabled)}
-            >
-              {smsConfig.saving
-                ? 'Saving…'
-                : isSmsDisabled
-                  ? 'Enable SMS Service'
-                  : 'Disable SMS Service'}
-            </button>
-          </div>
-        </section>
-
-        {/* Card 2: Live Semaphore Credit Balance Display */}
-        <section
-          className={`${styles.controlCard} ${
-            creditInfo.creditLevel === 'insufficient'
-              ? styles.creditCardCritical
-              : creditInfo.creditLevel === 'low'
-                ? styles.creditCardLow
-                : creditInfo.creditLevel === 'unavailable' && !creditInfo.loading
-                  ? styles.creditCardError
-                  : styles.creditCardOk
-          }`}
-          aria-label="Semaphore SMS Credit Balance"
-        >
-          <div className={styles.controlCardTop}>
-            <div>
-              <span className={styles.controlEyebrow}>SEMAPHORE ACCOUNT BALANCE</span>
-              <h4 className={styles.controlTitle}>Available SMS Credits</h4>
-            </div>
-
-            <div className={styles.creditHeaderRight}>
-              <span
-                className={`${styles.creditStatusPill} ${
-                  creditInfo.loading
-                    ? styles.creditPillNeutral
-                    : creditInfo.creditLevel === 'sufficient'
-                      ? styles.creditPillOk
-                      : creditInfo.creditLevel === 'low'
-                        ? styles.creditPillWarn
-                        : styles.creditPillErr
-                }`}
-              >
-                {creditInfo.loading ? 'Checking…' : creditInfo.creditLabel}
-              </span>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => fetchCreditBalance()}
-                disabled={creditInfo.loading}
-              >
-                {creditInfo.loading ? 'Refreshing…' : '↻ Refresh Balance'}
-              </button>
-            </div>
-          </div>
-
-          <div className={styles.creditMainRow}>
-            <div>
-              {creditInfo.loading ? (
-                <div className={styles.creditNumberMuted}>Loading…</div>
-              ) : creditInfo.creditBalance !== null ? (
-                <div className={styles.creditNumberWrap}>
-                  <span
-                    className={`${styles.creditNumber} ${
-                      creditInfo.creditLevel === 'insufficient'
-                        ? styles.kpiRose
-                        : creditInfo.creditLevel === 'low'
-                          ? styles.kpiAmber
-                          : styles.kpiGreen
-                    }`}
-                  >
-                    {creditInfo.creditBalance.toLocaleString('en-PH')}
-                  </span>
-                  <span className={styles.creditUnit}>credits</span>
-                </div>
-              ) : (
-                <div className={styles.creditNumberUnavailable}>Unavailable</div>
-              )}
-
-              <div className={styles.creditSubMeta}>
-                {creditInfo.creditBalance !== null ? (
-                  <>
-                    <span>
-                      Last Updated:{' '}
-                      <strong>{fmtDateTimeWithSeconds(creditInfo.retrievedAt)}</strong>
-                    </span>
-                    {creditInfo.senderName && (
-                      <span>
-                        {' '}
-                        · Sender: <strong>{creditInfo.senderName}</strong>
-                      </span>
-                    )}
-                    {creditInfo.accountName && (
-                      <span> · Account: {creditInfo.accountName}</span>
-                    )}
-                  </>
-                ) : (
-                  <span className={styles.creditErrorText}>
-                    {creditInfo.error ||
-                      'Live balance could not be retrieved from Semaphore. Click Refresh Balance to retry.'}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {creditInfo.senderNameWarning && (
-            <div className={styles.creditInlineNotice}>
-              <strong>Sender Notice:</strong> {creditInfo.senderNameWarning}
-            </div>
-          )}
-
-          {/* Configurable Low-Credit Threshold Row */}
-          <div className={styles.thresholdRow}>
-            <label htmlFor="sms-low-credit-threshold" className={styles.thresholdLabel}>
-              Low-credit warning threshold:
-            </label>
-            <div className={styles.thresholdControls}>
-              <input
-                id="sms-low-credit-threshold"
-                type="number"
-                min={1}
-                max={100000}
-                className={styles.thresholdInput}
-                value={thresholdDraft}
-                onChange={(e) => setThresholdDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSaveThreshold();
-                }}
-              />
-              <span className={styles.thresholdUnit}>credits</span>
-              <button
-                type="button"
-                className={styles.btnDetailSm}
-                disabled={
-                  savingThreshold ||
-                  Number(thresholdDraft) === smsConfig.lowCreditThreshold ||
-                  !thresholdDraft.trim()
-                }
-                onClick={handleSaveThreshold}
-              >
-                {savingThreshold ? 'Saving…' : 'Save'}
-              </button>
-            </div>
-          </div>
-        </section>
       </div>
 
       {/* Prominent Low-Credit / Insufficient-Credit Warning Banner */}
@@ -1483,7 +1237,7 @@ export default function SMSNotificationsPage() {
           <button
             type="button"
             className={styles.btnSecondary}
-            onClick={() => fetchCreditBalance()}
+            onClick={() => fetchCreditBalance(true)}
             disabled={creditInfo.loading}
           >
             ↻ Refresh Balance
@@ -1503,48 +1257,13 @@ export default function SMSNotificationsPage() {
           <button
             type="button"
             className={styles.btnSecondary}
-            onClick={() => fetchCreditBalance()}
+            onClick={() => fetchCreditBalance(true)}
             disabled={creditInfo.loading}
           >
             ↻ Refresh Balance
           </button>
         </div>
       )}
-
-      {/* 4 Clean Summary KPI Cards */}
-      <div className={styles.kpiGrid}>
-        <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Registered Payors</div>
-          <div className={styles.kpiValue}>{counts.totalPayors}</div>
-          <div className={styles.kpiSub}>
-            {unassignedCount > 0 ? `${unassignedCount} unassigned deceased` : 'All deceased assigned'}
-          </div>
-        </div>
-        <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Unpaid / Partial Accounts</div>
-          <div className={`${styles.kpiValue} ${styles.kpiAmber}`}>{counts.unpaid + counts.partial}</div>
-          <div className={styles.kpiSub}>
-            {counts.unpaid} unpaid · {counts.partial} partially paid
-          </div>
-        </div>
-        <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Sent / Delivered</div>
-          <div className={`${styles.kpiValue} ${styles.kpiGreen}`}>{stats.delivered}</div>
-          <div className={styles.kpiSub}>
-            {stats.queued > 0 ? `${stats.queued} queued · ` : ''}
-            {stats.total} total logs ({stats.todayCount} today)
-          </div>
-        </div>
-        <div className={styles.kpiCard}>
-          <div className={styles.kpiLabel}>Skipped / Failed</div>
-          <div className={`${styles.kpiValue} ${styles.kpiRose}`}>
-            {stats.skipped + stats.failed}
-          </div>
-          <div className={styles.kpiSub}>
-            {stats.skipped} skipped · {stats.failed} failed
-          </div>
-        </div>
-      </div>
 
       {/* Feedback Banner */}
       {alertFeedback && (
@@ -1584,13 +1303,6 @@ export default function SMSNotificationsPage() {
         >
           Payor Messaging Table
           <span className={styles.tabCount}>{counts.totalPayors}</span>
-        </button>
-        <button
-          type="button"
-          className={`${styles.viewTab} ${activeView === 'compose' ? styles.viewTabActive : ''}`}
-          onClick={() => setActiveView('compose')}
-        >
-          Manual SMS Form
         </button>
         <button
           type="button"
@@ -1677,6 +1389,13 @@ export default function SMSNotificationsPage() {
                 </button>
                 <button
                   type="button"
+                  className={`${styles.filterPill} ${filterMode === 'due_7d' ? styles.filterPillActive : ''}`}
+                  onClick={() => setFilterMode('due_7d')}
+                >
+                  Due in 7 Days <span className={styles.filterCount}>({counts.dueWithin7})</span>
+                </button>
+                <button
+                  type="button"
                   className={`${styles.filterPill} ${filterMode === 'paid' ? styles.filterPillActive : ''}`}
                   onClick={() => setFilterMode('paid')}
                 >
@@ -1714,11 +1433,11 @@ export default function SMSNotificationsPage() {
 
               {unassignedCount > 0 && (
                 <Link
-                  href="/admin/payment-records"
+                  href="/admin/deceased-information"
                   className={styles.btnSecondary}
                   style={{ textDecoration: 'none', padding: '5px 11px', fontSize: '0.74rem' }}
                 >
-                  {unassignedCount} unassigned deceased →
+                  {unassignedCount} deceased without contact →
                 </Link>
               )}
             </div>
@@ -1729,9 +1448,6 @@ export default function SMSNotificationsPage() {
             <div className={styles.panelHead}>
               <div>
                 <h4>Payor Directory</h4>
-                <p className={styles.panelHeadSub}>
-                  Click any payor row to view complete payor details and associated graves, or click Send SMS to pre-fill the SMS form.
-                </p>
               </div>
             </div>
 
@@ -2023,440 +1739,482 @@ export default function SMSNotificationsPage() {
       )}
 
       {/* =====================================================================
-          VIEW 2: ORGANIZED MANUAL SMS FORM (3 CLEAR SECTIONS + LIVE PREVIEW)
+          FLOATING COMPOSE SMS MODAL (EASY-TO-FILL FORM + LIVE PREVIEW)
          ===================================================================== */}
-      {activeView === 'compose' && (
-        <div className={styles.composerLayout}>
-          {/* Left Column: Structured 3-Section Form */}
-          <div className={styles.formColumn}>
-            {/* SECTION 1: RECIPIENT INFORMATION */}
-            <div className={styles.formSectionCard}>
-              <div className={styles.formSectionHead}>
-                <div className={styles.sectionStep}>
-                  <span className={styles.stepNum}>1</span>
-                  <h4 className={styles.sectionTitle}>Recipient Information</h4>
-                </div>
-                <button
-                  type="button"
-                  className={styles.btnDetailSm}
-                  onClick={() => setActiveView('payors')}
-                >
-                  ← Back to Payor Table
-                </button>
-              </div>
-
-              <div className={styles.formSectionBody}>
-                {/* Mode selector */}
-                <div className={styles.inputGroup}>
-                  <span className={styles.inputLabel}>Recipient Source</span>
-                  <div className={styles.modeSegmented}>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${composeMode === 'payor' ? styles.modeBtnActive : ''}`}
-                      onClick={() => handleComposeModeSwitch('payor')}
-                    >
-                      Registered Payor ({payorRows.length})
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${composeMode === 'inquiry' ? styles.modeBtnActive : ''}`}
-                      onClick={() => handleComposeModeSwitch('inquiry')}
-                    >
-                      Cemetery Inquiry ({inquiryContexts.length})
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn} ${composeMode === 'manual' ? styles.modeBtnActive : ''}`}
-                      onClick={() => handleComposeModeSwitch('manual')}
-                    >
-                      Manual Entry
-                    </button>
-                  </div>
-                </div>
-
-                {/* Existing Payor Picker */}
-                {composeMode === 'payor' && (
-                  <div className={styles.inputGroup}>
-                    <label className={styles.inputLabel} htmlFor="compose-payor-select">
-                      Select Registered Payor
-                    </label>
-                    <input
-                      type="text"
-                      className={styles.textInput}
-                      placeholder="Quick filter payors by name, deceased, or grave/lot..."
-                      value={payorPickerSearch}
-                      onChange={(e) => setPayorPickerSearch(e.target.value)}
-                    />
-                    <select
-                      id="compose-payor-select"
-                      className={styles.selectInput}
-                      value={selectedPayorId}
-                      onChange={(e) => {
-                        const found = payorRows.find((p) => p.payorId === e.target.value);
-                        if (found) loadPayorIntoComposer(found);
-                        else setSelectedPayorId('');
-                      }}
-                    >
-                      <option value="">-- Choose a Payor ({filteredPickerPayors.length}) --</option>
-                      {filteredPickerPayors.map((p) => (
-                        <option key={p.payorId} value={p.payorId}>
-                          {p.payorName} · {p.deceasedCount} deceased · Bal: ₱
-                          {fmtMoney(p.totalOutstandingBalance)} ·{' '}
-                          {p.hasValidPhone ? fmtPhoneDisplay(p.normalizedPhone) : 'No contact'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+      {showComposeModal && (
+        <div
+          className={styles.composeOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="floating-compose-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSending) setShowComposeModal(false);
+          }}
+        >
+          <div className={styles.composeModal}>
+            {/* Sticky Modal Header */}
+            <div className={styles.composeModalHeader}>
+              <div className={styles.composeHeaderLeft}>
+                <h4 id="floating-compose-title" className={styles.composeModalTitle}>
+                  Compose SMS
+                </h4>
+                {typeof creditInfo.creditBalance === 'number' && (
+                  <span className={styles.composeCreditPill}>
+                    {creditInfo.creditBalance.toLocaleString()} credits
+                  </span>
                 )}
-
-                {/* Existing Inquiry Picker */}
-                {composeMode === 'inquiry' && (
-                  <div className={styles.inputGroup}>
-                    <label className={styles.inputLabel} htmlFor="compose-inquiry-select">
-                      Select Inquiry Record
-                    </label>
-                    <select
-                      id="compose-inquiry-select"
-                      className={styles.selectInput}
-                      value={selectedInquiryId}
-                      onChange={(e) => {
-                        const found = inquiryContexts.find((i) => String(i.inquiryId) === e.target.value);
-                        if (found) loadInquiryIntoComposer(found);
-                        else setSelectedInquiryId('');
-                      }}
-                    >
-                      <option value="">-- Choose an Inquiry ({inquiryContexts.length}) --</option>
-                      {inquiryContexts.map((inq) => (
-                        <option key={inq.inquiryId} value={String(inq.inquiryId)}>
-                          {inq.applicantName} ({inq.appId}) · {inq.status}
-                          {inq.deceasedName ? ` · ${inq.deceasedName}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {/* Multiple Deceased Selector when Payor has linked records */}
-                {composeMode === 'payor' && selectedPayorObj && selectedPayorObj.deceasedList.length > 0 && (
-                  <div className={styles.inputGroup}>
-                    <span className={styles.inputLabel}>
-                      Associated Deceased Record ({selectedPayorObj.deceasedCount})
-                    </span>
-                    <div className={styles.targetList}>
-                      {selectedPayorObj.deceasedList.length > 1 && (
-                        <div
-                          className={`${styles.targetCard} ${selectedTargetKey === 'combined' ? styles.targetCardActive : ''
-                            }`}
-                          onClick={() => handleTargetChange('combined')}
-                        >
-                          <div>
-                            <div className={styles.targetCardTitle}>
-                              Combined Reminder — All Unpaid Records
-                            </div>
-                            <div className={styles.targetCardMeta}>
-                              Itemized breakdown across unpaid plots · Total Balance: ₱
-                              {fmtMoney(selectedPayorObj.totalOutstandingBalance)}
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            checked={selectedTargetKey === 'combined'}
-                            onChange={() => handleTargetChange('combined')}
-                          />
-                        </div>
-                      )}
-                      {selectedPayorObj.deceasedList.map((d) => (
-                        <div
-                          key={d.deceasedId}
-                          className={`${styles.targetCard} ${selectedTargetKey === d.deceasedId ? styles.targetCardActive : ''
-                            }`}
-                          onClick={() => handleTargetChange(d.deceasedId)}
-                        >
-                          <div>
-                            <div className={styles.targetCardTitle}>
-                              {d.deceasedName} <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>({d.deceasedRef})</span>
-                            </div>
-                            <div className={styles.targetCardMeta}>
-                              {d.graveLocation} · Balance: ₱{fmtMoney(d.outstandingBalance)} ·{' '}
-                              {d.unpaidYearsCount > 0
-                                ? `${d.unpaidYearsCount} unpaid yrs (${d.unpaidYearsRange})`
-                                : 'Up to date'}
-                            </div>
-                          </div>
-                          <input
-                            type="radio"
-                            checked={selectedTargetKey === d.deceasedId}
-                            onChange={() => handleTargetChange(d.deceasedId)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Recipient Name & Contact Inputs */}
-                <div className={styles.formGrid2}>
-                  <div className={styles.inputGroup}>
-                    <label className={styles.inputLabel} htmlFor="sms-recipient-name">
-                      Recipient Name
-                    </label>
-                    <input
-                      id="sms-recipient-name"
-                      type="text"
-                      className={styles.textInput}
-                      placeholder="e.g. Juan Dela Cruz"
-                      value={recipientName}
-                      onChange={(e) => setRecipientName(e.target.value)}
-                    />
-                    <span className={styles.fieldHint}>Used for SMS logs and greeting personalization.</span>
-                  </div>
-
-                  <div className={styles.inputGroup}>
-                    <label className={styles.inputLabel} htmlFor="sms-recipient-phone">
-                      Contact Number <span className={styles.requiredMark}>*</span>
-                    </label>
-                    <input
-                      id="sms-recipient-phone"
-                      type="tel"
-                      className={`${styles.textInput} ${formErrors.recipientPhone ? styles.inputInvalid : ''}`}
-                      placeholder="e.g. 0917 123 4567"
-                      value={recipientPhone}
-                      onChange={(e) => {
-                        setRecipientPhone(e.target.value);
-                        if (formErrors.recipientPhone) {
-                          setFormErrors((prev) => ({ ...prev, recipientPhone: undefined }));
-                        }
-                      }}
-                    />
-                    {formErrors.recipientPhone ? (
-                      <span className={styles.fieldError}>{formErrors.recipientPhone}</span>
-                    ) : (
-                      <span className={styles.fieldHint}>
-                        11-digit Philippine mobile number (09XX XXX XXXX).
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* SECTION 2: MESSAGE INFORMATION */}
-            <div className={styles.formSectionCard}>
-              <div className={styles.formSectionHead}>
-                <div className={styles.sectionStep}>
-                  <span className={styles.stepNum}>2</span>
-                  <h4 className={styles.sectionTitle}>Message Information</h4>
-                </div>
                 <span className={styles.segmentPill}>
                   {segmentInfo.segments} {segmentInfo.segments === 1 ? 'Segment' : 'Segments'}
                 </span>
               </div>
+              <button
+                type="button"
+                className={styles.composeCloseBtn}
+                onClick={() => setShowComposeModal(false)}
+                disabled={isSending}
+                aria-label="Close Compose SMS form"
+              >
+                ✕
+              </button>
+            </div>
 
-              <div className={styles.formSectionBody}>
-                <div className={styles.inputGroup}>
-                  <label className={styles.inputLabel} htmlFor="sms-template-select">
-                    Message Template
-                  </label>
-                  <select
-                    id="sms-template-select"
-                    className={styles.selectInput}
-                    value={templateKey}
-                    onChange={(e) => handleTemplateChange(e.target.value as TemplateKey)}
-                  >
-                    <option value="PAYMENT_REMINDER">Rental Payment Reminder</option>
-                    <option value="PAYMENT_RECEIVED">Payment Confirmation</option>
-                    <option value="INQUIRY_UPDATE">Inquiry Update</option>
-                    <option value="GENERAL_APPROVED">General Approved Notification</option>
-                    <option value="CUSTOM">Custom Message</option>
-                  </select>
+            {/* Scrollable 2-Column Body */}
+            <div className={styles.composeModalBody}>
+              <div className={styles.composerLayout}>
+                {/* Left Column: Structured 2-Section Form */}
+                <div className={styles.formColumn}>
+                  {isSmsDisabled && (
+                    <div className={styles.composeBlockBanner}>
+                      <span>
+                        <strong>SMS Sending Disabled:</strong> Turn ON the Global SMS Service toggle to send manual SMS messages.
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={() => setToggleConfirmTarget(true)}
+                      >
+                        Enable SMS
+                      </button>
+                    </div>
+                  )}
+                  {!isSmsDisabled && hasInsufficientCredits && (
+                    <div className={styles.composeBlockBannerError}>
+                      <span>
+                        <strong>Insufficient Credits:</strong> Requires {requiredSegments} credit
+                        {requiredSegments === 1 ? '' : 's'}, only {creditInfo.creditBalance ?? 0}{' '}
+                        available.
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => fetchCreditBalance(true)}
+                        disabled={creditInfo.loading}
+                      >
+                        ↻ Refresh Balance
+                      </button>
+                    </div>
+                  )}
+
+                  {/* SECTION 1: RECIPIENT INFORMATION */}
+                  <div className={styles.formSectionCard}>
+                    <div className={styles.formSectionHead}>
+                      <div className={styles.sectionStep}>
+                        <span className={styles.stepNum}>1</span>
+                        <h4 className={styles.sectionTitle}>Recipient Information</h4>
+                      </div>
+                    </div>
+
+                    <div className={styles.formSectionBody}>
+                      {/* Mode selector */}
+                      <div className={styles.inputGroup}>
+                        <span className={styles.inputLabel}>Recipient Source</span>
+                        <div className={styles.modeSegmented}>
+                          <button
+                            type="button"
+                            className={`${styles.modeBtn} ${composeMode === 'payor' ? styles.modeBtnActive : ''}`}
+                            onClick={() => handleComposeModeSwitch('payor')}
+                          >
+                            Registered Payor ({payorRows.length})
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.modeBtn} ${composeMode === 'inquiry' ? styles.modeBtnActive : ''}`}
+                            onClick={() => handleComposeModeSwitch('inquiry')}
+                          >
+                            Cemetery Inquiry ({inquiryContexts.length})
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.modeBtn} ${composeMode === 'manual' ? styles.modeBtnActive : ''}`}
+                            onClick={() => handleComposeModeSwitch('manual')}
+                          >
+                            Manual Entry
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Existing Payor Picker */}
+                      {composeMode === 'payor' && (
+                        <div className={styles.inputGroup}>
+                          <label className={styles.inputLabel} htmlFor="compose-payor-select">
+                            Select Registered Payor
+                          </label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            placeholder="Quick filter payors by name, deceased, or grave/lot..."
+                            value={payorPickerSearch}
+                            onChange={(e) => setPayorPickerSearch(e.target.value)}
+                          />
+                          <select
+                            id="compose-payor-select"
+                            className={styles.selectInput}
+                            value={selectedPayorId}
+                            onChange={(e) => {
+                              const found = payorRows.find((p) => p.payorId === e.target.value);
+                              if (found) loadPayorIntoComposer(found);
+                              else setSelectedPayorId('');
+                            }}
+                          >
+                            <option value="">-- Choose a Payor ({filteredPickerPayors.length}) --</option>
+                            {filteredPickerPayors.map((p) => (
+                              <option key={p.payorId} value={p.payorId}>
+                                {p.payorName} · {p.deceasedCount} deceased · Bal: ₱
+                                {fmtMoney(p.totalOutstandingBalance)} ·{' '}
+                                {p.hasValidPhone ? fmtPhoneDisplay(p.normalizedPhone) : 'No contact'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Existing Inquiry Picker */}
+                      {composeMode === 'inquiry' && (
+                        <div className={styles.inputGroup}>
+                          <label className={styles.inputLabel} htmlFor="compose-inquiry-select">
+                            Select Inquiry Record
+                          </label>
+                          <select
+                            id="compose-inquiry-select"
+                            className={styles.selectInput}
+                            value={selectedInquiryId}
+                            onChange={(e) => {
+                              const found = inquiryContexts.find((i) => String(i.inquiryId) === e.target.value);
+                              if (found) loadInquiryIntoComposer(found);
+                              else setSelectedInquiryId('');
+                            }}
+                          >
+                            <option value="">-- Choose an Inquiry ({inquiryContexts.length}) --</option>
+                            {inquiryContexts.map((inq) => (
+                              <option key={inq.inquiryId} value={String(inq.inquiryId)}>
+                                {inq.applicantName} ({inq.appId}) · {inq.status}
+                                {inq.deceasedName ? ` · ${inq.deceasedName}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Multiple Deceased Selector when Payor has linked records */}
+                      {composeMode === 'payor' && selectedPayorObj && selectedPayorObj.deceasedList.length > 0 && (
+                        <div className={styles.inputGroup}>
+                          <span className={styles.inputLabel}>
+                            Associated Deceased Record ({selectedPayorObj.deceasedCount})
+                          </span>
+                          <div className={styles.targetList}>
+                            {selectedPayorObj.deceasedList.length > 1 && (
+                              <div
+                                className={`${styles.targetCard} ${selectedTargetKey === 'combined' ? styles.targetCardActive : ''}`}
+                                onClick={() => handleTargetChange('combined')}
+                              >
+                                <div>
+                                  <div className={styles.targetCardTitle}>
+                                    Combined Reminder — All Unpaid Records
+                                  </div>
+                                  <div className={styles.targetCardMeta}>
+                                    Itemized breakdown across unpaid plots · Total Balance: ₱
+                                    {fmtMoney(selectedPayorObj.totalOutstandingBalance)}
+                                  </div>
+                                </div>
+                                <input
+                                  type="radio"
+                                  checked={selectedTargetKey === 'combined'}
+                                  onChange={() => handleTargetChange('combined')}
+                                />
+                              </div>
+                            )}
+                            {selectedPayorObj.deceasedList.map((d) => (
+                              <div
+                                key={d.deceasedId}
+                                className={`${styles.targetCard} ${selectedTargetKey === d.deceasedId ? styles.targetCardActive : ''}`}
+                                onClick={() => handleTargetChange(d.deceasedId)}
+                              >
+                                <div>
+                                  <div className={styles.targetCardTitle}>
+                                    {d.deceasedName}{' '}
+                                    <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>
+                                      ({d.deceasedRef})
+                                    </span>
+                                  </div>
+                                  <div className={styles.targetCardMeta}>
+                                    {d.graveLocation} · Due: {d.dueDate ? d.dueDateDisplay : '—'} · Balance: ₱
+                                    {fmtMoney(d.outstandingBalance)}
+                                  </div>
+                                </div>
+                                <input
+                                  type="radio"
+                                  checked={selectedTargetKey === d.deceasedId}
+                                  onChange={() => handleTargetChange(d.deceasedId)}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Recipient Name & Contact Inputs */}
+                      <div className={styles.formGrid2}>
+                        <div className={styles.inputGroup}>
+                          <label className={styles.inputLabel} htmlFor="sms-recipient-name">
+                            Recipient Name
+                          </label>
+                          <input
+                            id="sms-recipient-name"
+                            type="text"
+                            className={styles.textInput}
+                            placeholder="e.g. Juan Dela Cruz"
+                            value={recipientName}
+                            onChange={(e) => setRecipientName(e.target.value)}
+                          />
+                        </div>
+
+                        <div className={styles.inputGroup}>
+                          <label className={styles.inputLabel} htmlFor="sms-recipient-phone">
+                            Contact Number <span className={styles.requiredMark}>*</span>
+                          </label>
+                          <input
+                            id="sms-recipient-phone"
+                            type="tel"
+                            className={`${styles.textInput} ${formErrors.recipientPhone ? styles.inputInvalid : ''}`}
+                            placeholder="e.g. 0917 123 4567"
+                            value={recipientPhone}
+                            onChange={(e) => {
+                              setRecipientPhone(e.target.value);
+                              if (formErrors.recipientPhone) {
+                                setFormErrors((prev) => ({ ...prev, recipientPhone: undefined }));
+                              }
+                            }}
+                          />
+                          {formErrors.recipientPhone ? (
+                            <span className={styles.fieldError}>{formErrors.recipientPhone}</span>
+                          ) : (
+                            <span className={styles.fieldHint}>11-digit PH mobile (09XX XXX XXXX).</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 2: MESSAGE INFORMATION */}
+                  <div className={styles.formSectionCard}>
+                    <div className={styles.formSectionHead}>
+                      <div className={styles.sectionStep}>
+                        <span className={styles.stepNum}>2</span>
+                        <h4 className={styles.sectionTitle}>Message Content</h4>
+                      </div>
+                      <span className={styles.fieldHint}>
+                        {segmentInfo.chars} / {segmentInfo.maxChars} chars
+                      </span>
+                    </div>
+
+                    <div className={styles.formSectionBody}>
+                      <div className={styles.inputGroup}>
+                        <label className={styles.inputLabel} htmlFor="sms-template-select">
+                          Message Template
+                        </label>
+                        <select
+                          id="sms-template-select"
+                          className={styles.selectInput}
+                          value={templateKey}
+                          onChange={(e) => handleTemplateChange(e.target.value as TemplateKey)}
+                        >
+                          <option value="PAYMENT_REMINDER">Rental Payment Reminder</option>
+                          <option value="PAYMENT_RECEIVED">Payment Confirmation</option>
+                          <option value="INQUIRY_UPDATE">Inquiry Update</option>
+                          <option value="GENERAL_APPROVED">General Approved Notification</option>
+                          <option value="CUSTOM">Custom Message</option>
+                        </select>
+                      </div>
+
+                      <div className={styles.inputGroup}>
+                        <label className={styles.inputLabel} htmlFor="sms-message-body">
+                          Message Text <span className={styles.requiredMark}>*</span>
+                        </label>
+                        <textarea
+                          id="sms-message-body"
+                          rows={5}
+                          className={`${styles.textareaInput} ${formErrors.messageText ? styles.inputInvalid : ''}`}
+                          placeholder="Write your SMS message here, or select a payor and template above to auto-fill…"
+                          value={messageText}
+                          onChange={(e) => {
+                            setMessageText(e.target.value);
+                            if (formErrors.messageText) {
+                              setFormErrors((prev) => ({ ...prev, messageText: undefined }));
+                            }
+                          }}
+                        />
+                        {formErrors.messageText && (
+                          <span className={styles.fieldError}>{formErrors.messageText}</span>
+                        )}
+                        <div className={styles.counterBar}>
+                          <span>
+                            {segmentInfo.segments <= 1
+                              ? `Single ${segmentInfo.encoding} SMS (${Math.max(0, segmentInfo.maxChars - segmentInfo.chars)} left)`
+                              : `${segmentInfo.segments} ${segmentInfo.encoding} segments (${segmentInfo.encoding === 'UCS-2' ? 67 : 153} chars/seg)`}
+                          </span>
+                          <span>Sender: {creditInfo.senderName || 'EternalRest'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className={styles.inputGroup}>
-                  <div className={styles.inputLabelRow}>
-                    <label className={styles.inputLabel} htmlFor="sms-message-body">
-                      Message Content <span className={styles.requiredMark}>*</span>
-                    </label>
-                    <span className={styles.fieldHint}>
-                      {segmentInfo.chars} / {segmentInfo.maxChars} chars
-                    </span>
-                  </div>
-                  <textarea
-                    id="sms-message-body"
-                    rows={6}
-                    className={`${styles.textareaInput} ${formErrors.messageText ? styles.inputInvalid : ''}`}
-                    placeholder="Write your SMS message here, or select a payor and template above to auto-fill…"
-                    value={messageText}
-                    onChange={(e) => {
-                      setMessageText(e.target.value);
-                      if (formErrors.messageText) {
-                        setFormErrors((prev) => ({ ...prev, messageText: undefined }));
-                      }
-                    }}
-                  />
-                  {formErrors.messageText && (
-                    <span className={styles.fieldError}>{formErrors.messageText}</span>
-                  )}
-                  <div className={styles.counterBar}>
-                    <span>
-                      {segmentInfo.segments <= 1
-                        ? `Single ${segmentInfo.encoding} SMS (${Math.max(0, segmentInfo.maxChars - segmentInfo.chars)} characters remaining)`
-                        : `Multi-part ${segmentInfo.encoding} SMS across ${segmentInfo.segments} segments (${segmentInfo.encoding === 'UCS-2' ? 67 : 153} chars/segment)`}
-                    </span>
-                    <span>Sender ID: {creditInfo.senderName || 'EternalRest'}</span>
+                {/* Right Column: Live Recipient & Message Preview */}
+                <div className={styles.previewSticky}>
+                  <div className={styles.previewCard}>
+                    <div className={styles.formSectionHead}>
+                      <h4 className={styles.sectionTitle}>Live Preview</h4>
+                      <span className={`${styles.badge} ${isPhoneValid ? styles.badgePaid : styles.badgeNeutral}`}>
+                        {isPhoneValid ? 'Valid PH Number' : 'Needs Contact'}
+                      </span>
+                    </div>
+
+                    <div className={styles.previewMetaList}>
+                      <div className={styles.previewMetaRow}>
+                        <span className={styles.previewMetaKey}>Recipient</span>
+                        <span className={styles.previewMetaVal}>{recipientName.trim() || 'Not specified'}</span>
+                      </div>
+                      <div className={styles.previewMetaRow}>
+                        <span className={styles.previewMetaKey}>Contact Number</span>
+                        <span className={`${styles.previewMetaVal} ${styles.phoneMono}`}>
+                          {recipientPhone.trim() ? fmtPhoneDisplay(recipientPhone) : '—'}
+                        </span>
+                      </div>
+                      {composeMode === 'payor' && selectedPayorObj && (
+                        <>
+                          <div className={styles.previewMetaRow}>
+                            <span className={styles.previewMetaKey}>Linked Deceased</span>
+                            <span className={styles.previewMetaVal}>
+                              {selectedTargetKey === 'combined' && selectedPayorObj.deceasedCount > 1
+                                ? `${selectedPayorObj.deceasedCount} linked records (Combined)`
+                                : selectedPayorObj.deceasedList.find((d) => d.deceasedId === selectedTargetKey)
+                                    ?.deceasedName ||
+                                  selectedPayorObj.deceasedList[0]?.deceasedName ||
+                                  '—'}
+                            </span>
+                          </div>
+                          <div className={styles.previewMetaRow}>
+                            <span className={styles.previewMetaKey}>Balance</span>
+                            <span className={styles.previewMetaVal} style={{ color: 'var(--brass-text)' }}>
+                              ₱{fmtMoney(selectedPayorObj.totalOutstandingBalance)}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                      {composeMode === 'inquiry' && selectedInquiryObj && (
+                        <div className={styles.previewMetaRow}>
+                          <span className={styles.previewMetaKey}>Inquiry Ref</span>
+                          <span className={styles.previewMetaVal}>
+                            {selectedInquiryObj.appId} ({selectedInquiryObj.status})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={styles.previewPhoneArea}>
+                      <div className={styles.previewSenderLine}>
+                        <span>From: {creditInfo.senderName || 'EternalRest'}</span>
+                        <span>
+                          {segmentInfo.chars} chars · {segmentInfo.segments} seg
+                        </span>
+                      </div>
+                      <div className={styles.previewBubble}>
+                        {messageText.trim() ? (
+                          messageText
+                        ) : (
+                          <span className={styles.previewEmpty}>
+                            Your message preview will appear here as you compose or select a template.
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* SECTION 3: SENDING OPTIONS */}
-            <div className={styles.formSectionCard}>
-              <div className={styles.formSectionHead}>
-                <div className={styles.sectionStep}>
-                  <span className={styles.stepNum}>3</span>
-                  <h4 className={styles.sectionTitle}>Sending Options</h4>
-                </div>
-              </div>
-              <div className={styles.formSectionBody}>
-                {isSmsDisabled && (
-                  <div className={styles.composeBlockBanner}>
-                    <span>
-                      <strong>SMS Sending Disabled:</strong> Turn ON the Global SMS Service toggle at the top of this page to send manual SMS messages.
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.btnPrimary}
-                      onClick={() => setToggleConfirmTarget(true)}
-                    >
-                      Enable SMS
-                    </button>
-                  </div>
-                )}
-                {!isSmsDisabled && hasInsufficientCredits && (
-                  <div className={styles.composeBlockBannerError}>
-                    <span>
-                      <strong>Insufficient Credits:</strong> This message requires{' '}
-                      {requiredSegments} credit{requiredSegments === 1 ? '' : 's'}, but only{' '}
-                      {creditInfo.creditBalance ?? 0} available. Top up Semaphore credits and refresh.
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => fetchCreditBalance()}
-                      disabled={creditInfo.loading}
-                    >
-                      ↻ Refresh Balance
-                    </button>
-                  </div>
-                )}
-                <div className={styles.sendFooterRow}>
-                  <span className={styles.fieldHint}>
-                    {isSmsDisabled
-                      ? 'Manual SMS sending is blocked while SMS service is OFF.'
+            {/* Sticky Modal Footer */}
+            <div className={styles.composeModalFooter}>
+              <span className={styles.fieldHint}>
+                {isSmsDisabled
+                  ? 'Sending is blocked while Global SMS is OFF.'
+                  : hasInsufficientCredits
+                    ? 'Insufficient Semaphore credits to send this message.'
+                    : 'You will review recipient & final message before dispatch.'}
+              </span>
+              <div className={styles.sendFooterBtns}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={handleResetComposer}
+                  disabled={isSending}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setShowComposeModal(false)}
+                  disabled={isSending}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  disabled={!canSubmitForm}
+                  onClick={handleReviewBeforeSend}
+                >
+                  {isSending
+                    ? 'Sending SMS…'
+                    : isSmsDisabled
+                      ? 'SMS Disabled'
                       : hasInsufficientCredits
-                        ? 'Sending is blocked until sufficient Semaphore credits are available.'
-                        : 'You will review the recipient and final text before dispatch.'}
-                  </span>
-                  <div className={styles.sendFooterBtns}>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={handleResetComposer}
-                      disabled={isSending}
-                    >
-                      Clear Form
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.btnPrimary}
-                      disabled={!canSubmitForm}
-                      onClick={handleReviewBeforeSend}
-                    >
-                      {isSending
-                        ? 'Sending SMS…'
-                        : isSmsDisabled
-                          ? 'SMS Disabled'
-                          : hasInsufficientCredits
-                            ? 'Insufficient Credits'
-                            : 'Review & Send SMS'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column: Live Recipient & Message Preview */}
-          <div className={styles.previewSticky}>
-            <div className={styles.previewCard}>
-              <div className={styles.formSectionHead}>
-                <h4 className={styles.sectionTitle}>Recipient &amp; Message Preview</h4>
-                <span className={`${styles.badge} ${isPhoneValid ? styles.badgePaid : styles.badgeNeutral}`}>
-                  {isPhoneValid ? 'Valid PH Number' : 'Needs Contact'}
-                </span>
-              </div>
-
-              <div className={styles.previewMetaList}>
-                <div className={styles.previewMetaRow}>
-                  <span className={styles.previewMetaKey}>Recipient</span>
-                  <span className={styles.previewMetaVal}>{recipientName.trim() || 'Not specified'}</span>
-                </div>
-                <div className={styles.previewMetaRow}>
-                  <span className={styles.previewMetaKey}>Contact Number</span>
-                  <span className={`${styles.previewMetaVal} ${styles.phoneMono}`}>
-                    {recipientPhone.trim() ? fmtPhoneDisplay(recipientPhone) : '—'}
-                  </span>
-                </div>
-                {composeMode === 'payor' && selectedPayorObj && (
-                  <>
-                    <div className={styles.previewMetaRow}>
-                      <span className={styles.previewMetaKey}>Linked Deceased</span>
-                      <span className={styles.previewMetaVal}>
-                        {selectedTargetKey === 'combined' && selectedPayorObj.deceasedCount > 1
-                          ? `${selectedPayorObj.deceasedCount} linked records (Combined)`
-                          : selectedPayorObj.deceasedList.find((d) => d.deceasedId === selectedTargetKey)
-                            ?.deceasedName ||
-                          selectedPayorObj.deceasedList[0]?.deceasedName ||
-                          '—'}
-                      </span>
-                    </div>
-                    <div className={styles.previewMetaRow}>
-                      <span className={styles.previewMetaKey}>Balance</span>
-                      <span className={styles.previewMetaVal} style={{ color: 'var(--brass-text)' }}>
-                        ₱{fmtMoney(selectedPayorObj.totalOutstandingBalance)}
-                      </span>
-                    </div>
-                  </>
-                )}
-                {composeMode === 'inquiry' && selectedInquiryObj && (
-                  <div className={styles.previewMetaRow}>
-                    <span className={styles.previewMetaKey}>Inquiry Ref</span>
-                    <span className={styles.previewMetaVal}>
-                      {selectedInquiryObj.appId} ({selectedInquiryObj.status})
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className={styles.previewPhoneArea}>
-                <div className={styles.previewSenderLine}>
-                  <span>From: {creditInfo.senderName || 'EternalRest'}</span>
-                  <span>
-                    {segmentInfo.chars} chars · {segmentInfo.segments} seg
-                  </span>
-                </div>
-                <div className={styles.previewBubble}>
-                  {messageText.trim() ? (
-                    messageText
-                  ) : (
-                    <span className={styles.previewEmpty}>
-                      Your message preview will appear here as you compose or select a template.
-                    </span>
-                  )}
-                </div>
+                        ? 'Insufficient Credits'
+                        : 'Review & Send SMS'}
+                </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Floating Quick-Compose Button (always accessible while scrolling) */}
+      {!showComposeModal && !detailPayor && !showConfirmModal && !isSmsDisabled && (
+        <button
+          type="button"
+          className={styles.floatingComposeFab}
+          onClick={() => setShowComposeModal(true)}
+          title="Compose SMS"
+          aria-label="Open Compose SMS floating form"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <line x1="12" y1="8" x2="12" y2="14" />
+            <line x1="9" y1="11" x2="15" y2="11" />
+          </svg>
+          <span>Compose SMS</span>
+        </button>
       )}
 
       {/* =====================================================================
@@ -2486,8 +2244,11 @@ export default function SMSNotificationsPage() {
                     onChange={(e) => setHistorySearch(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        setHistoryPage(1);
-                        fetchHistory();
+                        if (historyPage !== 1) {
+                          setHistoryPage(1);
+                        } else {
+                          fetchHistory(1);
+                        }
                       }
                     }}
                   />
@@ -2550,8 +2311,11 @@ export default function SMSNotificationsPage() {
                 type="button"
                 className={styles.btnSecondary}
                 onClick={() => {
-                  setHistoryPage(1);
-                  fetchHistory();
+                  if (historyPage !== 1) {
+                    setHistoryPage(1);
+                  } else {
+                    fetchHistory(1);
+                  }
                 }}
               >
                 Search
@@ -2566,9 +2330,6 @@ export default function SMSNotificationsPage() {
             <div className={styles.panelHead}>
               <div>
                 <h4>SMS Delivery Logs ({historyTotalCount})</h4>
-                <p className={styles.panelHeadSub}>
-                  All notifications sent through Semaphore and saved to Supabase.
-                </p>
               </div>
             </div>
 
@@ -2661,7 +2422,15 @@ export default function SMSNotificationsPage() {
                                 className={styles.btnDangerGhost}
                                 onClick={async () => {
                                   if (confirm('Delete this SMS log entry?')) {
-                                    await deleteSmsLog(log.id);
+                                    const delRes = await deleteSmsLog(log.id);
+                                    if (!delRes.success) {
+                                      setAlertFeedback({
+                                        type: 'error',
+                                        title: 'Delete Failed',
+                                        message: delRes.error || 'Could not delete SMS log entry.',
+                                      });
+                                      return;
+                                    }
                                     fetchHistory();
                                     fetchStats(true);
                                     fetchPayorTable(true);
@@ -2957,6 +2726,7 @@ export default function SMSNotificationsPage() {
                             <th>Deceased Name</th>
                             <th>Relationship</th>
                             <th>Grave / Lot</th>
+                            <th>Due Date</th>
                             <th>Status</th>
                             <th style={{ textAlign: 'right' }}>Balance</th>
                             <th>Unpaid Years</th>
@@ -2974,6 +2744,19 @@ export default function SMSNotificationsPage() {
                               </td>
                               <td>{d.relationship || 'Relative'}</td>
                               <td>{d.graveLocation}</td>
+                              <td>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <strong style={{ fontSize: '0.8rem' }}>
+                                    {d.dueDate ? d.dueDateDisplay : 'No Due Date'}
+                                  </strong>
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                                    {d.dueStatus}
+                                    {d.daysRemainingLabel && d.dueStatus !== 'Paid' && d.dueStatus !== 'No Due Date'
+                                      ? ` · ${d.daysRemainingLabel}`
+                                      : ''}
+                                  </span>
+                                </div>
+                              </td>
                               <td>{renderPaymentBadge(d.paymentStatus)}</td>
                               <td className={styles.amountCell}>
                                 {d.outstandingBalance === 0 && d.paymentStatus === 'Paid' ? (
@@ -3311,7 +3094,15 @@ export default function SMSNotificationsPage() {
                     try {
                       const res = await syncSmsDeliveryStatus(viewDetailsLog.id);
                       if (res.success && res.status) {
-                        setViewDetailsLog((prev) => (prev ? { ...prev, status: res.status! } : null));
+                        setViewDetailsLog((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                status: res.status!,
+                                errorMessage: (res.record as any)?.errorMessage ?? null,
+                              }
+                            : null
+                        );
                         await Promise.all([fetchHistory(), fetchPayorTable(true), fetchStats(true)]);
                       } else {
                         alert(res.error || 'Could not refresh delivery status.');

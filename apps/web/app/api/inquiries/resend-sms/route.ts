@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { retryInquiryApprovalSms } from '../../../actions/inquiry';
+import { requireAdmin } from '../../../../lib/auth';
 
 /**
  * POST /api/inquiries/resend-sms
@@ -8,6 +9,15 @@ import { retryInquiryApprovalSms } from '../../../actions/inquiry';
  */
 export async function POST(request: Request) {
   try {
+    try {
+      await requireAdmin();
+    } catch (authErr: any) {
+      return NextResponse.json(
+        { success: false, error: authErr?.message || 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
     const { id, recipientOverride } = body || {};
 

@@ -10,7 +10,8 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const inquiryId = searchParams.get('inquiryId');
     const recipient = searchParams.get('recipient');
-    const limit = parseInt(searchParams.get('limit') || '50', 10);
+    const parsedLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
 
     const where: any = {};
     if (inquiryId) {

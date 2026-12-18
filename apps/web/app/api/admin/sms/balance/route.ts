@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '../../../../../lib/auth';
 import { fetchSemaphoreCreditBalance } from '../../../../../lib/semaphore-client';
 import { getSmsRuntimeConfig } from '../../../../../lib/sms-control';
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
  * Never exposes API credentials and never returns simulated or stale balances on failure.
  * Restricted to authenticated administrators.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     await requireAdmin();
   } catch (error: any) {
@@ -24,8 +24,9 @@ export async function GET() {
   }
 
   try {
+    const forceRefresh = request.nextUrl.searchParams.get('refresh') === '1';
     const [balanceRes, config] = await Promise.all([
-      fetchSemaphoreCreditBalance({ forceRefresh: true }),
+      fetchSemaphoreCreditBalance({ forceRefresh }),
       getSmsRuntimeConfig(),
     ]);
 
@@ -82,6 +83,7 @@ export async function GET() {
       senderName: balanceRes.senderName,
       activeSenderNames: balanceRes.activeSenderNames || [],
       senderNameWarning: balanceRes.senderNameWarning || null,
+      rateLimited: Boolean(balanceRes.rateLimited),
       retrievedAt: balanceRes.retrievedAt || new Date().toISOString(),
     });
   } catch (error: any) {
