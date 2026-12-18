@@ -5,17 +5,20 @@ const globalForPrisma = globalThis as unknown as {
   prismaRetryAttached?: boolean;
 };
 
-const TRANSIENT_PRISMA_CODES = new Set(['P1001', 'P1002', 'P1017', 'P2024']);
+// Only retry genuine dropped/reset connections — never multiply P2024 pool timeouts into 90s retry storms
+const TRANSIENT_PRISMA_CODES = new Set(['P1001', 'P1002', 'P1017']);
 
 function isTransientConnectionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: string }).code;
-  if (code && TRANSIENT_PRISMA_CODES.has(code)) return true;
+  if (code === 'P2024') return false;
   const msg = String((err as { message?: string }).message || '');
+  if (msg.includes('ECHECKOUTTIMEOUT') || msg.includes('Timed out fetching a new connection')) {
+    return false;
+  }
+  if (code && TRANSIENT_PRISMA_CODES.has(code)) return true;
   return (
-    msg.includes("Can't reach database server") ||
     msg.includes('Server has closed the connection') ||
-    msg.includes('Timed out fetching a new connection') ||
     msg.includes('Connection reset')
   );
 }
@@ -36,18 +39,20 @@ function buildOptimizedDatasourceUrl(): string | undefined {
       parsed.hostname.includes('pooler.');
     const currentLimit = Number(parsed.searchParams.get('connection_limit') || '0');
     const overrideLimit = Number(process.env.PRISMA_CONNECTION_LIMIT || '0');
-    const desiredLimit = overrideLimit > 0 ? overrideLimit : isPgBouncer ? 5 : currentLimit;
+    // Keep client pool compact (3) for Supabase Free Tier PgBouncer so local dev + Vercel
+    // never exhaust Supabase's ~15-connection server-side pool (ECHECKOUTTIMEOUT).
+    const desiredLimit = overrideLimit > 0 ? overrideLimit : isPgBouncer ? 3 : currentLimit;
 
-    if (desiredLimit > 0 && (currentLimit <= 1 || currentLimit > 8 || overrideLimit > 0)) {
+    if (desiredLimit > 0 && (currentLimit <= 1 || currentLimit > 5 || overrideLimit > 0)) {
       parsed.searchParams.set('connection_limit', String(desiredLimit));
     }
     const currentPoolTimeout = Number(parsed.searchParams.get('pool_timeout') || '0');
-    if (currentPoolTimeout < 30) {
-      parsed.searchParams.set('pool_timeout', '30');
+    if (currentPoolTimeout <= 0 || currentPoolTimeout > 20) {
+      parsed.searchParams.set('pool_timeout', '15');
     }
     const currentConnectTimeout = Number(parsed.searchParams.get('connect_timeout') || '0');
-    if (currentConnectTimeout < 30) {
-      parsed.searchParams.set('connect_timeout', '30');
+    if (currentConnectTimeout <= 0 || currentConnectTimeout > 20) {
+      parsed.searchParams.set('connect_timeout', '15');
     }
     return parsed.toString();
   } catch {
@@ -66,7 +71,7 @@ export const prisma =
 
 if (!globalForPrisma.prismaRetryAttached) {
   prisma.$use(async (params, next) => {
-    const maxRetries = 2;
+    const maxRetries = 1;
     let attempt = 0;
     while (true) {
       try {
@@ -76,8 +81,7 @@ if (!globalForPrisma.prismaRetryAttached) {
           throw err;
         }
         attempt++;
-        const delayMs = attempt === 1 ? 350 : 900;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await new Promise((resolve) => setTimeout(resolve, 400));
       }
     }
   });
