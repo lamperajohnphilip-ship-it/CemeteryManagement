@@ -17,6 +17,10 @@ export interface RouteObstacle {
   position: GravePlotPosition;
 }
 
+export interface WalkingRouteOptions {
+  maxGapGridCells?: number;
+}
+
 export type WalkingRouteError =
   | 'no-roads'
   | 'grave-off-road'
@@ -294,6 +298,7 @@ function findGapPath(
   excludedPlotIds: ReadonlySet<string>,
   mapWidth: number,
   mapHeight: number,
+  maxGapGridCells: number,
 ): MapPoint[] | null {
   const pathObstacles = obstacles.filter(obstacle => !excludedPlotIds.has(obstacle.id));
 
@@ -303,11 +308,11 @@ function findGapPath(
     const maxX = Math.min(mapWidth, Math.max(start.x, destination.x) + padding);
     const maxY = Math.min(mapHeight, Math.max(start.y, destination.y) + padding);
     const area = Math.max(1, (maxX - minX) * (maxY - minY));
-    const step = Math.max(1, Math.ceil(Math.sqrt(area / MAX_GAP_GRID_CELLS)));
+    const step = Math.max(1, Math.ceil(Math.sqrt(area / maxGapGridCells)));
     const columns = Math.floor((maxX - minX) / step) + 1;
     const rows = Math.floor((maxY - minY) / step) + 1;
     const cellCount = columns * rows;
-    if (cellCount > MAX_GAP_GRID_CELLS) continue;
+    if (cellCount > maxGapGridCells) continue;
 
     const isBlocked = new Uint8Array(cellCount);
     for (const obstacle of pathObstacles) {
@@ -523,7 +528,12 @@ export function findWalkingRoute(
   obstacles: RouteObstacle[],
   destinationPlotId: string,
   mapSize: { width: number; height: number },
+  options: WalkingRouteOptions = {},
 ): { route: WalkingRoute; error?: never } | { route?: never; error: WalkingRouteError } {
+  const requestedGridCells = options.maxGapGridCells;
+  const maxGapGridCells = requestedGridCells !== undefined && Number.isFinite(requestedGridCells)
+    ? Math.max(1_000, Math.min(MAX_GAP_GRID_CELLS, Math.floor(requestedGridCells)))
+    : MAX_GAP_GRID_CELLS;
   const segments = createSegments(roads);
   if (!segments.length) return { error: 'no-roads' };
 
@@ -538,6 +548,7 @@ export function findWalkingRoute(
     ]),
     mapSize.width,
     mapSize.height,
+    maxGapGridCells,
   );
   const directRoute: WalkingRoute | null = directPathPoints
     ? {
@@ -568,6 +579,7 @@ export function findWalkingRoute(
         getContainingObstacleIds(start, obstacles),
         mapSize.width,
         mapSize.height,
+        maxGapGridCells,
       );
   if (!startConnectorPoints) {
     return directRoute ? { route: directRoute } : { error: 'no-clear-path' };
@@ -732,6 +744,7 @@ export function findWalkingRoute(
       getDestinationObstacleIds(destination, destinationPlotId, obstacles),
       mapSize.width,
       mapSize.height,
+      maxGapGridCells,
     );
     if (!gapPoints) continue;
     const distance = startConnectorDistance

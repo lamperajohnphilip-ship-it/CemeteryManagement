@@ -4,7 +4,6 @@ import {
   BackHandler,
   Image,
   Platform,
-  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -208,30 +207,35 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.appBg }]}>
-        <StatusBar style={theme === 'light' ? 'light' : 'light'} backgroundColor={colors.navBg} />
-        <View style={[styles.header, { backgroundColor: colors.navBg }]}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Open navigation menu"
-            style={styles.menuButton}
-            onPress={openDrawer}
-          >
-            <Feather name="menu" size={23} color="#FFFFFF" />
-          </TouchableOpacity>
-          <View style={styles.brand}>
-            {systemLogo ? (
-              <Image source={{ uri: systemLogo }} style={styles.logoImage} resizeMode="contain" />
-            ) : (
-              <Feather name="map-pin" size={18} color="#D4AE72" />
-            )}
-            <View>
-              <Text style={styles.brandTitle}>ETERNAL REST</Text>
-              <Text style={styles.brandSubtitle}>{screenTitle}</Text>
+      <SafeAreaView
+        edges={['left', 'right', 'bottom']}
+        style={[styles.container, { backgroundColor: colors.appBg }]}
+      >
+        <SafeAreaView edges={['top']} style={{ backgroundColor: colors.navBg }}>
+          <StatusBar style="light" backgroundColor={colors.navBg} />
+          <View style={[styles.header, { backgroundColor: colors.navBg }]}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation menu"
+              style={styles.menuButton}
+              onPress={openDrawer}
+            >
+              <Feather name="menu" size={23} color="#FFFFFF" />
+            </TouchableOpacity>
+            <View style={styles.brand}>
+              {systemLogo ? (
+                <Image source={{ uri: systemLogo }} style={styles.logoImage} resizeMode="contain" />
+              ) : (
+                <Feather name="map-pin" size={18} color="#D4AE72" />
+              )}
+              <View>
+                <Text style={styles.brandTitle}>ETERNAL REST</Text>
+                <Text style={styles.brandSubtitle}>{screenTitle}</Text>
+              </View>
             </View>
+            <View style={styles.headerSpacer} />
           </View>
-          <View style={styles.headerSpacer} />
-        </View>
+        </SafeAreaView>
 
         {maintenanceMessage ? (
           <View style={styles.maintenanceBanner}>
@@ -258,22 +262,24 @@ export default function App() {
                 },
               ]}
             >
-              <View style={[styles.drawerHeader, { borderBottomColor: colors.goldBorder }]}>
-                <View style={styles.drawerBrand}>
-                  <Feather name="map-pin" size={18} color="#D4AE72" />
-                  <View>
-                    <Text style={styles.drawerTitle}>ETERNAL REST</Text>
-                    <Text style={styles.drawerSubtitle}>Jasaan Cemetery Portal</Text>
+              <SafeAreaView edges={['top']} style={{ backgroundColor: colors.navBg }}>
+                <View style={[styles.drawerHeader, { borderBottomColor: colors.goldBorder }]}>
+                  <View style={styles.drawerBrand}>
+                    <Feather name="map-pin" size={18} color="#D4AE72" />
+                    <View>
+                      <Text style={styles.drawerTitle}>ETERNAL REST</Text>
+                      <Text style={styles.drawerSubtitle}>Jasaan Cemetery Portal</Text>
+                    </View>
                   </View>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Close navigation menu"
+                    onPress={closeDrawer}
+                  >
+                    <Feather name="x" size={22} color="#FFFFFF" />
+                  </TouchableOpacity>
                 </View>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  accessibilityLabel="Close navigation menu"
-                  onPress={closeDrawer}
-                >
-                  <Feather name="x" size={22} color="#FFFFFF" />
-                </TouchableOpacity>
-              </View>
+              </SafeAreaView>
               <Text style={styles.menuLabel}>MENU</Text>
               <View style={styles.drawerItems}>
                 {NAV_ITEMS.map((item) => {
@@ -341,7 +347,6 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight : 0,
   },
   header: {
     minHeight: 64,
@@ -409,7 +414,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: 300,
     zIndex: 150,
-    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight : 20,
   },
   drawerHeader: {
     minHeight: 94,
