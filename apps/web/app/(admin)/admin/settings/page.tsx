@@ -6,6 +6,29 @@ import styles from './page.module.css';
 import { EmbeddedThemeCustomizer } from '../../../../components/ThemeCustomizer';
 import { useTheme } from '../../../../components/ThemeProvider';
 import {
+  AlertTriangleIcon,
+  BarChartIcon,
+  BrandCrestIcon,
+  CameraIcon,
+  CheckCircleIcon,
+  CoinStackIcon,
+  DatabaseBackupIcon,
+  DeceasedIcon,
+  DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FolderIcon,
+  InfoCircleIcon,
+  InquiriesIcon,
+  LandmarkIcon,
+  LockIcon,
+  PaletteIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SignOutIcon,
+  SmsIcon,
+} from '../../../../components/AdminIcons';
+import {
   getSettingsData,
   getCemeteryOperationalDiagnostics,
   standardizeAnnualRentalRate,
@@ -14,10 +37,14 @@ import {
   exportOverdueAccountsCsv,
   updateAdminProfile,
   updateAdminPassword,
+  requestAdminGmailVerification,
+  confirmAdminGmailVerification,
+  requestOldRecoveryGmailOtp,
+  verifyOldRecoveryGmailOtp,
+  requestNewRecoveryGmailOtp,
+  confirmNewRecoveryGmailOtp,
   updateSessionTimeout,
   logoutAllDevices,
-  createAdminAccount,
-  deleteAdminAccount,
   updateSystemSettings,
   resetSystemSettingsToDefaults,
   updateNotificationSettings,
@@ -35,7 +62,6 @@ import {
 
 type TabKey =
   | 'account'
-  | 'team'
   | 'operations'
   | 'office_portal'
   | 'communications'
@@ -46,18 +72,6 @@ interface Toast {
   id: number;
   message: string;
   type: 'success' | 'error' | 'info';
-}
-
-interface AdminAccountRow {
-  id: string;
-  email: string;
-  name: string | null;
-  username: string | null;
-  contactNumber: string | null;
-  role: string;
-  department: string | null;
-  sessionTimeout: number;
-  createdAt: string | Date;
 }
 
 interface SystemStats {
@@ -177,7 +191,6 @@ export default function AdminSettingsPage() {
   const [loadingDiag, setLoadingDiag] = useState(false);
 
   // ── 1. Account & Security State ─────────────────────────
-  const [adminId, setAdminId] = useState('');
   const [fullName, setFullName] = useState('Super Admin');
   const [username, setUsername] = useState('superadmin');
   const [email, setEmail] = useState('admin@jasaan.gov.ph');
@@ -195,19 +208,34 @@ export default function AdminSettingsPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [sessionTimeout, setSessionTimeout] = useState(60);
 
-  // ── 2. Admin Team State ─────────────────────────────────
-  const [adminAccounts, setAdminAccounts] = useState<AdminAccountRow[]>([]);
-  const [addAdminModalOpen, setAddAdminModalOpen] = useState(false);
-  const [deleteAdminTarget, setDeleteAdminTarget] = useState<AdminAccountRow | null>(null);
-  const [newAdminName, setNewAdminName] = useState('');
-  const [newAdminEmail, setNewAdminEmail] = useState('');
-  const [newAdminUsername, setNewAdminUsername] = useState('');
-  const [newAdminRole, setNewAdminRole] = useState('Staff Administrator');
-  const [newAdminDept, setNewAdminDept] = useState('MEEDO - Municipal Economic Enterprises Development Office');
-  const [newAdminPhone, setNewAdminPhone] = useState('');
-  const [newAdminPassword, setNewAdminPassword] = useState('');
+  // Verified Gmail & Forgot Password Recovery state
+  const [adminEmailVerified, setAdminEmailVerified] = useState(false);
+  const [adminEmailVerifiedAt, setAdminEmailVerifiedAt] = useState<string | null>(null);
+  const [gmailDraft, setGmailDraft] = useState('');
+  const [gmailCurrentPassword, setGmailCurrentPassword] = useState('');
+  const [showGmailPassword, setShowGmailPassword] = useState(false);
+  const [gmailOtpSent, setGmailOtpSent] = useState(false);
+  const [gmailOtpTarget, setGmailOtpTarget] = useState('');
+  const [gmailOtpCode, setGmailOtpCode] = useState('');
+  const [gmailSendingOtp, setGmailSendingOtp] = useState(false);
+  const [gmailVerifyingOtp, setGmailVerifyingOtp] = useState(false);
+  const [gmailCooldown, setGmailCooldown] = useState(0);
+  const [gmailApiConnected, setGmailApiConnected] = useState(false);
 
-  // ── 3. Cemetery Operations & Fees State ─────────────────
+  // 2-Phase Change Verified Recovery Email State (Current Password -> Old Gmail OTP -> New Gmail OTP)
+  const [changeRecoveryOpen, setChangeRecoveryOpen] = useState(false);
+  const [changePhase, setChangePhase] = useState<'verify_old' | 'verify_new'>('verify_old');
+  const [changeCurrentPassword, setChangeCurrentPassword] = useState('');
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [changeOldOtpSent, setChangeOldOtpSent] = useState(false);
+  const [changeOldOtpCode, setChangeOldOtpCode] = useState('');
+  const [changeNewEmail, setChangeNewEmail] = useState('');
+  const [changeNewOtpSent, setChangeNewOtpSent] = useState(false);
+  const [changeNewOtpCode, setChangeNewOtpCode] = useState('');
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeCooldown, setChangeCooldown] = useState(0);
+
+  // ── 2. Cemetery Operations & Fees State ─────────────────
   const [standardRateInput, setStandardRateInput] = useState(500);
   const [rateScope, setRateScope] = useState<'missing_only' | 'all_active'>('missing_only');
   const [confirmRateModalOpen, setConfirmRateModalOpen] = useState(false);
@@ -326,10 +354,10 @@ export default function AdminSettingsPage() {
         const a = res.admin;
 
         if (a) {
-          setAdminId(a.id || '');
           setFullName(a.name || 'Super Admin');
           setUsername(a.username || 'superadmin');
           setEmail(a.email || currentAdminEmail);
+          setGmailDraft(a.email || currentAdminEmail);
           setContactNumber(a.contactNumber || '+63 88 888 0000');
           setRole(a.role || 'Super Administrator');
           setDepartment(a.department || 'MEEDO - Municipal Economic Enterprises Development Office');
@@ -342,7 +370,25 @@ export default function AdminSettingsPage() {
           );
         }
 
-        if (Array.isArray(res.adminAccounts)) setAdminAccounts(res.adminAccounts);
+        if (res.adminEmailVerification) {
+          setAdminEmailVerified(Boolean(res.adminEmailVerification.verified));
+          setAdminEmailVerifiedAt(res.adminEmailVerification.verifiedAt || null);
+          if (res.adminEmailVerification.oldEmailChangeAuthorized) {
+            setChangePhase('verify_new');
+          }
+          if (res.adminEmailVerification.pendingEmail && !res.adminEmailVerification.verified) {
+            setGmailDraft(res.adminEmailVerification.pendingEmail);
+            setGmailOtpSent(true);
+            setGmailOtpTarget(res.adminEmailVerification.pendingEmail);
+            if (res.adminEmailVerification.pendingCooldownSeconds > 0) {
+              setGmailCooldown(res.adminEmailVerification.pendingCooldownSeconds);
+            }
+          }
+        }
+        if (res.gmailApi) {
+          setGmailApiConnected(Boolean(res.gmailApi.connected));
+        }
+
         if (res.stats) setStats(res.stats);
 
         setSystemName(s.systemName || 'Eternal Rest - Cemetery Management System');
@@ -424,10 +470,11 @@ export default function AdminSettingsPage() {
 
   const passwordChecks = useMemo(
     () => ({
-      length: newPassword.length >= 8,
+      length: newPassword.length >= 12,
       upper: /[A-Z]/.test(newPassword),
       lower: /[a-z]/.test(newPassword),
       number: /[0-9]/.test(newPassword),
+      special: /[^A-Za-z0-9]/.test(newPassword),
       matches: Boolean(newPassword) && newPassword === confirmPassword,
     }),
     [newPassword, confirmPassword]
@@ -436,12 +483,12 @@ export default function AdminSettingsPage() {
   const passwordStrength = useMemo(() => {
     if (!newPassword) return { score: 0, label: 'None', color: 'var(--text-tertiary)' };
     let score = 0;
-    if (newPassword.length >= 8) score += 1;
-    if (/[A-Z]/.test(newPassword)) score += 1;
-    if (/[a-z]/.test(newPassword) && /[0-9]/.test(newPassword)) score += 1;
-    if (/[^A-Za-z0-9]/.test(newPassword) || newPassword.length >= 12) score += 1;
+    if (newPassword.length >= 12) score += 1;
+    if (/[A-Z]/.test(newPassword) && /[a-z]/.test(newPassword)) score += 1;
+    if (/[0-9]/.test(newPassword)) score += 1;
+    if (/[^A-Za-z0-9]/.test(newPassword)) score += 1;
 
-    if (score === 1) return { score: 1, label: 'Weak', color: 'var(--status-err-text)' };
+    if (score <= 1) return { score: 1, label: 'Weak', color: 'var(--status-err-text)' };
     if (score === 2) return { score: 2, label: 'Fair', color: 'var(--brass-text)' };
     if (score === 3) return { score: 3, label: 'Good', color: 'var(--primary-text)' };
     return { score: 4, label: 'Strong', color: 'var(--status-ok-text)' };
@@ -463,10 +510,6 @@ export default function AdminSettingsPage() {
         if (contactNumber.trim()) {
           setSysContactNumber(contactNumber.trim());
         }
-        localStorage.setItem(
-          'adminProfile',
-          JSON.stringify({ emailAddress: email, name: fullName, username, contactNumber, department, role, avatar })
-        );
         window.dispatchEvent(
           new CustomEvent('eternalrest:profile-updated', {
             detail: { name: fullName, role, avatar },
@@ -562,6 +605,249 @@ export default function AdminSettingsPage() {
     }
   };
 
+  useEffect(() => {
+    if (gmailCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setGmailCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [gmailCooldown]);
+
+  const normalizedCurrentEmail = email.trim().toLowerCase();
+  const normalizedGmailDraft = gmailDraft.trim().toLowerCase();
+  const isChangingGmail = Boolean(normalizedGmailDraft) && normalizedGmailDraft !== normalizedCurrentEmail;
+
+  useEffect(() => {
+    if (changeCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setChangeCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [changeCooldown]);
+
+  const resetChangeRecoveryWizard = () => {
+    setChangeRecoveryOpen(false);
+    setChangeCurrentPassword('');
+    setShowChangePassword(false);
+    setChangeOldOtpSent(false);
+    setChangeOldOtpCode('');
+    setChangeNewEmail('');
+    setChangeNewOtpSent(false);
+    setChangeNewOtpCode('');
+    setChangeCooldown(0);
+  };
+
+  const handleSendOldRecoveryOtp = async () => {
+    if (!changeCurrentPassword) {
+      showToast('Enter your current password to verify your identity.', 'error');
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      const res = await requestOldRecoveryGmailOtp(changeCurrentPassword);
+      if (res.success) {
+        setChangeOldOtpSent(true);
+        setChangeOldOtpCode('');
+        setChangeCooldown(res.retryAfterSeconds || 60);
+        showToast(res.message || 'Verification code sent to your current recovery Gmail.', 'success');
+        fetchAuditLogs();
+      } else if (res.alreadySent) {
+        setChangeOldOtpSent(true);
+        if (res.retryAfterSeconds) setChangeCooldown(res.retryAfterSeconds);
+        showToast(res.error || 'A code was already sent to your current recovery Gmail.', 'info');
+      } else {
+        showToast(res.error || 'Could not send code to current recovery Gmail.', 'error');
+      }
+    } catch {
+      showToast('Network error while sending verification code.', 'error');
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const handleVerifyOldRecoveryOtp = async () => {
+    const cleanCode = changeOldOtpCode.trim().replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      showToast('Enter the 6-digit verification code sent to your current Gmail.', 'error');
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      const res = await verifyOldRecoveryGmailOtp(cleanCode);
+      if (res.success) {
+        setChangePhase('verify_new');
+        setChangeOldOtpSent(false);
+        setChangeOldOtpCode('');
+        setChangeCurrentPassword('');
+        setChangeCooldown(0);
+        showToast(res.message || 'Current Gmail verified! Now enter your new recovery Gmail.', 'success');
+        fetchAuditLogs();
+      } else {
+        showToast(res.error || 'Incorrect verification code.', 'error');
+      }
+    } catch {
+      showToast('Network error while verifying current Gmail.', 'error');
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const handleSendNewRecoveryOtp = async () => {
+    const cleanNew = changeNewEmail.trim().toLowerCase();
+    if (!cleanNew || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanNew)) {
+      showToast('Enter a valid new Gmail address.', 'error');
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      const res = await requestNewRecoveryGmailOtp(cleanNew);
+      if (res.success) {
+        setChangeNewOtpSent(true);
+        setChangeNewOtpCode('');
+        setChangeCooldown(res.retryAfterSeconds || 60);
+        showToast(res.message || `Verification code sent to ${cleanNew}.`, 'success');
+        fetchAuditLogs();
+      } else if (res.alreadySent) {
+        setChangeNewOtpSent(true);
+        if (res.retryAfterSeconds) setChangeCooldown(res.retryAfterSeconds);
+        showToast(res.error || 'Code already sent to your new Gmail.', 'info');
+      } else {
+        if (res.phase1Expired) setChangePhase('verify_old');
+        showToast(res.error || 'Could not send code to new Gmail.', 'error');
+      }
+    } catch {
+      showToast('Network error while sending code to new Gmail.', 'error');
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const handleConfirmNewRecoveryOtp = async () => {
+    const cleanNew = changeNewEmail.trim().toLowerCase();
+    const cleanCode = changeNewOtpCode.trim().replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      showToast('Enter the 6-digit verification code sent to your new Gmail.', 'error');
+      return;
+    }
+    setChangeBusy(true);
+    try {
+      const res = await confirmNewRecoveryGmailOtp(cleanNew, cleanCode);
+      if (res.success && res.email) {
+        const updated = res.email;
+        setEmail(updated);
+        setGmailDraft(updated);
+        setAdminEmailVerified(true);
+        setAdminEmailVerifiedAt(res.verifiedAt || new Date().toISOString());
+        setChangePhase('verify_old');
+        resetChangeRecoveryWizard();
+        window.dispatchEvent(
+          new CustomEvent('eternalrest:profile-updated', {
+            detail: { email: updated },
+          })
+        );
+        showToast(res.message || `Recovery Gmail updated to ${updated}!`, 'success');
+        fetchAuditLogs();
+      } else {
+        if (res.phase1Expired) setChangePhase('verify_old');
+        showToast(res.error || 'Could not verify new Gmail code.', 'error');
+      }
+    } catch {
+      showToast('Network error while updating recovery Gmail.', 'error');
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
+  const handleSendAdminGmailOtp = async () => {
+    if (!normalizedGmailDraft || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedGmailDraft)) {
+      showToast('Please enter a valid Gmail address.', 'error');
+      return;
+    }
+    if (isChangingGmail && !gmailCurrentPassword) {
+      showToast('Enter your current password to change your administrator Gmail.', 'error');
+      return;
+    }
+    setGmailSendingOtp(true);
+    try {
+      const res = await requestAdminGmailVerification(
+        normalizedGmailDraft,
+        isChangingGmail ? gmailCurrentPassword : undefined
+      );
+      if (res.success) {
+        setGmailOtpSent(true);
+        setGmailOtpTarget(res.targetEmail || normalizedGmailDraft);
+        setGmailOtpCode('');
+        setGmailCooldown(60);
+        showToast(res.message || 'Verification code sent to your Gmail inbox.', 'success');
+        fetchAuditLogs();
+      } else if (res.alreadySent) {
+        setGmailOtpSent(true);
+        setGmailOtpTarget(res.targetEmail || normalizedGmailDraft);
+        if (typeof res.retryAfterSeconds === 'number' && res.retryAfterSeconds > 0) {
+          setGmailCooldown(res.retryAfterSeconds);
+        }
+        showToast(
+          res.error || 'A verification code was already sent. Please enter the 6-digit code below.',
+          'info'
+        );
+      } else {
+        showToast(res.error || 'Could not send verification code.', 'error');
+      }
+    } catch {
+      showToast('Network error while sending verification code.', 'error');
+    } finally {
+      setGmailSendingOtp(false);
+    }
+  };
+
+  const handleConfirmAdminGmailOtp = async () => {
+    const cleanTarget = (gmailOtpTarget || normalizedGmailDraft).trim().toLowerCase();
+    const cleanCode = gmailOtpCode.trim().replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      showToast('Please enter the 6-digit verification code sent to your Gmail.', 'error');
+      return;
+    }
+    const changingTarget = cleanTarget !== normalizedCurrentEmail;
+    if (changingTarget && !gmailCurrentPassword) {
+      showToast('Enter your current password to confirm the Gmail change.', 'error');
+      return;
+    }
+    setGmailVerifyingOtp(true);
+    try {
+      const res = await confirmAdminGmailVerification(
+        cleanTarget,
+        cleanCode,
+        changingTarget ? gmailCurrentPassword : undefined
+      );
+      if (res.success) {
+        const verifiedEmail = res.email || cleanTarget;
+        setEmail(verifiedEmail);
+        setGmailDraft(verifiedEmail);
+        setAdminEmailVerified(true);
+        setAdminEmailVerifiedAt(res.verifiedAt || new Date().toISOString());
+        setGmailOtpSent(false);
+        setGmailOtpTarget('');
+        setGmailOtpCode('');
+        setGmailCurrentPassword('');
+        setShowGmailPassword(false);
+        setGmailCooldown(0);
+        window.dispatchEvent(
+          new CustomEvent('eternalrest:profile-updated', {
+            detail: { email: verifiedEmail },
+          })
+        );
+        showToast(res.message || 'Administrator Gmail verified and connected to Forgot Password!', 'success');
+        fetchAuditLogs();
+      } else {
+        showToast(res.error || 'Verification failed. Please check the 6-digit code.', 'error');
+      }
+    } catch {
+      showToast('Error confirming Gmail verification code.', 'error');
+    } finally {
+      setGmailVerifyingOtp(false);
+    }
+  };
+
   const handleSavePassword = async () => {
     if (!currentPassword || !newPassword || !confirmPassword) {
       showToast('Please fill in all password fields.', 'error');
@@ -571,8 +857,14 @@ export default function AdminSettingsPage() {
       showToast('New passwords do not match.', 'error');
       return;
     }
-    if (!passwordChecks.length || !passwordChecks.upper || !passwordChecks.lower || !passwordChecks.number) {
-      showToast('Password does not meet all security requirements.', 'error');
+    if (
+      !passwordChecks.length ||
+      !passwordChecks.upper ||
+      !passwordChecks.lower ||
+      !passwordChecks.number ||
+      !passwordChecks.special
+    ) {
+      showToast('Password does not meet all security requirements (12+ chars, upper, lower, number, special character).', 'error');
       return;
     }
     setSaving(true);
@@ -616,69 +908,18 @@ export default function AdminSettingsPage() {
     try {
       const res = await logoutAllDevices(email);
       if (res.success) {
-        showToast('All active sessions have been terminated.', 'success');
+        showToast('Session terminated. Redirecting to login…', 'success');
         setLogoutAllModalOpen(false);
-        fetchAuditLogs();
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('adminProfile');
+          sessionStorage.removeItem('eternalrest_admin_tab_session');
+          window.location.href = '/admin-log';
+        }
       } else {
         showToast(res.error || 'Failed to terminate sessions.', 'error');
       }
     } catch {
       showToast('Error terminating sessions.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCreateAdmin = async () => {
-    setSaving(true);
-    try {
-      const res = await createAdminAccount({
-        name: newAdminName,
-        email: newAdminEmail,
-        username: newAdminUsername,
-        password: newAdminPassword,
-        role: newAdminRole,
-        department: newAdminDept,
-        contactNumber: newAdminPhone,
-      });
-      if (res.success && res.admin) {
-        setAdminAccounts((prev) => [...prev, res.admin!]);
-        setStats((prev) => ({ ...prev, adminCount: prev.adminCount + 1 }));
-        setAddAdminModalOpen(false);
-        setNewAdminName('');
-        setNewAdminEmail('');
-        setNewAdminUsername('');
-        setNewAdminPhone('');
-        setNewAdminPassword('');
-        setNewAdminRole('Staff Administrator');
-        showToast(`Administrator account created for ${res.admin.name}.`, 'success');
-        fetchAuditLogs();
-      } else {
-        showToast(res.error || 'Failed to create administrator account.', 'error');
-      }
-    } catch {
-      showToast('Error creating administrator account.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleConfirmDeleteAdmin = async () => {
-    if (!deleteAdminTarget) return;
-    setSaving(true);
-    try {
-      const res = await deleteAdminAccount(deleteAdminTarget.id);
-      if (res.success) {
-        setAdminAccounts((prev) => prev.filter((a) => a.id !== deleteAdminTarget.id));
-        setStats((prev) => ({ ...prev, adminCount: Math.max(1, prev.adminCount - 1) }));
-        showToast(`Removed administrator: ${deleteAdminTarget.name || deleteAdminTarget.email}.`, 'success');
-        setDeleteAdminTarget(null);
-        fetchAuditLogs();
-      } else {
-        showToast(res.error || 'Failed to remove administrator.', 'error');
-      }
-    } catch {
-      showToast('Error removing administrator.', 'error');
     } finally {
       setSaving(false);
     }
@@ -941,14 +1182,13 @@ export default function AdminSettingsPage() {
     }
   };
 
-  const navItems: { key: TabKey; label: string; icon: string; badge?: number }[] = [
-    { key: 'account', label: 'Account & Security', icon: '🔒' },
-    { key: 'team', label: 'Admin Team & Roles', icon: '👥', badge: stats.adminCount },
-    { key: 'operations', label: 'Fees & Data Check', icon: '📊', badge: totalDataIssues > 0 ? totalDataIssues : undefined },
-    { key: 'office_portal', label: 'Office & Public Portal', icon: '🏛️' },
-    { key: 'communications', label: 'SMS, Email & Alerts', icon: '💬' },
-    { key: 'appearance', label: 'Appearance', icon: '🎨' },
-    { key: 'reports_audit', label: 'Exports, Backup & Audit', icon: '📁', badge: auditCount > 0 ? auditCount : undefined },
+  const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { key: 'account', label: 'Account & Security', icon: <LockIcon size={17} /> },
+    { key: 'operations', label: 'Fees & Data Check', icon: <BarChartIcon size={17} />, badge: totalDataIssues > 0 ? totalDataIssues : undefined },
+    { key: 'office_portal', label: 'Office & Public Portal', icon: <LandmarkIcon size={17} /> },
+    { key: 'communications', label: 'SMS, Email & Alerts', icon: <SmsIcon size={17} /> },
+    { key: 'appearance', label: 'Appearance', icon: <PaletteIcon size={17} /> },
+    { key: 'reports_audit', label: 'Exports, Backup & Audit', icon: <FolderIcon size={17} />, badge: auditCount > 0 ? auditCount : undefined },
   ];
 
   if (loading) {
@@ -970,7 +1210,15 @@ export default function AdminSettingsPage() {
             className={`${styles.toast} ${t.type === 'success' ? styles.toastSuccess : t.type === 'error' ? styles.toastError : styles.toastInfo
               }`}
           >
-            <span className={styles.toastIcon}>{t.type === 'success' ? '✓' : t.type === 'error' ? '⚠' : 'ℹ'}</span>
+            <span className={styles.toastIcon}>
+              {t.type === 'success' ? (
+                <CheckCircleIcon size={16} />
+              ) : t.type === 'error' ? (
+                <AlertTriangleIcon size={16} />
+              ) : (
+                <InfoCircleIcon size={16} />
+              )}
+            </span>
             <span className={styles.toastMessage}>{t.message}</span>
             <button type="button" className={styles.toastClose} onClick={() => removeToast(t.id)}>
               ✕
@@ -983,12 +1231,12 @@ export default function AdminSettingsPage() {
       <div className={styles.pageHeader}>
         <div className={styles.headerTitleGroup}>
           <h3>Settings</h3>
-          <p>Manage administrator access, cemetery fee standards, data quality checks, public portal controls, messaging gateways, and official exports.</p>
         </div>
         <div className={styles.headerBadges}>
           {maintenanceMode && (
             <span className={styles.maintenanceAlertBadge}>
-              <span>⚠️</span> Maintenance Mode Active
+              <AlertTriangleIcon size={14} />
+              <span>Maintenance Mode Active</span>
             </span>
           )}
           <span className={styles.systemBadge}>
@@ -996,63 +1244,6 @@ export default function AdminSettingsPage() {
             <span>Database Online</span>
           </span>
         </div>
-      </div>
-
-      {/* Actionable 4-Card Live Overview Strip */}
-      <div className={styles.healthStrip}>
-        <button type="button" className={styles.healthCard} onClick={() => setActiveTab('operations')}>
-          <div className={styles.healthCardTop}>
-            <span className={styles.healthLabel}>Collections &amp; Balances</span>
-            <span className={styles.healthIcon}>💰</span>
-          </div>
-          <div className={styles.healthValue}>{formatPhp(diag.totalBalance)}</div>
-          <div className={styles.healthMeta}>
-            Unpaid/Partial: {diag.unpaidCount + diag.partialCount} · Collected: {formatPhp(diag.totalCollected)}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`${styles.healthCard} ${totalDataIssues > 0 ? styles.healthCardWarn : ''}`}
-          onClick={() => setActiveTab('operations')}
-        >
-          <div className={styles.healthCardTop}>
-            <span className={styles.healthLabel}>Data Quality Check</span>
-            <span className={styles.healthIcon}>🩺</span>
-          </div>
-          <div className={styles.healthValue}>
-            {totalDataIssues === 0 ? 'All Clean' : `${totalDataIssues} Item${totalDataIssues === 1 ? '' : 's'}`}
-          </div>
-          <div className={styles.healthMeta}>
-            {diag.missingContactCount} missing phone · {diag.missingLocationCount} missing lot
-          </div>
-        </button>
-
-        <button
-          type="button"
-          className={`${styles.healthCard} ${maintenanceMode ? styles.healthCardErr : ''}`}
-          onClick={() => setActiveTab('office_portal')}
-        >
-          <div className={styles.healthCardTop}>
-            <span className={styles.healthLabel}>Public Portal</span>
-            <span className={styles.healthIcon}>🏛️</span>
-          </div>
-          <div className={styles.healthValue}>{maintenanceMode ? 'Maintenance' : 'Live & Open'}</div>
-          <div className={styles.healthMeta}>
-            {stats.pendingInquiriesCount} pending citizen {stats.pendingInquiriesCount === 1 ? 'inquiry' : 'inquiries'}
-          </div>
-        </button>
-
-        <button type="button" className={styles.healthCard} onClick={() => setActiveTab('reports_audit')}>
-          <div className={styles.healthCardTop}>
-            <span className={styles.healthLabel}>Reports &amp; Backups</span>
-            <span className={styles.healthIcon}>📁</span>
-          </div>
-          <div className={styles.healthValue}>{stats.deceasedCount.toLocaleString()} Active</div>
-          <div className={styles.healthMeta}>
-            {lastBackupAt ? `Last backup: ${lastBackupAt.split(',')[0]}` : 'No manual backup yet'}
-          </div>
-        </button>
       </div>
 
       {/* Main 2-Column Settings Layout */}
@@ -1084,7 +1275,6 @@ export default function AdminSettingsPage() {
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>Account &amp; Security</h4>
-                  <p>Update your administrator profile, change your password, and manage session security.</p>
                 </div>
                 <span className={styles.statusPill + ' ' + styles.statusSuccess}>{role}</span>
               </div>
@@ -1105,7 +1295,8 @@ export default function AdminSettingsPage() {
                     </div>
                     <div className={styles.avatarButtons}>
                       <label className={styles.btnOutline + ' ' + styles.btnSmall} style={{ cursor: 'pointer' }}>
-                        <span>📷 Upload Photo</span>
+                        <CameraIcon size={14} />
+                        <span>Upload Photo</span>
                         <input type="file" accept="image/*" onChange={handleAvatarUpload} style={{ display: 'none' }} />
                       </label>
                       {avatar && (
@@ -1151,6 +1342,458 @@ export default function AdminSettingsPage() {
                   </button>
                 </div>
 
+                {/* Admin Account Security / Recovery Email */}
+                <div className={styles.subSectionCard}>
+                  <div className={styles.gmailSectionHeader}>
+                    <div>
+                      <h5 className={styles.gmailHeaderTitle}>
+                        <InquiriesIcon size={16} />
+                        <span>Admin Account Security / Recovery Email</span>
+                      </h5>
+                      <p className={styles.gmailHeaderSub}>
+                        Official recovery Gmail used exclusively for Admin Forgot Password verification. Only a verified Gmail saved here can recover the admin account.
+                      </p>
+                    </div>
+                    {adminEmailVerified ? (
+                      <span className={`${styles.statusPill} ${styles.statusSuccess}`}>
+                        <CheckCircleIcon size={13} />
+                        <span>Verified</span>
+                      </span>
+                    ) : (
+                      <span className={`${styles.statusPill} ${styles.statusWarning}`}>
+                        <AlertTriangleIcon size={13} />
+                        <span>Not Verified</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Summary Status Card */}
+                  <div className={styles.recoverySummaryGrid}>
+                    <div className={styles.recoverySummaryItem}>
+                      <span className={styles.recoverySummaryLabel}>Registered Recovery Gmail</span>
+                      <span className={styles.recoverySummaryValue}>{email || 'Not configured'}</span>
+                    </div>
+                    <div className={styles.recoverySummaryItem}>
+                      <span className={styles.recoverySummaryLabel}>Verification Status</span>
+                      <span className={styles.recoverySummaryValue}>
+                        {adminEmailVerified ? 'Verified (Active for Forgot Password)' : 'Unverified (Forgot Password Disabled)'}
+                      </span>
+                    </div>
+                    <div className={styles.recoverySummaryItem}>
+                      <span className={styles.recoverySummaryLabel}>Last Verification Date</span>
+                      <span className={styles.recoverySummaryValue}>
+                        {adminEmailVerified && adminEmailVerifiedAt
+                          ? new Date(adminEmailVerifiedAt).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                              timeZone: 'Asia/Manila',
+                            })
+                          : 'Not yet verified'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {adminEmailVerified ? (
+                    <>
+                      {!changeRecoveryOpen ? (
+                        <div className={styles.gmailActionsRow}>
+                          <button
+                            type="button"
+                            className={styles.btnOutline}
+                            onClick={() => setChangeRecoveryOpen(true)}
+                          >
+                            Change Recovery Email
+                          </button>
+                        </div>
+                      ) : (
+                        <div className={styles.recoveryChangePanel}>
+                          <div className={styles.recoveryPhaseBar}>
+                            <span
+                              className={`${styles.recoveryPhaseBadge} ${
+                                changePhase === 'verify_old'
+                                  ? styles.recoveryPhaseActive
+                                  : styles.recoveryPhaseDone
+                              }`}
+                            >
+                              {changePhase === 'verify_old' ? '1.' : '✓'} Verify Current Recovery Gmail
+                            </span>
+                            <span
+                              className={`${styles.recoveryPhaseBadge} ${
+                                changePhase === 'verify_new' ? styles.recoveryPhaseActive : ''
+                              }`}
+                            >
+                              2. Verify &amp; Save New Gmail
+                            </span>
+                          </div>
+
+                          {changePhase === 'verify_old' ? (
+                            <>
+                              <div className={styles.formGroup} style={{ marginBottom: 4 }}>
+                                <label className={styles.formLabel} htmlFor="change-recovery-current-pw">
+                                  Current Administrator Password
+                                </label>
+                                <div className={styles.passwordInputWrapper}>
+                                  <input
+                                    id="change-recovery-current-pw"
+                                    type={showChangePassword ? 'text' : 'password'}
+                                    className={styles.formInput}
+                                    value={changeCurrentPassword}
+                                    onChange={(e) => setChangeCurrentPassword(e.target.value)}
+                                    placeholder="Enter current password"
+                                    autoComplete="current-password"
+                                  />
+                                  <button
+                                    type="button"
+                                    className={styles.passwordToggleBtn}
+                                    onClick={() => setShowChangePassword((v) => !v)}
+                                    aria-label={showChangePassword ? 'Hide password' : 'Show password'}
+                                  >
+                                    {showChangePassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                                  </button>
+                                </div>
+                                <span className={styles.formHint}>
+                                  Step 1 sends a 6-digit code to your current recovery Gmail ({email}). You can enter a new Gmail only after verifying the current one.
+                                </span>
+                              </div>
+
+                              <div className={styles.gmailActionsRow}>
+                                <button
+                                  type="button"
+                                  className={styles.btnOutline}
+                                  onClick={resetChangeRecoveryWizard}
+                                  disabled={changeBusy}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.btnGold}
+                                  onClick={handleSendOldRecoveryOtp}
+                                  disabled={changeBusy || changeCooldown > 0 || !changeCurrentPassword}
+                                >
+                                  {changeBusy && <span className={styles.spinner}></span>}
+                                  {changeCooldown > 0
+                                    ? `Resend Code (${changeCooldown}s)`
+                                    : 'Send Code to Current Gmail'}
+                                </button>
+                              </div>
+
+                              {changeOldOtpSent && (
+                                <div className={styles.gmailOtpBox}>
+                                  <div className={styles.gmailOtpHeader}>
+                                    <span>
+                                      Enter the 6-digit code sent to your current Gmail <strong>{email}</strong>
+                                    </span>
+                                    <a
+                                      href={`https://accounts.google.com/AccountChooser?service=mail&Email=${encodeURIComponent(email)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={styles.inlineLinkBtn}
+                                    >
+                                      Open Gmail Inbox ↗
+                                    </a>
+                                  </div>
+                                  <div className={styles.gmailOtpRow}>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      maxLength={6}
+                                      className={styles.gmailOtpInput}
+                                      value={changeOldOtpCode}
+                                      onChange={(e) => setChangeOldOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && changeOldOtpCode.length === 6 && !changeBusy) {
+                                          e.preventDefault();
+                                          handleVerifyOldRecoveryOtp();
+                                        }
+                                      }}
+                                      placeholder="000000"
+                                      aria-label="6-digit code for current recovery Gmail"
+                                    />
+                                    <button
+                                      type="button"
+                                      className={styles.btnGold}
+                                      onClick={handleVerifyOldRecoveryOtp}
+                                      disabled={changeBusy || changeOldOtpCode.length !== 6}
+                                    >
+                                      {changeBusy && <span className={styles.spinner}></span>}
+                                      Verify Current Gmail
+                                    </button>
+                                  </div>
+                                  <span className={styles.formHint}>
+                                    Code expires in 5 minutes (maximum 5 attempts).
+                                  </span>
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div className={styles.formGroup} style={{ marginBottom: 4 }}>
+                                <label className={styles.formLabel} htmlFor="change-recovery-new-gmail">
+                                  New Recovery Gmail Address
+                                </label>
+                                <input
+                                  id="change-recovery-new-gmail"
+                                  type="email"
+                                  className={styles.formInput}
+                                  value={changeNewEmail}
+                                  onChange={(e) => {
+                                    setChangeNewEmail(e.target.value);
+                                    if (changeNewOtpSent) {
+                                      setChangeNewOtpSent(false);
+                                      setChangeNewOtpCode('');
+                                    }
+                                  }}
+                                  placeholder="newrecovery@gmail.com"
+                                  autoComplete="email"
+                                />
+                                <span className={styles.formHint}>
+                                  Your current recovery Gmail ({email}) stays active until the new Gmail code is verified. Both addresses will be notified once changed.
+                                </span>
+                              </div>
+
+                              <div className={styles.gmailActionsRow}>
+                                <button
+                                  type="button"
+                                  className={styles.btnOutline}
+                                  onClick={resetChangeRecoveryWizard}
+                                  disabled={changeBusy}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.btnGold}
+                                  onClick={handleSendNewRecoveryOtp}
+                                  disabled={changeBusy || changeCooldown > 0 || !changeNewEmail.trim()}
+                                >
+                                  {changeBusy && <span className={styles.spinner}></span>}
+                                  {changeCooldown > 0
+                                    ? `Resend Code (${changeCooldown}s)`
+                                    : 'Send Code to New Gmail'}
+                                </button>
+                              </div>
+
+                              {(changeNewOtpSent || changeNewEmail.trim().includes('@')) && (
+                                <div className={styles.gmailOtpBox}>
+                                  <div className={styles.gmailOtpHeader}>
+                                    <span>
+                                      {changeNewOtpSent ? (
+                                        <>
+                                          Enter the 6-digit code sent to <strong>{changeNewEmail.trim().toLowerCase()}</strong>
+                                        </>
+                                      ) : (
+                                        <>
+                                          6-Digit Verification Code for <strong>{changeNewEmail.trim().toLowerCase()}</strong>
+                                        </>
+                                      )}
+                                    </span>
+                                    <a
+                                      href={`https://accounts.google.com/AccountChooser?service=mail&Email=${encodeURIComponent(changeNewEmail.trim().toLowerCase())}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={styles.inlineLinkBtn}
+                                    >
+                                      Open Gmail Inbox ↗
+                                    </a>
+                                  </div>
+                                  <div className={styles.gmailOtpRow}>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      maxLength={6}
+                                      className={styles.gmailOtpInput}
+                                      value={changeNewOtpCode}
+                                      onChange={(e) => setChangeNewOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && changeNewOtpCode.length === 6 && !changeBusy) {
+                                          e.preventDefault();
+                                          handleConfirmNewRecoveryOtp();
+                                        }
+                                      }}
+                                      placeholder="000000"
+                                      aria-label="6-digit code for new recovery Gmail"
+                                    />
+                                    <button
+                                      type="button"
+                                      className={styles.btnGold}
+                                      onClick={handleConfirmNewRecoveryOtp}
+                                      disabled={changeBusy || changeNewOtpCode.length !== 6}
+                                    >
+                                      {changeBusy && <span className={styles.spinner}></span>}
+                                      Verify &amp; Save New Gmail
+                                    </button>
+                                  </div>
+                                  <span className={styles.formHint}>
+                                    {changeNewOtpSent
+                                      ? 'Code expires in 5 minutes. Check Spam/Junk if not visible.'
+                                      : 'Click "Send Code to New Gmail" above, then enter the 6-digit code here.'}
+                                  </span>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {/* Initial Recovery Gmail Verification Setup */}
+                      <div className={styles.formGrid}>
+                        <div className={`${styles.formGroup} ${isChangingGmail ? '' : styles.formGridFull}`}>
+                          <label className={styles.formLabel} htmlFor="admin-recovery-gmail">
+                            Official Recovery Gmail
+                          </label>
+                          <input
+                            id="admin-recovery-gmail"
+                            type="email"
+                            className={styles.formInput}
+                            value={gmailDraft}
+                            onChange={(e) => {
+                              setGmailDraft(e.target.value);
+                              if (gmailOtpSent && e.target.value.trim().toLowerCase() !== gmailOtpTarget) {
+                                setGmailOtpSent(false);
+                                setGmailOtpCode('');
+                              }
+                            }}
+                            placeholder="yourname@gmail.com"
+                            autoComplete="email"
+                          />
+                          <span className={styles.formHint}>
+                            {isChangingGmail
+                              ? `Setting ${normalizedGmailDraft} as your official recovery Gmail. Enter your current password and verify the 6-digit code.`
+                              : 'Verify this Gmail address so it becomes your official Admin Forgot Password recovery email.'}
+                          </span>
+                        </div>
+
+                        {isChangingGmail && (
+                          <div className={styles.formGroup}>
+                            <label className={styles.formLabel} htmlFor="admin-gmail-password">
+                              Current Password (Required)
+                            </label>
+                            <div className={styles.passwordInputWrapper}>
+                              <input
+                                id="admin-gmail-password"
+                                type={showGmailPassword ? 'text' : 'password'}
+                                className={styles.formInput}
+                                value={gmailCurrentPassword}
+                                onChange={(e) => setGmailCurrentPassword(e.target.value)}
+                                placeholder="Enter current password"
+                                autoComplete="current-password"
+                              />
+                              <button
+                                type="button"
+                                className={styles.passwordToggleBtn}
+                                onClick={() => setShowGmailPassword((v) => !v)}
+                                aria-label={showGmailPassword ? 'Hide current password' : 'Show current password'}
+                              >
+                                {showGmailPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
+                              </button>
+                            </div>
+                            <span className={styles.formHint}>
+                              Protects your account from unauthorized email changes.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className={styles.gmailActionsRow}>
+                        {(isChangingGmail || gmailOtpSent) && (
+                          <button
+                            type="button"
+                            className={styles.btnOutline}
+                            onClick={() => {
+                              setGmailDraft(email);
+                              setGmailCurrentPassword('');
+                              setShowGmailPassword(false);
+                              setGmailOtpSent(false);
+                              setGmailOtpTarget('');
+                              setGmailOtpCode('');
+                            }}
+                            disabled={gmailSendingOtp || gmailVerifyingOtp}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.btnGold}
+                          onClick={handleSendAdminGmailOtp}
+                          disabled={gmailSendingOtp || gmailVerifyingOtp || gmailCooldown > 0 || !normalizedGmailDraft}
+                        >
+                          {gmailSendingOtp && <span className={styles.spinner}></span>}
+                          {gmailCooldown > 0
+                            ? `Resend Code (${gmailCooldown}s)`
+                            : isChangingGmail
+                              ? 'Send Code to New Gmail'
+                              : 'Send Verification Code'}
+                        </button>
+                      </div>
+
+                      {(gmailOtpSent || isChangingGmail) && (
+                        <div className={styles.gmailOtpBox}>
+                          <div className={styles.gmailOtpHeader}>
+                            <span>
+                              {gmailOtpSent ? (
+                                <>
+                                  Enter the 6-digit OTP code sent to <strong>{gmailOtpTarget || normalizedGmailDraft}</strong>
+                                </>
+                              ) : (
+                                <>
+                                  6-Digit OTP Verification for <strong>{normalizedGmailDraft}</strong>
+                                </>
+                              )}
+                            </span>
+                            <a
+                              href={`https://accounts.google.com/AccountChooser?service=mail&Email=${encodeURIComponent(gmailOtpTarget || normalizedGmailDraft)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={styles.inlineLinkBtn}
+                            >
+                              Open Gmail Inbox ↗
+                            </a>
+                          </div>
+                          <div className={styles.gmailOtpRow}>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              className={styles.gmailOtpInput}
+                              value={gmailOtpCode}
+                              onChange={(e) => setGmailOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && gmailOtpCode.length === 6 && !gmailVerifyingOtp) {
+                                  e.preventDefault();
+                                  handleConfirmAdminGmailOtp();
+                                }
+                              }}
+                              placeholder="000000"
+                              aria-label="6-digit Gmail verification code"
+                            />
+                            <button
+                              type="button"
+                              className={styles.btnGold}
+                              onClick={handleConfirmAdminGmailOtp}
+                              disabled={gmailVerifyingOtp || gmailOtpCode.length !== 6}
+                            >
+                              {gmailVerifyingOtp && <span className={styles.spinner}></span>}
+                              {isChangingGmail ? 'Verify & Update Gmail' : 'Verify & Connect Gmail'}
+                            </button>
+                          </div>
+                          <span className={styles.formHint}>
+                            {gmailOtpSent
+                              ? 'Code expires in 5 minutes. Check your Spam or Junk folder if you do not see it right away.'
+                              : 'Click "Send Code to New Gmail" above to send the 6-digit OTP to your inbox, then enter the code here.'}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
                 {/* Change Password */}
                 <div className={styles.subSectionCard}>
                   <h5 style={{ fontSize: '0.95rem', color: 'var(--text-primary)', marginBottom: 14 }}>Change Password</h5>
@@ -1164,8 +1807,8 @@ export default function AdminSettingsPage() {
                         onChange={(e) => setCurrentPassword(e.target.value)}
                         placeholder="Enter current password"
                       />
-                      <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowCurrentPassword(!showCurrentPassword)}>
-                        {showCurrentPassword ? '👁' : '👁‍🗨'}
+                      <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowCurrentPassword(!showCurrentPassword)} aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}>
+                        {showCurrentPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
                       </button>
                     </div>
                   </div>
@@ -1179,10 +1822,10 @@ export default function AdminSettingsPage() {
                           className={styles.formInput}
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="Minimum 8 characters"
+                          placeholder="Minimum 12 characters"
                         />
-                        <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowNewPassword(!showNewPassword)}>
-                          {showNewPassword ? '👁' : '👁‍🗨'}
+                        <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowNewPassword(!showNewPassword)} aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}>
+                          {showNewPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
                         </button>
                       </div>
                       {newPassword && (
@@ -1213,8 +1856,8 @@ export default function AdminSettingsPage() {
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           placeholder="Repeat new password"
                         />
-                        <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowConfirmPassword(!showConfirmPassword)}>
-                          {showConfirmPassword ? '👁' : '👁‍🗨'}
+                        <button type="button" className={styles.passwordToggleBtn} onClick={() => setShowConfirmPassword(!showConfirmPassword)} aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}>
+                          {showConfirmPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
                         </button>
                       </div>
                     </div>
@@ -1222,7 +1865,7 @@ export default function AdminSettingsPage() {
 
                   <div className={styles.reqList}>
                     <div className={`${styles.reqItem} ${passwordChecks.length ? styles.reqMet : ''}`}>
-                      <span>{passwordChecks.length ? '✓' : '○'}</span> At least 8 characters
+                      <span>{passwordChecks.length ? '✓' : '○'}</span> At least 12 characters
                     </div>
                     <div className={`${styles.reqItem} ${passwordChecks.upper ? styles.reqMet : ''}`}>
                       <span>{passwordChecks.upper ? '✓' : '○'}</span> Uppercase letter (A–Z)
@@ -1232,6 +1875,9 @@ export default function AdminSettingsPage() {
                     </div>
                     <div className={`${styles.reqItem} ${passwordChecks.number ? styles.reqMet : ''}`}>
                       <span>{passwordChecks.number ? '✓' : '○'}</span> Number (0–9)
+                    </div>
+                    <div className={`${styles.reqItem} ${passwordChecks.special ? styles.reqMet : ''}`}>
+                      <span>{passwordChecks.special ? '✓' : '○'}</span> Special character (!@#$%^&amp;*)
                     </div>
                     <div className={`${styles.reqItem} ${passwordChecks.matches ? styles.reqMet : ''}`}>
                       <span>{passwordChecks.matches ? '✓' : '○'}</span> Passwords match
@@ -1274,7 +1920,8 @@ export default function AdminSettingsPage() {
                     <div className={styles.formGroup}>
                       <label className={styles.formLabel}>Active Browser Sessions</label>
                       <button type="button" className={styles.btnDanger} style={{ height: 42 }} onClick={() => setLogoutAllModalOpen(true)}>
-                        🔒 Sign Out All Devices
+                        <SignOutIcon size={15} />
+                        <span>Sign Out All Devices</span>
                       </button>
                     </div>
                   </div>
@@ -1284,85 +1931,13 @@ export default function AdminSettingsPage() {
           )}
 
           {/* =================================================================
-              2. ADMIN TEAM & ROLES
-             ================================================================= */}
-          {activeTab === 'team' && (
-            <div className={styles.card}>
-              <div className={styles.cardHeader}>
-                <div className={styles.cardHeaderInfo}>
-                  <h4>Admin Team &amp; Roles</h4>
-                  <p>Manage authorized cemetery staff accounts, assign office roles, and revoke inactive access.</p>
-                </div>
-                <button type="button" className={styles.btnGold + ' ' + styles.btnSmall} onClick={() => setAddAdminModalOpen(true)}>
-                  + Add Administrator
-                </button>
-              </div>
-              <div className={styles.cardBody}>
-                <div className={styles.tableWrapper}>
-                  <table className={styles.auditTable}>
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Email &amp; Username</th>
-                        <th>Role</th>
-                        <th>Department</th>
-                        <th>Added</th>
-                        <th style={{ textAlign: 'right' }}>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {adminAccounts.map((acct) => {
-                        const isSelf = acct.id === adminId || acct.email.toLowerCase() === email.toLowerCase();
-                        return (
-                          <tr key={acct.id}>
-                            <td>
-                              <div className={styles.auditActivityCell}>
-                                {acct.name || 'Administrator'}
-                                {isSelf && <span className={styles.youBadge}>You</span>}
-                              </div>
-                              {acct.contactNumber && <div className={styles.auditDetailsSub}>{acct.contactNumber}</div>}
-                            </td>
-                            <td>
-                              <div>{acct.email}</div>
-                              {acct.username && <div className={styles.auditDetailsSub}>@{acct.username}</div>}
-                            </td>
-                            <td>
-                              <span className={styles.roleBadge}>{acct.role}</span>
-                            </td>
-                            <td style={{ color: 'var(--text-secondary)' }}>{acct.department || 'MEEDO'}</td>
-                            <td style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{formatTimestamp(acct.createdAt)}</td>
-                            <td style={{ textAlign: 'right' }}>
-                              {isSelf ? (
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>Current User</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className={styles.btnDanger + ' ' + styles.btnSmall}
-                                  onClick={() => setDeleteAdminTarget(acct)}
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =================================================================
-              3. CEMETERY FEES, BILLING & DATA INTEGRITY CHECK
+              2. CEMETERY FEES, BILLING & DATA INTEGRITY CHECK
              ================================================================= */}
           {activeTab === 'operations' && (
             <div className={styles.card}>
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>Cemetery Fees &amp; Data Quality Check</h4>
-                  <p>Review live lease collection totals, standardize annual grave rental rates, and detect incomplete burial records.</p>
                 </div>
                 <button
                   type="button"
@@ -1370,37 +1945,11 @@ export default function AdminSettingsPage() {
                   onClick={fetchDiagnostics}
                   disabled={loadingDiag}
                 >
-                  {loadingDiag ? 'Scanning…' : '🔄 Re-Scan Records'}
+                  <RefreshCwIcon size={14} />
+                  <span>{loadingDiag ? 'Scanning…' : 'Re-Scan Records'}</span>
                 </button>
               </div>
               <div className={styles.cardBody}>
-                {/* Live Financial & Account Breakdown */}
-                <div className={styles.opsSummaryGrid}>
-                  <div className={styles.opsStatCard}>
-                    <span className={styles.opsStatLabel}>Active Grave Accounts</span>
-                    <span className={styles.opsStatValue}>{diag.totalActiveGraves.toLocaleString()}</span>
-                    <span className={styles.opsStatSub}>
-                      {diag.paidCount} Paid · {diag.partialCount} Partial · {diag.unpaidCount} Unpaid
-                    </span>
-                  </div>
-
-                  <div className={styles.opsStatCard}>
-                    <span className={styles.opsStatLabel}>Total Rent Collected</span>
-                    <span className={styles.opsStatValue} style={{ color: 'var(--status-ok-text)' }}>
-                      {formatPhp(diag.totalCollected)}
-                    </span>
-                    <span className={styles.opsStatSub}>Across {stats.paymentCount} recorded payments</span>
-                  </div>
-
-                  <div className={styles.opsStatCard}>
-                    <span className={styles.opsStatLabel}>Total Outstanding Balance</span>
-                    <span className={styles.opsStatValue} style={{ color: 'var(--brass-text)' }}>
-                      {formatPhp(diag.totalBalance)}
-                    </span>
-                    <span className={styles.opsStatSub}>Standard rate: {formatPhp(diag.commonAnnualRate)} / year</span>
-                  </div>
-                </div>
-
                 {/* Standard Annual Rental Fee Control */}
                 <div className={styles.sectionDividerTitle}>Standard Annual Grave Rental Fee</div>
                 <div className={styles.livePreviewCard} style={{ marginTop: 12, marginBottom: 24 }}>
@@ -1523,17 +2072,17 @@ export default function AdminSettingsPage() {
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>Office Details &amp; Public Portal</h4>
-                  <p>Update official cemetery contact details displayed to citizens, toggle public features, or enable Maintenance Mode.</p>
                 </div>
                 <button type="button" className={styles.btnOutline + ' ' + styles.btnSmall} onClick={() => setResetDefaultsModalOpen(true)}>
-                  ↺ Restore Office Defaults
+                  <RotateCcwIcon size={14} />
+                  <span>Restore Office Defaults</span>
                 </button>
               </div>
               <div className={styles.cardBody}>
                 {/* Seal Uploader */}
                 <div className={styles.logoUploadRow}>
                   <div className={styles.logoPreviewBox}>
-                    {systemLogo ? <img src={systemLogo} alt="Municipal Seal" className={styles.logoPreviewImg} /> : <span>⚱</span>}
+                    {systemLogo ? <img src={systemLogo} alt="Municipal Seal" className={styles.logoPreviewImg} /> : <BrandCrestIcon size={26} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.92rem' }}>Official Municipal Seal / Logo</div>
@@ -1591,8 +2140,15 @@ export default function AdminSettingsPage() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
                       <div>
-                        <h5 style={{ color: maintenanceMode ? 'var(--status-err-text)' : 'var(--text-primary)', fontSize: '0.98rem', marginBottom: 3 }}>
-                          {maintenanceMode ? '⚠️ Maintenance Banner is ACTIVE' : 'Public Maintenance Banner'}
+                        <h5 style={{ color: maintenanceMode ? 'var(--status-err-text)' : 'var(--text-primary)', fontSize: '0.98rem', marginBottom: 3, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          {maintenanceMode ? (
+                            <>
+                              <AlertTriangleIcon size={16} />
+                              <span>Maintenance Banner is ACTIVE</span>
+                            </>
+                          ) : (
+                            'Public Maintenance Banner'
+                          )}
                         </h5>
                         <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>
                           Display an advisory banner across the Public Portal during cemetery office maintenance or updates.
@@ -1620,7 +2176,9 @@ export default function AdminSettingsPage() {
                       />
                     </div>
                     <div className={styles.maintenancePreviewBox}>
-                      <span>⚠️</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', marginTop: 2, flexShrink: 0 }}>
+                        <AlertTriangleIcon size={15} />
+                      </span>
                       <div>
                         <strong>Live Public Banner Preview:</strong> {maintenanceMessage || 'System maintenance in progress.'}
                       </div>
@@ -1694,14 +2252,17 @@ export default function AdminSettingsPage() {
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>SMS, Email &amp; Automated Alerts</h4>
-                  <p>Configure and test your Semaphore SMS and Gmail SMTP gateways, and control which alerts are sent automatically.</p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <span className={`${styles.statusPill} ${smsConfigured ? styles.statusSuccess : styles.statusWarning}`}>
                     SMS: {smsConfigured ? 'Ready' : 'Needs Key'}
                   </span>
                   <span className={`${styles.statusPill} ${emailConfigured ? styles.statusSuccess : styles.statusWarning}`}>
-                    SMTP: {emailConfigured ? 'Ready' : 'Needs Config'}
+                    {gmailApiConnected
+                      ? 'Gmail API: Connected'
+                      : emailConfigured
+                        ? 'SMTP: Ready'
+                        : 'Email: Needs Config'}
                   </span>
                 </div>
               </div>
@@ -1722,10 +2283,8 @@ export default function AdminSettingsPage() {
                 <div className={styles.formGrid} style={{ marginTop: 14 }}>
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel}>SMS Provider</label>
-                    <select className={styles.formSelect} value={smsProvider} onChange={(e) => setSmsProvider(e.target.value)}>
-                      <option value="Semaphore">Semaphore API (Philippines)</option>
-                      <option value="Twilio">Twilio</option>
-                      <option value="Infobip">Infobip</option>
+                    <select className={styles.formSelect} value="Semaphore" onChange={() => setSmsProvider('Semaphore')}>
+                      <option value="Semaphore">Semaphore API (Philippines — Integrated)</option>
                     </select>
                   </div>
                   <div className={styles.formGroup}>
@@ -1739,7 +2298,8 @@ export default function AdminSettingsPage() {
                         style={{ flex: 1 }}
                       />
                       <button type="button" className={styles.btnOutline + ' ' + styles.btnSmall} onClick={() => setTestSmsModalOpen(true)}>
-                        💬 Test SMS
+                        <SmsIcon size={14} />
+                        <span>Test SMS</span>
                       </button>
                     </div>
                   </div>
@@ -1780,7 +2340,8 @@ export default function AdminSettingsPage() {
                           style={{ flex: 1 }}
                         />
                         <button type="button" className={styles.btnOutline + ' ' + styles.btnSmall} onClick={() => setTestEmailModalOpen(true)}>
-                          ✉️ Test Email
+                          <InquiriesIcon size={14} />
+                          <span>Test Email</span>
                         </button>
                       </div>
                     </div>
@@ -1873,7 +2434,6 @@ export default function AdminSettingsPage() {
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>Appearance</h4>
-                  <p>Switch between Light Mode and Dark Mode for the Admin Portal only using the default Emerald Garden palette.</p>
                 </div>
                 <span className={styles.statusPill + ' ' + styles.statusSuccess}>
                   {activeThemeMode === 'dark' ? 'DARK MODE' : 'LIGHT MODE'} · DEFAULT
@@ -1893,7 +2453,6 @@ export default function AdminSettingsPage() {
               <div className={styles.cardHeader}>
                 <div className={styles.cardHeaderInfo}>
                   <h4>Exports, Backups &amp; Audit Log</h4>
-                  <p>Download official CSV reports for MEEDO / Municipal Treasurer filing, run full JSON backups, and audit admin activity.</p>
                 </div>
                 {lastBackupAt && (
                   <span className={styles.statusPill + ' ' + styles.statusSuccess}>Last Backup: {lastBackupAt.split(',')[0]}</span>
@@ -1906,7 +2465,10 @@ export default function AdminSettingsPage() {
                   <div className={styles.exportCard}>
                     <div className={styles.exportCardHeader}>
                       <div>
-                        <h5 className={styles.exportCardTitle}>📋 Active Deceased Masterlist (CSV)</h5>
+                        <h5 className={styles.exportCardTitle}>
+                          <DeceasedIcon size={16} />
+                          <span>Active Deceased Masterlist (CSV)</span>
+                        </h5>
                         <p className={styles.exportCardDesc}>
                           Complete registry with grave section/lot, burial dates, payors, contacts, rental rates, and balances.
                         </p>
@@ -1920,7 +2482,8 @@ export default function AdminSettingsPage() {
                         onClick={() => handleRunExport('deceased')}
                         disabled={runningExportKey !== null}
                       >
-                        {runningExportKey === 'deceased' ? 'Exporting…' : '⬇ Download CSV'}
+                        <DownloadIcon size={14} />
+                        <span>{runningExportKey === 'deceased' ? 'Exporting…' : 'Download CSV'}</span>
                       </button>
                     </div>
                   </div>
@@ -1928,7 +2491,10 @@ export default function AdminSettingsPage() {
                   <div className={styles.exportCard}>
                     <div className={styles.exportCardHeader}>
                       <div>
-                        <h5 className={styles.exportCardTitle}>💰 Payment Ledger Report (CSV)</h5>
+                        <h5 className={styles.exportCardTitle}>
+                          <CoinStackIcon size={16} />
+                          <span>Payment Ledger Report (CSV)</span>
+                        </h5>
                         <p className={styles.exportCardDesc}>
                           All recorded grave rental payments with OR numbers, dates paid, methods, and amounts for Treasurer auditing.
                         </p>
@@ -1942,7 +2508,8 @@ export default function AdminSettingsPage() {
                         onClick={() => handleRunExport('payments')}
                         disabled={runningExportKey !== null}
                       >
-                        {runningExportKey === 'payments' ? 'Exporting…' : '⬇ Download CSV'}
+                        <DownloadIcon size={14} />
+                        <span>{runningExportKey === 'payments' ? 'Exporting…' : 'Download CSV'}</span>
                       </button>
                     </div>
                   </div>
@@ -1950,7 +2517,10 @@ export default function AdminSettingsPage() {
                   <div className={styles.exportCard}>
                     <div className={styles.exportCardHeader}>
                       <div>
-                        <h5 className={styles.exportCardTitle}>⚠️ Overdue &amp; Unpaid Accounts (CSV)</h5>
+                        <h5 className={styles.exportCardTitle}>
+                          <AlertTriangleIcon size={16} />
+                          <span>Overdue &amp; Unpaid Accounts (CSV)</span>
+                        </h5>
                         <p className={styles.exportCardDesc}>
                           Targeted collection list sorted by highest outstanding balance with payor mobile numbers for follow-up.
                         </p>
@@ -1964,7 +2534,8 @@ export default function AdminSettingsPage() {
                         onClick={() => handleRunExport('overdue')}
                         disabled={runningExportKey !== null}
                       >
-                        {runningExportKey === 'overdue' ? 'Exporting…' : '⬇ Download CSV'}
+                        <DownloadIcon size={14} />
+                        <span>{runningExportKey === 'overdue' ? 'Exporting…' : 'Download CSV'}</span>
                       </button>
                     </div>
                   </div>
@@ -1972,7 +2543,10 @@ export default function AdminSettingsPage() {
                   <div className={styles.exportCard}>
                     <div className={styles.exportCardHeader}>
                       <div>
-                        <h5 className={styles.exportCardTitle}>💾 Full Database Backup (JSON)</h5>
+                        <h5 className={styles.exportCardTitle}>
+                          <DatabaseBackupIcon size={16} />
+                          <span>Full Database Backup (JSON)</span>
+                        </h5>
                         <p className={styles.exportCardDesc}>
                           Complete snapshot of deceased, payments, inquiries, announcements, SMS logs &amp; settings with SHA-256 checksum.
                         </p>
@@ -1988,7 +2562,8 @@ export default function AdminSettingsPage() {
                         onClick={() => setBackupModalOpen(true)}
                         disabled={runningExportKey !== null}
                       >
-                        💾 Generate Backup
+                        <DatabaseBackupIcon size={14} />
+                        <span>Generate Backup</span>
                       </button>
                     </div>
                   </div>
@@ -2010,10 +2585,12 @@ export default function AdminSettingsPage() {
                         onClick={() => handleRunExport('audit')}
                         disabled={runningExportKey !== null}
                       >
-                        {runningExportKey === 'audit' ? 'Exporting…' : '⬇ Export Audit CSV'}
+                        <DownloadIcon size={14} />
+                        <span>{runningExportKey === 'audit' ? 'Exporting…' : 'Export Audit CSV'}</span>
                       </button>
                       <button type="button" className={styles.btnOutline + ' ' + styles.btnSmall} onClick={() => fetchAuditLogs(1)} disabled={loadingAudit}>
-                        🔄 Refresh
+                        <RefreshCwIcon size={14} />
+                        <span>Refresh</span>
                       </button>
                       <button type="button" className={styles.btnDanger + ' ' + styles.btnSmall} onClick={() => setClearAuditModalOpen(true)}>
                         Clear Logs
@@ -2044,8 +2621,14 @@ export default function AdminSettingsPage() {
                       <option value="ALL">All Categories</option>
                       <option value="LOGIN">Logins</option>
                       <option value="LOGOUT">Logouts</option>
+                      <option value="LOGOUT_ALL">Sign Out All Devices</option>
+                      <option value="SESSION_EXPIRED">Session Expirations</option>
+                      <option value="CAPTCHA_FAILED">CAPTCHA Failures</option>
+                      <option value="ACCOUNT_LOCKOUT">Account Lockouts</option>
+                      <option value="PASSWORD_RESET_REQUEST">Password Reset Requests</option>
+                      <option value="PASSWORD_CHANGED">Password Changed / Reset</option>
                       <option value="SETTINGS_CHANGED">Settings Changed</option>
-                      <option value="PASSWORD_CHANGED">Password Changed</option>
+                      <option value="NOTIFICATION_SETTINGS_CHANGED">Notification Settings</option>
                       <option value="SYSTEM_CONFIG_CHANGED">System &amp; Fees</option>
                       <option value="BACKUP">Exports &amp; Backups</option>
                     </select>
@@ -2183,100 +2766,6 @@ export default function AdminSettingsPage() {
               <button type="button" className={styles.btnGold} onClick={handleApplyRentalRate} disabled={saving}>
                 {saving && <span className={styles.spinner}></span>}
                 Confirm Update
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add Administrator Modal */}
-      {addAdminModalOpen && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalContent} style={{ maxWidth: 540 }}>
-            <div className={styles.modalHeader}>
-              <h4>Add Administrator Account</h4>
-              <button type="button" className={styles.modalCloseBtn} onClick={() => setAddAdminModalOpen(false)}>
-                ✕
-              </button>
-            </div>
-            <div className={styles.modalBody}>
-              <div className={styles.formGrid}>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Full Name *</label>
-                  <input type="text" className={styles.formInput} value={newAdminName} onChange={(e) => setNewAdminName(e.target.value)} placeholder="e.g. Maria Santos" />
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Email Address *</label>
-                  <input type="email" className={styles.formInput} value={newAdminEmail} onChange={(e) => setNewAdminEmail(e.target.value)} placeholder="staff@jasaan.gov.ph" />
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Username</label>
-                  <input type="text" className={styles.formInput} value={newAdminUsername} onChange={(e) => setNewAdminUsername(e.target.value)} placeholder="e.g. msantos" />
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Assigned Role *</label>
-                  <select className={styles.formSelect} value={newAdminRole} onChange={(e) => setNewAdminRole(e.target.value)}>
-                    <option value="Super Administrator">Super Administrator</option>
-                    <option value="Staff Administrator">Staff Administrator</option>
-                    <option value="Records Clerk">Records Clerk</option>
-                    <option value="Billing Officer">Billing Officer</option>
-                  </select>
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Department</label>
-                  <input type="text" className={styles.formInput} value={newAdminDept} onChange={(e) => setNewAdminDept(e.target.value)} />
-                </div>
-                <div className={styles.formGroup}>
-                  <label className={styles.formLabel}>Contact Number</label>
-                  <input type="text" className={styles.formInput} value={newAdminPhone} onChange={(e) => setNewAdminPhone(e.target.value)} placeholder="+63 917 000 0000" />
-                </div>
-                <div className={styles.formGroup + ' ' + styles.formGridFull}>
-                  <label className={styles.formLabel}>Temporary Password *</label>
-                  <input
-                    type="password"
-                    className={styles.formInput}
-                    value={newAdminPassword}
-                    onChange={(e) => setNewAdminPassword(e.target.value)}
-                    placeholder="Min. 8 chars with uppercase, lowercase, and number"
-                  />
-                </div>
-              </div>
-            </div>
-            <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnOutline} onClick={() => setAddAdminModalOpen(false)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" className={styles.btnGold} onClick={handleCreateAdmin} disabled={saving}>
-                {saving && <span className={styles.spinner}></span>}
-                Create Account
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Remove Admin Modal */}
-      {deleteAdminTarget && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h4 style={{ color: 'var(--status-err-text)' }}>Remove Administrator Account?</h4>
-              <button type="button" className={styles.modalCloseBtn} onClick={() => setDeleteAdminTarget(null)}>
-                ✕
-              </button>
-            </div>
-            <div className={styles.modalBody}>
-              <p>
-                Remove <strong>{deleteAdminTarget.name || deleteAdminTarget.email}</strong> ({deleteAdminTarget.role})? They will immediately lose Admin Portal access.
-              </p>
-            </div>
-            <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnOutline} onClick={() => setDeleteAdminTarget(null)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" className={styles.btnDanger} onClick={handleConfirmDeleteAdmin} disabled={saving}>
-                {saving && <span className={styles.spinner}></span>}
-                Remove Account
               </button>
             </div>
           </div>

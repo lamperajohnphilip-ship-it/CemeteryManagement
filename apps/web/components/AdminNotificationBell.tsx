@@ -17,6 +17,10 @@ import type {
   AdminNotificationCategory,
   AdminNotificationItem,
 } from '../app/api/admin/notifications/route';
+import {
+  markDueNotificationRead,
+  markAllDueNotificationsRead,
+} from '../app/actions/due-notifications';
 
 interface AdminNotificationBellProps {
   adminEmail?: string;
@@ -212,7 +216,10 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
     lastFetchAtRef.current = now;
     if (!silent) setLoading(true);
     try {
-      const res = await fetch('/api/admin/notifications', { cache: 'no-store' });
+      const res = await fetch(
+        force ? '/api/admin/notifications?refresh=1' : '/api/admin/notifications',
+        { cache: 'no-store' }
+      );
       const data = await res.json();
       if (res.ok && data.success) {
         const items: AdminNotificationItem[] = Array.isArray(data.notifications)
@@ -248,6 +255,27 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
         }
 
         setNotifications(items);
+        // Synchronize persisted server read state for 7-day due date notifications
+        const persistedRead = items
+          .filter((item) => item.isPersistedDueNotification && item.persistedIsRead)
+          .map((item) => item.id);
+        if (persistedRead.length > 0) {
+          setReadIds((prev) => {
+            let changed = false;
+            const next = new Set(prev);
+            for (const id of persistedRead) {
+              if (!next.has(id)) {
+                next.add(id);
+                changed = true;
+              }
+            }
+            if (changed) {
+              persistReadIds(next);
+              return next;
+            }
+            return prev;
+          });
+        }
         setError(null);
       } else {
         setError(data.error || 'Could not load notifications.');
@@ -258,7 +286,7 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
       inFlightRef.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [persistReadIds]);
 
   // Single deferred initial load + visibility-aware 45s polling + focus cooldown + cross-tab & mutation events
   useEffect(() => {
@@ -280,25 +308,18 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
         fetchNotifications(true, false);
       }
     };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === 'cemeteryFeedback' || e.key === 'user_feedback') {
-        fetchNotifications(true, true);
-      }
-    };
     const onRefreshEvent = () => {
       fetchNotifications(true, true);
     };
 
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('storage', onStorage);
     window.addEventListener('eternalrest:notifications-refresh', onRefreshEvent);
     return () => {
       clearTimeout(initialTimer);
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('storage', onStorage);
       window.removeEventListener('eternalrest:notifications-refresh', onRefreshEvent);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
@@ -352,13 +373,20 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
       persistReadIds(next);
       return next;
     });
+    if (id.startsWith('dn_')) {
+      void markDueNotificationRead(id).catch(() => {});
+    }
   };
 
   const handleMarkAllRead = () => {
     const next = new Set(readIds);
+    const hasDueNotifs = notifications.some((n) => n.id.startsWith('dn_'));
     notifications.forEach((n) => next.add(n.id));
     setReadIds(next);
     persistReadIds(next);
+    if (hasDueNotifs) {
+      void markAllDueNotificationsRead().catch(() => {});
+    }
   };
 
   const handleSelectItem = (item: AdminNotificationItem) => {
@@ -576,7 +604,7 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
               <button
                 type="button"
                 className={styles.iconActionBtn}
-                onClick={() => fetchNotifications(false)}
+                onClick={() => fetchNotifications(false, true)}
                 disabled={loading}
                 title="Refresh notifications"
                 aria-label="Refresh notifications"
@@ -612,7 +640,7 @@ function AdminNotificationBellInner({ adminEmail }: AdminNotificationBellProps) 
                 <button
                   type="button"
                   className={styles.retryBtn}
-                  onClick={() => fetchNotifications(false)}
+                  onClick={() => fetchNotifications(false, true)}
                 >
                   Retry
                 </button>

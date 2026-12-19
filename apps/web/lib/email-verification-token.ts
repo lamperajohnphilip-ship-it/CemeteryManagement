@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { cookies } from 'next/headers';
 
 export const VERIFIED_EMAIL_COOKIE = 'cemetery_verified_email';
+export const PENDING_EMAIL_OTP_COOKIE = 'cemetery_pending_email_otp';
 export const GOOGLE_OAUTH_STATE_COOKIE = 'cemetery_google_oauth_state';
 
 export type EmailVerificationMethod = 'google_oauth' | 'gmail_otp';
@@ -14,6 +15,12 @@ export interface VerifiedEmailCookiePayload {
   exp: number;
 }
 
+export interface PendingEmailOtpCookiePayload {
+  verificationId: string;
+  email: string;
+  exp: number;
+}
+
 export interface GoogleOAuthStatePayload {
   state: string;
   codeVerifier: string;
@@ -23,11 +30,16 @@ export interface GoogleOAuthStatePayload {
 }
 
 function getSigningSecret(): string {
-  return (
-    process.env.SESSION_SECRET?.trim() ||
-    process.env.NEXTAUTH_SECRET?.trim() ||
-    'jasaan-cemetery-secure-session-key-prod-2026-eed34f9a'
-  );
+  const secret = process.env.SESSION_SECRET?.trim() || process.env.NEXTAUTH_SECRET?.trim();
+  if (secret) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'CRITICAL SECURITY ERROR: SESSION_SECRET (or NEXTAUTH_SECRET) must be set in production.'
+    );
+  }
+  return 'dev-only-cemetery-session-secret-do-not-use-in-prod';
 }
 
 function signPayload(payloadB64: string): string {
@@ -69,10 +81,10 @@ function decodeSignedToken<T extends { exp: number }>(token?: string | null): T 
 }
 
 /**
- * Sets an HttpOnly HMAC-signed cookie binding a verified email address to this browser session.
- * Prevents attackers from spoofing verification via URL params or hijacking another user's OTP.
+ * Builds the signed cookie value & options so Route Handlers can set cookies directly
+ * on a returned NextResponse (including NextResponse.redirect).
  */
-export async function setVerifiedEmailCookie(params: {
+export function buildVerifiedEmailCookieToken(params: {
   email: string;
   name?: string;
   method: EmailVerificationMethod;
@@ -86,16 +98,87 @@ export async function setVerifiedEmailCookie(params: {
     verifiedAt: Date.now(),
     exp: Date.now() + ttlMs,
   };
+  return {
+    token: encodeSignedToken(payload),
+    maxAge: Math.floor(ttlMs / 1000),
+  };
+}
 
-  const token = encodeSignedToken(payload);
+/**
+ * Sets an HttpOnly HMAC-signed cookie binding a verified email address to this browser session.
+ * Prevents attackers from spoofing verification via URL params or hijacking another user's OTP.
+ */
+export async function setVerifiedEmailCookie(params: {
+  email: string;
+  name?: string;
+  method: EmailVerificationMethod;
+  ttlMinutes?: number;
+}) {
+  const { token, maxAge } = buildVerifiedEmailCookieToken(params);
   const cookieStore = await cookies();
   cookieStore.set(VERIFIED_EMAIL_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
-    maxAge: Math.floor(ttlMs / 1000),
+    maxAge,
   });
+}
+
+/**
+ * Builds a short-lived signed cookie binding a browser to the exact EmailVerification row
+ * it requested, enabling secure cross-tab / cross-device link verification sync.
+ */
+export function buildPendingEmailOtpCookieToken(params: {
+  verificationId: string;
+  email: string;
+  ttlMinutes?: number;
+}) {
+  const ttlMs = (params.ttlMinutes ?? 10) * 60 * 1000;
+  const payload: PendingEmailOtpCookiePayload = {
+    verificationId: params.verificationId,
+    email: params.email.trim().toLowerCase(),
+    exp: Date.now() + ttlMs,
+  };
+  return {
+    token: encodeSignedToken(payload),
+    maxAge: Math.floor(ttlMs / 1000),
+  };
+}
+
+export async function setPendingEmailOtpCookie(params: {
+  verificationId: string;
+  email: string;
+  ttlMinutes?: number;
+}) {
+  const { token, maxAge } = buildPendingEmailOtpCookieToken(params);
+  const cookieStore = await cookies();
+  cookieStore.set(PENDING_EMAIL_OTP_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge,
+  });
+}
+
+export async function getPendingEmailOtpCookie(): Promise<PendingEmailOtpCookiePayload | null> {
+  try {
+    const cookieStore = await cookies();
+    const raw = cookieStore.get(PENDING_EMAIL_OTP_COOKIE)?.value;
+    return decodeSignedToken<PendingEmailOtpCookiePayload>(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPendingEmailOtpCookie() {
+  try {
+    const cookieStore = await cookies();
+    cookieStore.delete(PENDING_EMAIL_OTP_COOKIE);
+  } catch {
+    // Ignore outside request context
+  }
 }
 
 /**
@@ -184,8 +267,39 @@ export async function consumeGoogleOAuthStateCookie(
  * Loads Google OAuth 2.0 Web Client credentials strictly from server environment variables.
  */
 export function getGoogleOAuthConfig() {
-  const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.GMAIL_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || process.env.GMAIL_CLIENT_SECRET || '').trim();
+  const clientId = (
+    process.env.GOOGLE_CLIENT_ID ||
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+    process.env.GMAIL_CLIENT_ID ||
+    ''
+  ).trim();
+  const clientSecret = (
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.GMAIL_CLIENT_SECRET ||
+    ''
+  ).trim();
+  const redirectUriOverride = (process.env.GOOGLE_REDIRECT_URI || '').trim();
   const isConfigured = Boolean(clientId && clientSecret);
-  return { clientId, clientSecret, isConfigured };
+  return { clientId, clientSecret, redirectUriOverride, isConfigured };
+}
+
+/**
+ * Resolves the canonical public origin for OAuth redirect URIs behind proxies (Vercel/nginx) or localhost.
+ */
+export function resolveRequestOrigin(request: Request, fallbackBaseUrl: string): string {
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  if (forwardedHost) {
+    const proto = forwardedProto || (forwardedHost.startsWith('localhost') ? 'http' : 'https');
+    return `${proto}://${forwardedHost}`.replace(/\/+$/, '');
+  }
+  try {
+    const reqUrl = new URL(request.url);
+    if (reqUrl.origin && reqUrl.origin !== 'null') {
+      return reqUrl.origin.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback below
+  }
+  return fallbackBaseUrl.replace(/\/+$/, '');
 }

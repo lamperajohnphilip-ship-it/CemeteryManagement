@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getInquiries, submitInquiry, updateInquiryStatus, verifyDocument } from '../../actions/inquiry';
-import { verifyAdminSession } from '../../../lib/auth';
+import { requireAdmin, verifyAdminSession } from '../../../lib/auth';
 import { prisma } from '../../../lib/prisma';
+import { normalizePhilippineNumber } from '../../../lib/sms-utils';
 
 export async function GET(request: Request) {
   try {
@@ -18,12 +19,25 @@ export async function GET(request: Request) {
 
     // Case 2: Public lookup — only allow single inquiry status check by appId + email/contact
     if (appId && contactOrEmail) {
+      const cleanLookup = contactOrEmail.trim();
+      const normPhone = normalizePhilippineNumber(cleanLookup);
+      const contactVariants = Array.from(
+        new Set(
+          [
+            cleanLookup,
+            normPhone,
+            normPhone && normPhone.startsWith('09') ? `63${normPhone.slice(1)}` : '',
+            normPhone && normPhone.startsWith('09') ? `+63${normPhone.slice(1)}` : '',
+          ].filter(Boolean)
+        )
+      );
+
       const inquiry = await prisma.inquiries.findFirst({
         where: {
-          APP_ID: appId,
+          APP_ID: appId.trim(),
           OR: [
-            { email: { equals: contactOrEmail.toLowerCase(), mode: 'insensitive' } },
-            { CONTACT: contactOrEmail },
+            { email: { equals: cleanLookup.toLowerCase(), mode: 'insensitive' } },
+            { CONTACT: { in: contactVariants } },
           ],
         },
         select: {
@@ -77,6 +91,15 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    try {
+      await requireAdmin();
+    } catch (authErr: any) {
+      return NextResponse.json(
+        { success: false, message: authErr?.message || 'Unauthorized' },
+        { status: 401 }
+      );
+    }
+
     const data = await request.json();
     const { id, status, remarks, documentStatus, documentNotes } = data;
     if (!id) {

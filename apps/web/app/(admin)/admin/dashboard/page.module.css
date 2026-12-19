@@ -1,0 +1,1160 @@
+/* =====================================================================
+   Eternal Rest — Admin Dashboard (Clean Emerald Garden & Ivory Design)
+   ===================================================================== */
+
+.dashboardWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 4px 4px 28px;
+  max-width: 1440px;
+}
+
+/* ---- 1. Dashboard Header ---- */
+.pageHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.headerText h2 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 4px 0;
+  letter-spacing: 0.01em;
+  line-height: 1.15;
+}
+
+.headerText p {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.datePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.refreshBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.refreshBtn:hover:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary-secondary);
+  color: var(--primary-text);
+}
+
+.refreshBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.alertBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--status-err-bg);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+  font-size: 0.84rem;
+}
+
+.alertRetryBtn {
+  background: var(--bg-surface);
+  border: 1px solid var(--status-err-border);
+  color: var(--status-err-text);
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---- 2. Balanced 6-Card Summary Grid ---- */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.kpiCard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-xs);
+  text-decoration: none;
+  color: inherit;
+  min-height: 126px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.kpiCard:hover {
+  border-color: var(--primary-soft-border);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-2px);
+}
+
+.kpiTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kpiLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+.kpiIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.iconEmerald {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.iconSoft {
+  background: var(--bg-subtle);
+  color: var(--primary-secondary);
+}
+
+.iconBrass {
+  background: var(--brass-soft);
+  color: var(--brass-text);
+}
+
+.iconAmber {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+}
+
+.iconRose {
+  background: var(--status-err-bg);
+  color: var(--status-err-text);
+}
+
+.kpiValue {
+  font-size: 1.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.valueRose {
+  color: var(--status-err-text);
+}
+
+.kpiMeta {
+  font-size: 0.78rem;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Shared Surface Card ---- */
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cardHead h3 {
+  margin: 0 0 3px 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.cardHead p {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.cardLink,
+.cardLinkBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary-text);
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: 4px 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cardLink:hover,
+.cardLinkBtn:hover {
+  text-decoration: underline;
+}
+
+.headIconMuted {
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  padding-top: 2px;
+}
+
+.cardBody {
+  padding: 18px 20px 20px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.emptyChart {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.emptyChart p {
+  margin: 0;
+}
+
+/* ---- 3. Main Analytics 2-Column Grid ---- */
+.analyticsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+/* Chart A: Occupancy Donut */
+.occupancyContent {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: 100%;
+  justify-content: space-between;
+}
+
+.donutRow {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.donutWrap {
+  position: relative;
+  width: 170px;
+  height: 170px;
+  flex-shrink: 0;
+  margin: 0 auto;
+}
+
+.donutSvg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.donutSlice {
+  cursor: pointer;
+  transition: stroke-width 0.16s ease, opacity 0.16s ease;
+}
+
+.donutCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  padding: 12px;
+}
+
+.donutCenterNum {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.donutCenterLabel {
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.donutLegend {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.legendItem:hover,
+.legendItemActive {
+  background: var(--bg-subtle);
+}
+
+.legendLabelWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legendDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.legendValueWrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.legendValueWrap strong {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.legendValueWrap span {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  min-width: 38px;
+  text-align: right;
+}
+
+.legendTotal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.legendTotal strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.sectionList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sectionRow {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sectionRowMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.78rem;
+}
+
+.sectionRowName {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sectionRowNums {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionRowNums strong {
+  color: var(--text-primary);
+}
+
+.progressTrack {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+/* Chart B: Deceased Records by Year */
+.chartControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.presetGroup {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  gap: 2px;
+}
+
+.presetBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.presetBtn:hover {
+  color: var(--text-primary);
+}
+
+.presetBtnActive {
+  background: var(--primary);
+  color: #FFFFFF;
+}
+
+.presetBtnActive:hover {
+  color: #FFFFFF;
+}
+
+.compactSelect {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chartScroll {
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.barSvg {
+  width: 100%;
+  min-width: 440px;
+  height: auto;
+  display: block;
+}
+
+.gridLine {
+  stroke: var(--border-subtle);
+  stroke-dasharray: 3 3;
+}
+
+.axisLabel {
+  fill: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.axisLabelStrong {
+  fill: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.barGroup {
+  cursor: pointer;
+}
+
+.barRect {
+  transition: opacity 0.15s ease;
+}
+
+.barVal {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.barValPeak {
+  fill: var(--brass-text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chartFooterStrip {
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+}
+
+.footerPrimary {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.footerStats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.footerStats strong {
+  color: var(--text-primary);
+}
+
+.footerHint {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.yoyUp {
+  color: var(--status-err-text) !important;
+}
+
+.yoyDown {
+  color: var(--status-ok-text) !important;
+}
+
+/* ---- 4 & 5. Bottom Grid: Payment Overview + Recent Activities ---- */
+.bottomGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+/* Rental Payment Overview */
+.paymentWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: 100%;
+  justify-content: space-between;
+}
+
+.standingHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.standingTitle {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.standingPct {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--primary-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.stackedBar {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+}
+
+.segPaid {
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+.segPartial {
+  background: var(--brass);
+  transition: width 0.3s ease;
+}
+
+.segUnpaid {
+  background: var(--status-err-dot);
+  transition: width 0.3s ease;
+}
+
+.paymentBreakdownGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.paymentStatBox {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.paymentStatLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.paymentStatNum {
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.paymentStatSub {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dotPaid {
+  background: var(--primary);
+}
+
+.dotPartial {
+  background: var(--brass);
+}
+
+.dotUnpaid {
+  background: var(--status-err-dot);
+}
+
+.financialFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.financialItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.financialItem span {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+}
+
+.financialItem strong {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.amountGreen {
+  color: var(--status-ok-text) !important;
+}
+
+.amountRose {
+  color: var(--status-err-text) !important;
+}
+
+.financialDivider {
+  width: 1px;
+  height: 30px;
+  background: var(--border-color);
+}
+
+/* Recent Activities */
+.activityList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.activityRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 0.15s ease;
+}
+
+.activityRow:hover {
+  background: var(--bg-subtle);
+}
+
+.activityBadge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  min-width: 62px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.badgeEmerald {
+  background: var(--status-ok-bg);
+  color: var(--status-ok-text);
+}
+
+.badgeBrass {
+  background: var(--brass-soft);
+  color: var(--brass-text);
+}
+
+.badgeInfo {
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+}
+
+.badgeNeutral {
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-text);
+}
+
+.activityMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.activityTitle {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activityDetail {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activityTime {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 2b. Upcoming 7-Day Rental Payment Notifications ---- */
+.dueNotifSection {
+  width: 100%;
+}
+
+.dueHeadTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dueHeadActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.unreadPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #FAF3E0;
+  border: 1px solid #E3C884;
+  color: #845A10;
+  font-variant-numeric: tabular-nums;
+}
+
+.overdueChipLink {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: #FDF0F0;
+  border: 1px solid #E5B4B4;
+  color: #9B2C2C;
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+
+.overdueChipLink:hover {
+  opacity: 0.85;
+}
+
+.markAllBtn {
+  background: transparent;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.markAllBtn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.markAllBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dueEmptyRow {
+  padding: 14px 4px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.dueNotifList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dueNotifRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, var(--admin-border));
+  background: var(--bg-page);
+  transition: border-color 0.15s ease, background 0.15s ease;
+  flex-wrap: wrap;
+}
+
+.dueNotifUnread {
+  background: #FCFBF7;
+  border-color: #E3D2A3;
+}
+
+.dueNotifInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.dueNotifTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dueUnreadDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brass, #B8913A);
+  flex-shrink: 0;
+}
+
+.duePayorName {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dueTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.dueTag7Days {
+  background: #FAF3E0;
+  border-color: #E3C884;
+  color: #845A10;
+}
+
+.dueTagSoon {
+  background: #FDF0DC;
+  border-color: #E6A962;
+  color: #9A4D09;
+}
+
+.dueTagToday {
+  background: #FDE9DC;
+  border-color: #D97736;
+  color: #9A3412;
+}
+
+.dueDaysBadge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dueNotifMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.dueNotifMeta strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.dueMetaSep {
+  opacity: 0.45;
+}
+
+.dueNotifActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.dueActionLink,
+.dueActionLinkPrimary,
+.dueMarkReadBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.dueActionLink {
+  border: 1px solid var(--admin-border);
+  background: var(--admin-panel-bg);
+  color: var(--text-primary);
+}
+
+.dueActionLink:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.dueActionLinkPrimary {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #FFFFFF;
+}
+
+.dueActionLinkPrimary:hover {
+  background: var(--primary-secondary);
+}
+
+.dueMarkReadBtn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.dueMarkReadBtn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+/* ---- Responsive Breakpoints ---- */
+@media (max-width: 1120px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .analyticsGrid,
+  .bottomGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpiGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .paymentBreakdownGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .financialDivider {
+    display: none;
+  }
+
+  .headerText h2 {
+    font-size: 1.65rem;
+  }
+
+  .kpiValue {
+    font-size: 1.65rem;
+  }
+}

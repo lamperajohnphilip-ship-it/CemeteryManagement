@@ -18,6 +18,7 @@ import { getSmsRuntimeConfig } from '../../lib/sms-control';
 import { isEmailVerifiedRecently, clearVerifiedEmailSession } from './otp';
 import { requireAdmin } from '../../lib/auth';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
+import { sanitizeDeathCertificateUrl } from '../../lib/death-cert-url';
 
 function safeRevalidate(path: string) {
   invalidateServerCache('inquiries', 'overview', 'notifications', 'sms');
@@ -78,6 +79,25 @@ export async function submitInquiry(data: {
       };
     }
 
+    const safeCertUrl =
+      data.deathCertificateMethod === 'UPLOAD'
+        ? sanitizeDeathCertificateUrl(data.deathCertificateUrl)
+        : null;
+    if (data.deathCertificateMethod === 'UPLOAD' && !safeCertUrl) {
+      return {
+        success: false,
+        message: 'Invalid Death Certificate upload reference. Please upload the document again.',
+      };
+    }
+
+    const normalizedContact = normalizePhilippineNumber(data.CONTACT.trim());
+    if (!isValidPhilippineNumber(normalizedContact)) {
+      return {
+        success: false,
+        message: 'Please provide a valid Philippine mobile number (e.g., 09171234567 or +639171234567).',
+      };
+    }
+
     const initialDocStatus =
       data.deathCertificateMethod === 'PHYSICAL'
         ? 'For Physical Submission'
@@ -99,7 +119,7 @@ export async function submitInquiry(data: {
         APP_ID: data.APP_ID,
         FAMILY_NAME: data.FAMILY_NAME.trim(),
         email: emailClean,
-        CONTACT: data.CONTACT.trim(),
+        CONTACT: normalizedContact,
         relationship: data.relationship || 'Relative',
         address: data.address?.trim() || null,
         reason: data.reason.trim(),
@@ -109,9 +129,9 @@ export async function submitInquiry(data: {
         TIME: data.TIME?.trim() || null,
         notes: data.notes?.trim() || null,
         deathCertificateMethod: data.deathCertificateMethod || null,
-        deathCertificateUrl: data.deathCertificateUrl || null,
-        deathCertificateFileName: data.deathCertificateFileName || null,
-        deathCertificateMime: data.deathCertificateMime || null,
+        deathCertificateUrl: safeCertUrl,
+        deathCertificateFileName: safeCertUrl ? data.deathCertificateFileName || null : null,
+        deathCertificateMime: safeCertUrl ? data.deathCertificateMime || null : null,
         documentStatus: initialDocStatus,
         STATUS: 'Pending',
         emailVerified: true,
@@ -140,6 +160,7 @@ export async function submitInquiry(data: {
         burialDate: formattedDate,
         burialTime: data.TIME,
         remarks: data.notes,
+        submissionDate: record.createdAt,
       });
     } catch (emailErr) {
       console.warn('Initial receipt email dispatch warning:', emailErr);
@@ -250,6 +271,18 @@ export async function createAdminInquiry(data: {
       };
     }
 
+    const safeCertUrl =
+      method === 'UPLOAD' ? sanitizeDeathCertificateUrl(data.deathCertificateUrl) : null;
+    if (method === 'UPLOAD' && !safeCertUrl) {
+      return {
+        success: false,
+        message: 'Invalid Death Certificate upload reference. Please upload the file again.',
+      };
+    }
+
+    const normContact = normalizePhilippineNumber(data.CONTACT.trim());
+    const finalContact = isValidPhilippineNumber(normContact) ? normContact : data.CONTACT.trim();
+
     const now = new Date();
     const dateStamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
     let appId = `INQ-${dateStamp}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -266,7 +299,7 @@ export async function createAdminInquiry(data: {
         APP_ID: appId,
         FAMILY_NAME: data.FAMILY_NAME.trim(),
         email: emailClean || '',
-        CONTACT: data.CONTACT.trim(),
+        CONTACT: finalContact,
         relationship: data.relationship?.trim() || 'Relative',
         address: data.address?.trim() || null,
         reason: data.reason.trim(),
@@ -276,9 +309,9 @@ export async function createAdminInquiry(data: {
         TIME: data.TIME?.trim() || null,
         notes: data.notes?.trim() || null,
         deathCertificateMethod: method,
-        deathCertificateUrl: method === 'UPLOAD' ? data.deathCertificateUrl || null : null,
-        deathCertificateFileName: method === 'UPLOAD' ? data.deathCertificateFileName || null : null,
-        deathCertificateMime: method === 'UPLOAD' ? data.deathCertificateMime || null : null,
+        deathCertificateUrl: safeCertUrl,
+        deathCertificateFileName: safeCertUrl ? data.deathCertificateFileName || null : null,
+        deathCertificateMime: safeCertUrl ? data.deathCertificateMime || null : null,
         documentStatus: initialDocStatus,
         STATUS: 'Pending',
         emailVerified: Boolean(emailClean),
@@ -482,8 +515,8 @@ export async function acceptInquiry(id: number, remarks?: string) {
           scheduleTime: existing.TIME,
         });
 
-        // Check global SMS ON/OFF setting first so disabled SMS never touches Semaphore
-        const smsRuntimeConfig = await getSmsRuntimeConfig();
+        // Fresh DB check of global SMS ON/OFF setting first so disabled SMS never touches Semaphore
+        const smsRuntimeConfig = await getSmsRuntimeConfig({ bypassCache: true });
         if (!smsRuntimeConfig.smsEnabled) {
           smsSkipped = true;
           smsDisabled = true;
@@ -682,13 +715,32 @@ export async function rejectInquiry(id: number, reason?: string) {
       };
     }
 
-    const updatedRecord = await prisma.inquiries.update({
-      where: { id },
+    // Atomic state transition prevents double-click race conditions from sending duplicate SMS/emails
+    const atomicUpdate = await prisma.inquiries.updateMany({
+      where: {
+        id,
+        STATUS: { notIn: ['Rejected', 'REJECTED', 'rejected'] },
+      },
       data: {
         STATUS: 'Rejected',
         remarks: reason?.trim() || existing.remarks,
       },
     });
+
+    if (atomicUpdate.count === 0) {
+      return {
+        success: false,
+        message: `Inquiry ${existing.APP_ID} has already been marked as Rejected.`,
+        record: existing,
+      };
+    }
+
+    const updatedRecord =
+      (await prisma.inquiries.findUnique({ where: { id } })) || {
+        ...existing,
+        STATUS: 'Rejected',
+        remarks: reason?.trim() || existing.remarks,
+      };
 
     // Record audit log
     try {
@@ -734,34 +786,52 @@ export async function rejectInquiry(id: number, reason?: string) {
     let smsError: string | undefined;
 
     if (existing.CONTACT && existing.CONTACT.trim()) {
-      const rejectSms = buildInquiryStatusSms({
-        applicantName: existing.FAMILY_NAME,
-        appId: existing.APP_ID,
-        status: 'Rejected',
-        deceasedName: existing.DECEASED,
-        reasonOrNote: reason || undefined,
-      });
-      try {
-        const smsResult = await sendSmsNotification({
-          recipient: existing.CONTACT.trim(),
-          recipientName: existing.FAMILY_NAME,
-          message: rejectSms,
-          type: 'INQUIRY_REJECTED',
-          sentBy: admin.name || 'System Administrator',
+      // Idempotency guard: prevent duplicate rejection SMS if one was already accepted for this inquiry
+      const existingRejectionSms = await prisma.smsNotification.findFirst({
+        where: {
           inquiryId: existing.id,
+          type: 'INQUIRY_REJECTED',
+          status: { in: ['Pending', 'Queued', 'Sent', 'Delivered'] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (existingRejectionSms) {
+        smsSent = true;
+        smsStatus = existingRejectionSms.status;
+        smsMessageId = existingRejectionSms.semaphoreId || null;
+        smsLogId = existingRejectionSms.id;
+        smsRecipient = existingRejectionSms.recipient;
+      } else {
+        const rejectSms = buildInquiryStatusSms({
+          applicantName: existing.FAMILY_NAME,
+          appId: existing.APP_ID,
+          status: 'Rejected',
+          deceasedName: existing.DECEASED,
+          reasonOrNote: reason || undefined,
         });
-        smsSent = smsResult.success;
-        smsSkipped = Boolean((smsResult as any).skipped);
-        smsDisabled = Boolean((smsResult as any).disabled);
-        smsInsufficientCredits = Boolean((smsResult as any).insufficientCredits);
-        smsStatus = smsResult.status || (smsResult.success ? 'Queued' : 'Failed');
-        smsMessageId = smsResult.messageId || null;
-        smsLogId = (smsResult as any).smsLogId || null;
-        smsRecipient = smsResult.recipient || existing.CONTACT.trim();
-        if (!smsResult.success) smsError = smsResult.error;
-      } catch (smsErr: any) {
-        smsStatus = 'Failed';
-        smsError = smsErr?.message || 'Unexpected error sending rejection SMS.';
+        try {
+          const smsResult = await sendSmsNotification({
+            recipient: existing.CONTACT.trim(),
+            recipientName: existing.FAMILY_NAME,
+            message: rejectSms,
+            type: 'INQUIRY_REJECTED',
+            sentBy: admin.name || 'System Administrator',
+            inquiryId: existing.id,
+          });
+          smsSent = smsResult.success;
+          smsSkipped = Boolean((smsResult as any).skipped);
+          smsDisabled = Boolean((smsResult as any).disabled);
+          smsInsufficientCredits = Boolean((smsResult as any).insufficientCredits);
+          smsStatus = smsResult.status || (smsResult.success ? 'Queued' : 'Failed');
+          smsMessageId = smsResult.messageId || null;
+          smsLogId = (smsResult as any).smsLogId || null;
+          smsRecipient = smsResult.recipient || existing.CONTACT.trim();
+          if (!smsResult.success) smsError = smsResult.error;
+        } catch (smsErr: any) {
+          smsStatus = 'Failed';
+          smsError = smsErr?.message || 'Unexpected error sending rejection SMS.';
+        }
       }
     }
 
@@ -876,6 +946,7 @@ export async function resendInquiryEmail(id: number, type: 'acceptance' | 'rejec
         burialDate: formattedDate,
         burialTime: existing.TIME,
         remarks: existing.remarks,
+        submissionDate: existing.createdAt,
       });
 
       return {
@@ -949,8 +1020,9 @@ export async function updateInquiryStatus(id: number, status: string, remarks?: 
 
 export async function getPendingInquiriesCount() {
   try {
+    await requireAdmin();
     const count = await prisma.inquiries.count({
-      where: { STATUS: 'Pending' },
+      where: { STATUS: { in: ['Pending', 'PENDING', 'pending'] } },
     });
     return { success: true, count };
   } catch (error: any) {
@@ -987,7 +1059,7 @@ export async function verifyDocument(
       where: { id },
       data: {
         documentStatus: status,
-        documentNotes: notes?.trim() || existing.documentNotes,
+        documentNotes: notes !== undefined ? (notes.trim() || null) : existing.documentNotes,
         documentVerifiedAt: new Date(),
         documentVerifiedBy: admin.name || admin.email,
       },
@@ -1173,28 +1245,6 @@ export async function retryInquiryApprovalSms(id: number, recipientOverride?: st
       };
     }
 
-    // Prevent accidental duplicate retry if an approval SMS was already accepted/delivered
-    const alreadyAcceptedSms = await prisma.smsNotification.findFirst({
-      where: {
-        inquiryId: existing.id,
-        type: 'INQUIRY_APPROVED',
-        status: { in: ['Pending', 'Queued', 'Sent', 'Delivered'] },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (alreadyAcceptedSms && !recipientOverride?.trim()) {
-      return {
-        success: false,
-        alreadySent: true,
-        status: alreadyAcceptedSms.status,
-        messageId: alreadyAcceptedSms.semaphoreId || null,
-        smsLogId: alreadyAcceptedSms.id,
-        recipient: alreadyAcceptedSms.recipient,
-        error: `An approval SMS for ${existing.APP_ID} was already accepted (${alreadyAcceptedSms.status}, ID #${alreadyAcceptedSms.semaphoreId || 'N/A'}). Use "Send SMS" to compose a new custom message if needed.`,
-      };
-    }
-
     const rawPhone = (recipientOverride?.trim() || existing.CONTACT || '').trim();
     if (!rawPhone) {
       return {
@@ -1210,6 +1260,32 @@ export async function retryInquiryApprovalSms(id: number, recipientOverride?: st
         success: false,
         status: 'Failed',
         error: `Invalid Philippine mobile number "${rawPhone}". Use an 11-digit number starting with 09 (e.g., 09171234567).`,
+      };
+    }
+
+    // Prevent accidental duplicate retry if an approval SMS was already accepted for this exact number
+    const alreadyAcceptedSms = await prisma.smsNotification.findFirst({
+      where: {
+        inquiryId: existing.id,
+        type: 'INQUIRY_APPROVED',
+        status: { in: ['Pending', 'Queued', 'Sent', 'Delivered'] },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const prevNorm = alreadyAcceptedSms
+      ? normalizePhilippineNumber(alreadyAcceptedSms.recipient) || alreadyAcceptedSms.recipient
+      : null;
+
+    if (alreadyAcceptedSms && (!recipientOverride?.trim() || prevNorm === normalizedPhone)) {
+      return {
+        success: false,
+        alreadySent: true,
+        status: alreadyAcceptedSms.status,
+        messageId: alreadyAcceptedSms.semaphoreId || null,
+        smsLogId: alreadyAcceptedSms.id,
+        recipient: alreadyAcceptedSms.recipient,
+        error: `An approval SMS for ${existing.APP_ID} was already accepted for ${alreadyAcceptedSms.recipient} (${alreadyAcceptedSms.status}, ID #${alreadyAcceptedSms.semaphoreId || 'N/A'}). Use "Send SMS" to compose a new custom message if needed.`,
       };
     }
 
@@ -1302,6 +1378,128 @@ export async function retryInquiryApprovalSms(id: number, recipientOverride?: st
  */
 export async function refreshInquirySmsStatuses(inquiryId: number) {
   return syncInquirySmsStatuses(inquiryId);
+}
+
+/**
+ * Permanently deletes an inquiry record from the database (Admin only).
+ * Related SMS & Email logs preserve their audit history via onDelete: SetNull.
+ */
+export async function deleteInquiry(id: number) {
+  try {
+    const session = await requireAdmin();
+
+    if (!Number.isInteger(id) || id <= 0) {
+      return { success: false, message: 'Invalid inquiry ID.' };
+    }
+
+    const existing = await prisma.inquiries.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        APP_ID: true,
+        FAMILY_NAME: true,
+        STATUS: true,
+        reason: true,
+      },
+    });
+
+    if (!existing) {
+      return { success: false, message: 'Inquiry not found or already deleted.' };
+    }
+
+    await prisma.inquiries.delete({ where: { id } });
+
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          activity: `Deleted inquiry ${existing.APP_ID} (${existing.FAMILY_NAME})`,
+          category: 'INQUIRY_DELETED',
+          admin: session.name || session.email,
+          status: 'Success',
+          details: `Removed inquiry ${existing.APP_ID} · Subject: ${existing.reason} · Previous status: ${existing.STATUS}`,
+        },
+      });
+    } catch {}
+
+    safeRevalidate('/admin/inquiries');
+    safeRevalidate('/admin/dashboard');
+
+    return {
+      success: true,
+      message: `Inquiry ${existing.APP_ID} (${existing.FAMILY_NAME}) has been deleted.`,
+    };
+  } catch (error: any) {
+    console.error('Failed to delete inquiry:', error);
+    return {
+      success: false,
+      message: error?.message || 'Failed to delete inquiry.',
+    };
+  }
+}
+
+/**
+ * Permanently deletes all inquiry records — or all inquiries in a specific category
+ * (e.g. "Burial", "Payment Inquiries", "Certificate for Transfer", "Other Inquiries") — (Admin only).
+ * Related SMS & Email logs preserve their audit history via onDelete: SetNull.
+ */
+export async function deleteAllInquiries(category?: string) {
+  try {
+    const session = await requireAdmin();
+
+    const cleanCategory = (category || '').trim();
+    const isSpecificCategory = Boolean(cleanCategory) && cleanCategory.toUpperCase() !== 'ALL';
+
+    const where = isSpecificCategory
+      ? { reason: { equals: cleanCategory, mode: 'insensitive' as const } }
+      : {};
+
+    const total = await prisma.inquiries.count({ where });
+    if (total === 0) {
+      return {
+        success: true,
+        deletedCount: 0,
+        message: isSpecificCategory
+          ? `No "${cleanCategory}" inquiries found to delete.`
+          : 'No inquiries to delete.',
+      };
+    }
+
+    const result = await prisma.inquiries.deleteMany({ where });
+
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          activity: isSpecificCategory
+            ? `Deleted all "${cleanCategory}" inquiries (${result.count} record${result.count === 1 ? '' : 's'})`
+            : `Cleared all inquiries (${result.count} record${result.count === 1 ? '' : 's'} deleted)`,
+          category: 'INQUIRY_DELETED',
+          admin: session.name || session.email,
+          status: 'Success',
+          details: isSpecificCategory
+            ? `Bulk deleted ${result.count} inquiry record(s) in category "${cleanCategory}".`
+            : `Bulk deleted all ${result.count} inquiry record(s) from Inquiry Management.`,
+        },
+      });
+    } catch {}
+
+    safeRevalidate('/admin/inquiries');
+    safeRevalidate('/admin/dashboard');
+
+    return {
+      success: true,
+      deletedCount: result.count,
+      message: isSpecificCategory
+        ? `Deleted ${result.count} "${cleanCategory}" inquiry record${result.count === 1 ? '' : 's'}.`
+        : `Deleted all ${result.count} inquiry record${result.count === 1 ? '' : 's'}.`,
+    };
+  } catch (error: any) {
+    console.error('Failed to delete inquiries:', error);
+    return {
+      success: false,
+      deletedCount: 0,
+      message: error?.message || 'Failed to delete inquiries.',
+    };
+  }
 }
 
 

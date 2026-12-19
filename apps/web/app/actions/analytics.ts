@@ -15,6 +15,10 @@ import {
 } from '../../lib/cemetery-map';
 import { buildDeceasedRentalTimeline } from '../../lib/rental-timeline';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
+import {
+  getActiveDueDateNotifications,
+  type PersistedDueNotificationItem,
+} from '../../lib/due-date-notifications';
 
 const CEMETERY_MAP_KEY = 'grave-mapping';
 
@@ -87,6 +91,15 @@ export interface RecentOverviewRecord {
   createdAt: string;
 }
 
+export interface RecentActivityItem {
+  id: string;
+  title: string;
+  detail: string;
+  category: 'record' | 'payment' | 'inquiry' | 'admin';
+  timestamp: string;
+  href: string;
+}
+
 export interface CemeteryOverviewAnalyticsResult {
   summaryCards: {
     totalDeceasedRecords: number;
@@ -103,6 +116,10 @@ export interface CemeteryOverviewAnalyticsResult {
   occupancy: CemeteryOccupancyAnalytics;
   payments: PaymentRentalOverview;
   recentRecords: RecentOverviewRecord[];
+  recentActivities: RecentActivityItem[];
+  upcomingDueNotifications: PersistedDueNotificationItem[];
+  unreadUpcomingDueCount: number;
+  overdueDueCount: number;
 }
 
 function round1(n: number): number {
@@ -192,7 +209,7 @@ export async function getMortalityAnalytics(params?: {
 }
 
 /**
- * Centralized server action powering the unified Admin Cemetery Overview.
+ * Centralized server action powering the unified Admin Dashboard.
  * Queries live PostgreSQL records once without double-counting any deceased person,
  * grave plot, payor, or payment transaction.
  */
@@ -201,11 +218,15 @@ export async function getCemeteryOverviewAnalytics(params?: {
   yearStart?: number | null;
   yearEnd?: number | null;
   sectionBlock?: string | null;
+  bypassCache?: boolean;
 }): Promise<{ success: boolean; data?: CemeteryOverviewAnalyticsResult; error?: string }> {
   try {
     await requireAdmin();
 
     const includeArchived = Boolean(params?.includeArchived);
+    if (params?.bypassCache) {
+      invalidateServerCache('overview');
+    }
 
     // Cache the heavy PostgreSQL base snapshot so year/section filter switches & repeat visits are instant
     const baseSnapshot = await getOrSetServerCache(
@@ -218,6 +239,8 @@ export async function getCemeteryOverviewAnalytics(params?: {
           archivedDeceasedForAnalytics,
           countsRow,
           mapState,
+          recentAuditLogs,
+          recentInquiries,
         ] = await Promise.all([
           prisma.deceasedRecord.findMany({
             where: { NOT: { isArchived: true } },
@@ -225,6 +248,7 @@ export async function getCemeteryOverviewAnalytics(params?: {
               id: true,
               REF_NO: true,
               NAME_OF_DECEASED: true,
+              PAYORS_NAME: true,
               DATE_OF_BIRTH: true,
               DATE_OF_DEATH: true,
               burialDate: true,
@@ -239,7 +263,10 @@ export async function getCemeteryOverviewAnalytics(params?: {
               payorId: true,
               annualRentalRate: true,
               lastPaymentYear: true,
+              TOTAL_DUE: true,
               PAID: true,
+              BALANCE: true,
+              createdAt: true,
               payments: {
                 where: { NOT: { isArchived: true } },
                 select: {
@@ -291,13 +318,49 @@ export async function getCemeteryOverviewAnalytics(params?: {
           >`
             SELECT
               (SELECT COUNT(*) FROM "payors") AS "totalPayors",
-              (SELECT COUNT(*) FROM "payment_records" WHERE "isArchived" IS NOT TRUE AND "isPlaceholder" = false AND "PAID" > 0) AS "recordedPaymentsCount",
+              (
+                SELECT COUNT(*)
+                FROM "payment_records" p
+                LEFT JOIN "deceased_records" d ON d."id" = p."deceasedRecordId"
+                WHERE p."isArchived" IS NOT TRUE
+                  AND p."isPlaceholder" = false
+                  AND p."PAID" > 0
+                  AND (p."paymentType" IS NULL OR p."paymentType" <> 'BALANCE_RESET')
+                  AND (d."id" IS NULL OR d."isArchived" IS NOT TRUE)
+              ) AS "recordedPaymentsCount",
               (SELECT COUNT(*) FROM "inquiries" WHERE "STATUS" IN ('Pending', 'PENDING', 'pending')) AS "pendingInquiriesCount"
           `,
           prisma.cemeteryMapState.findUnique({
             where: { cemetery: CEMETERY_MAP_KEY },
             select: { draftData: true, updatedAt: true },
           }),
+          prisma.adminAuditLog
+            .findMany({
+              take: 6,
+              orderBy: { createdAt: 'desc' },
+              select: {
+                id: true,
+                activity: true,
+                category: true,
+                admin: true,
+                createdAt: true,
+              },
+            })
+            .catch(() => []),
+          prisma.inquiries
+            .findMany({
+              take: 4,
+              orderBy: { createdAt: 'desc' },
+              select: {
+                id: true,
+                APP_ID: true,
+                FAMILY_NAME: true,
+                DECEASED: true,
+                STATUS: true,
+                createdAt: true,
+              },
+            })
+            .catch(() => []),
         ]);
 
         const totalPayors = Number(countsRow[0]?.totalPayors ?? 0);
@@ -538,6 +601,99 @@ export async function getCemeteryOverviewAnalytics(params?: {
           };
         }
 
+        // Build unified chronological recent activities from live database records
+        const activityPool: Array<RecentActivityItem & { _ts: number }> = [];
+
+        for (const rec of activeDeceased
+          .slice()
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 4)) {
+          const ts = new Date(rec.createdAt).getTime();
+          activityPool.push({
+            id: `dec-${rec.id}`,
+            title: rec.NAME_OF_DECEASED?.trim() || 'Incomplete Deceased Record',
+            detail: rec.graveLocation
+              ? `Deceased record · ${rec.graveLocation}`
+              : `Deceased record · ${rec.REF_NO}`,
+            category: 'record',
+            timestamp: new Date(rec.createdAt).toISOString(),
+            href: '/admin/deceased-information',
+            _ts: ts,
+          });
+        }
+
+        const recentRealPayments = activeDeceased
+          .flatMap((rec) =>
+            (rec.payments || [])
+              .filter(
+                (p) =>
+                  !p.isPlaceholder &&
+                  p.paymentType !== 'BALANCE_RESET' &&
+                  (Number(p.PAID) || 0) > 0
+              )
+              .map((p) => ({
+                id: p.id,
+                amount: Number(p.PAID) || 0,
+                deceased: rec.NAME_OF_DECEASED?.trim() || rec.REF_NO,
+                payor: rec.PAYORS_NAME?.trim() || '',
+                orNo: p.OR_NO || p.REF_NO,
+                createdAt: p.createdAt,
+              }))
+          )
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 4);
+
+        for (const pay of recentRealPayments) {
+          const ts = new Date(pay.createdAt).getTime();
+          activityPool.push({
+            id: `pay-${pay.id}`,
+            title: `₱${pay.amount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} payment recorded`,
+            detail: `${pay.payor ? `${pay.payor} · ` : ''}${pay.deceased}${pay.orNo ? ` (${pay.orNo})` : ''}`,
+            category: 'payment',
+            timestamp: new Date(pay.createdAt).toISOString(),
+            href: '/admin/payment-records',
+            _ts: ts,
+          });
+        }
+
+        for (const inq of recentInquiries) {
+          const ts = new Date(inq.createdAt).getTime();
+          activityPool.push({
+            id: `inq-${inq.id}`,
+            title: `Inquiry ${inq.APP_ID} · ${inq.STATUS}`,
+            detail: `${inq.FAMILY_NAME}${inq.DECEASED ? ` — ${inq.DECEASED}` : ''}`,
+            category: 'inquiry',
+            timestamp: new Date(inq.createdAt).toISOString(),
+            href: '/admin/inquiries',
+            _ts: ts,
+          });
+        }
+
+        for (const log of recentAuditLogs) {
+          const ts = new Date(log.createdAt).getTime();
+          activityPool.push({
+            id: `log-${log.id}`,
+            title: log.activity,
+            detail: `${log.admin} · ${log.category.replace(/_/g, ' ').toLowerCase()}`,
+            category: 'admin',
+            timestamp: new Date(log.createdAt).toISOString(),
+            href: '/admin/settings',
+            _ts: ts,
+          });
+        }
+
+        const recentActivities: RecentActivityItem[] = activityPool
+          .sort((a, b) => b._ts - a._ts)
+          .slice(0, 6)
+          .map((item) => ({
+            id: item.id,
+            title: item.title,
+            detail: item.detail,
+            category: item.category,
+            timestamp: item.timestamp,
+            href: item.href,
+          }));
+
         return {
           mortalityInputs,
           summaryCards: {
@@ -567,31 +723,50 @@ export async function getCemeteryOverviewAnalytics(params?: {
             assignedDeceasedCount,
             unassignedDeceasedCount,
           },
+          recentActivities,
         };
       }
     );
 
-    const mortality = computeMortalityAnalytics(baseSnapshot.mortalityInputs, {
-      yearStart: params?.yearStart ?? null,
-      yearEnd: params?.yearEnd ?? null,
-      sectionBlock: params?.sectionBlock ?? null,
-    });
+    const [mortality, dueNotifications] = await Promise.all([
+      Promise.resolve(
+        computeMortalityAnalytics(baseSnapshot.mortalityInputs, {
+          yearStart: params?.yearStart ?? null,
+          yearEnd: params?.yearEnd ?? null,
+          sectionBlock: params?.sectionBlock ?? null,
+        })
+      ),
+      getActiveDueDateNotifications({ forceSync: Boolean(params?.bypassCache) }).catch(() => ({
+        manilaDate: '',
+        upcoming: [] as PersistedDueNotificationItem[],
+        overdue: [] as PersistedDueNotificationItem[],
+        unreadUpcomingCount: 0,
+        unreadOverdueCount: 0,
+      })),
+    ]);
 
     return {
       success: true,
       data: {
         summaryCards: baseSnapshot.summaryCards,
-        mortality,
+        mortality: {
+          ...mortality,
+          records: [], // Omit raw record list from dashboard payload to minimize serialization overhead
+        },
         occupancy: baseSnapshot.occupancy,
         payments: baseSnapshot.payments,
         recentRecords: [],
+        recentActivities: baseSnapshot.recentActivities,
+        upcomingDueNotifications: dueNotifications.upcoming,
+        unreadUpcomingDueCount: dueNotifications.unreadUpcomingCount,
+        overdueDueCount: dueNotifications.overdue.length,
       },
     };
   } catch (error: any) {
     console.error('Error computing unified cemetery overview analytics:', error);
     return {
       success: false,
-      error: error?.message || 'Failed to load cemetery overview analytics.',
+      error: error?.message || 'Failed to load dashboard analytics.',
     };
   }
 }
@@ -618,7 +793,7 @@ export async function updateDeceasedCauseOfDeath(
 
     invalidateServerCache('overview', 'deceased');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     return { success: true, normalizedCause: normalized };
   } catch (error: any) {
     console.error('Error updating cause of death:', error);
@@ -652,7 +827,7 @@ export async function bulkUpdateCausesOfDeath(
 
     invalidateServerCache('overview', 'deceased');
     revalidatePath('/admin/deceased-information');
-    revalidatePath('/admin/cemetery-overview');
+    revalidatePath('/admin/dashboard');
     return { success: true, updatedCount: validUpdates.length };
   } catch (error: any) {
     console.error('Error bulk updating causes of death:', error);

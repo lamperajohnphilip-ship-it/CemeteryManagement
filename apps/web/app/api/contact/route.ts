@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../lib/prisma';
 import { sendOutgoingEmail } from '../../../lib/email';
+import {
+  renderEmailShell,
+  renderDetailCard,
+  renderStatusPill,
+  EMAIL_COLORS,
+} from '../../../lib/email-templates';
 
 export const dynamic = 'force-dynamic';
 
@@ -134,36 +140,31 @@ export async function POST(req: NextRequest) {
         'Message:',
         message,
       ].join('\n'),
-      html: `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>Contact Us Message</title></head>
-<body style="margin:0;padding:24px;background:#f4f7f5;font-family:'Segoe UI',Roboto,sans-serif;color:#112a1e;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d5e2da;border-radius:12px;overflow:hidden;">
-    <tr>
-      <td style="background:#14532d;padding:24px 28px;border-bottom:3px solid #c59b5f;">
-        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#e6d0a8;margin-bottom:4px;">ETERNAL REST · CONTACT US MESSAGE</div>
-        <h1 style="margin:0;color:#ffffff;font-size:20px;">${safeSubject}</h1>
-        <div style="margin-top:8px;font-size:12px;color:#d6e7dd;">Reference: <strong>${refId}</strong> · ${escapeHtml(sentAtManila)}</div>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:24px 28px;">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="background:#f4f7f5;border:1px solid #e2e8e4;border-radius:8px;font-size:14px;margin-bottom:20px;">
-          <tr><td width="110" style="color:#4b6356;font-weight:600;">Sender:</td><td>${safeName}</td></tr>
-          <tr><td style="color:#4b6356;font-weight:600;">Email:</td><td><a href="mailto:${safeEmail}" style="color:#14532d;">${safeEmail}</a></td></tr>
-          <tr><td style="color:#4b6356;font-weight:600;">Phone:</td><td>${safePhone}</td></tr>
-          <tr><td style="color:#4b6356;font-weight:600;">Topic:</td><td>${safeSubject}</td></tr>
-        </table>
-        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#4b6356;font-weight:600;margin-bottom:8px;">Message</div>
-        <div style="padding:16px;background:#fafbf9;border-left:3px solid #14532d;border-radius:6px;font-size:14px;line-height:1.7;color:#112a1e;">
-          ${safeMessageHtml}
-        </div>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`,
+      html: renderEmailShell({
+        pageTitle: `Contact Us Message – ${refId}`,
+        preheader: `New Contact Us message from ${name}: ${subject}`,
+        bodyHtml: `
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin:0 0 20px 0;padding-bottom:16px;border-bottom:1px solid ${EMAIL_COLORS.border};">
+            <tr>
+              <td>
+                <div style="margin:0 0 10px 0;">${renderStatusPill('Contact Message', 'security')}</div>
+                <h1 style="margin:0 0 6px 0;font-size:21px;font-weight:700;color:${EMAIL_COLORS.emerald};line-height:1.3;">${safeSubject}</h1>
+                <div style="font-size:13px;color:${EMAIL_COLORS.mutedText};">Reference: <strong style="color:${EMAIL_COLORS.darkText};">${refId}</strong> · ${escapeHtml(sentAtManila)}</div>
+              </td>
+            </tr>
+          </table>
+          ${renderDetailCard('Sender Details', [
+            { label: 'Sender', valueHtml: safeName },
+            { label: 'Email', valueHtml: `<a href="mailto:${safeEmail}" style="color:${EMAIL_COLORS.emerald};text-decoration:none;">${safeEmail}</a>` },
+            { label: 'Phone', valueHtml: safePhone },
+            { label: 'Topic', valueHtml: safeSubject },
+          ])}
+          <div style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:${EMAIL_COLORS.mutedText};margin:0 0 8px 0;">Message</div>
+          <div style="padding:14px 16px;background-color:${EMAIL_COLORS.ivory};border:1px solid ${EMAIL_COLORS.border};border-left:3px solid ${EMAIL_COLORS.emerald};border-radius:8px;font-size:14px;line-height:1.65;color:${EMAIL_COLORS.darkText};">
+            ${safeMessageHtml}
+          </div>
+        `,
+      }),
     });
 
     if (!officeResult.success) {
@@ -197,32 +198,32 @@ export async function POST(req: NextRequest) {
         'Warm regards,',
         'Municipality of Jasaan Cemetery Office (MEEDO)',
       ].join('\n'),
-      html: `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><title>Message Received</title></head>
-<body style="margin:0;padding:24px;background:#f4f7f5;font-family:'Segoe UI',Roboto,sans-serif;color:#112a1e;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d5e2da;border-radius:12px;overflow:hidden;">
-    <tr>
-      <td style="background:#14532d;padding:24px 28px;border-bottom:3px solid #c59b5f;">
-        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#e6d0a8;margin-bottom:4px;">MUNICIPALITY OF JASAAN · CEMETERY OFFICE</div>
-        <h1 style="margin:0;color:#ffffff;font-size:20px;">Message Received</h1>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:24px 28px;font-size:14px;line-height:1.7;">
-        <p style="margin:0 0 14px;">Dear <strong>${safeName}</strong>,</p>
-        <p style="margin:0 0 16px;color:#4b6356;">Thank you for reaching out to us. Your message has been received under reference <strong>${refId}</strong>. Our office staff will review it and reply during office hours (Monday to Friday, 8:00 AM – 5:00 PM).</p>
-        <div style="padding:14px 16px;background:#f4f7f5;border-radius:8px;border:1px solid #e2e8e4;margin-bottom:18px;">
-          <div style="font-size:12px;color:#4b6356;margin-bottom:4px;"><strong>Topic:</strong> ${safeSubject}</div>
-          <div style="font-size:13px;color:#112a1e;">${safeMessageHtml}</div>
-        </div>
-        <p style="margin:0;color:#4b6356;font-size:13px;">Warm regards,<br/><strong style="color:#14532d;">${escapeHtml(officeName)}</strong></p>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`,
+      html: renderEmailShell({
+        pageTitle: `Message Received – ${refId}`,
+        preheader: `We received your message (${refId}) at the Municipality of Jasaan Cemetery Office.`,
+        bodyHtml: `
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin:0 0 20px 0;padding-bottom:16px;border-bottom:1px solid ${EMAIL_COLORS.border};">
+            <tr>
+              <td>
+                <div style="margin:0 0 10px 0;">${renderStatusPill('Received', 'review')}</div>
+                <h1 style="margin:0 0 6px 0;font-size:22px;font-weight:700;color:${EMAIL_COLORS.emerald};line-height:1.3;">Message Received</h1>
+                <div style="font-size:13px;color:${EMAIL_COLORS.mutedText};">Reference ID: <strong style="color:${EMAIL_COLORS.darkText};">${refId}</strong></div>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:0 0 14px 0;font-size:15px;color:${EMAIL_COLORS.darkText};line-height:1.6;">Dear <strong>${safeName}</strong>,</p>
+          <p style="margin:0 0 20px 0;font-size:14px;color:${EMAIL_COLORS.bodyText};line-height:1.65;">
+            Thank you for contacting the Municipality of Jasaan Cemetery Office. Your message has been received, and our staff will respond during office hours (Monday to Friday, 8:00 AM – 5:00 PM).
+          </p>
+          ${renderDetailCard('Message Summary', [
+            { label: 'Reference ID', valueHtml: refId },
+            { label: 'Topic', valueHtml: safeSubject },
+            { label: 'Submitted', valueHtml: escapeHtml(sentAtManila) },
+            { label: 'Message', valueHtml: `<span style="font-weight:400;">${safeMessageHtml}</span>` },
+          ])}
+          <p style="margin:0;font-size:13px;color:${EMAIL_COLORS.mutedText};line-height:1.6;">Warm regards,<br/><strong style="color:${EMAIL_COLORS.emerald};">${escapeHtml(officeName)}</strong></p>
+        `,
+      }),
     }).catch((err) => {
       console.warn('[Contact Us Receipt Email Warning]:', err?.message || err);
     });

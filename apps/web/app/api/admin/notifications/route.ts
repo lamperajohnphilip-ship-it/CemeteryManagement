@@ -1,8 +1,9 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
 import { requireAdmin } from '../../../../lib/auth';
 import { getFeedback } from '../../../actions/feedback';
-import { getOrSetServerCache } from '../../../../lib/server-cache';
+import { getOrSetServerCache, invalidateServerCache } from '../../../../lib/server-cache';
+import { getActiveDueDateNotifications } from '../../../../lib/due-date-notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,8 @@ export interface AdminNotificationItem {
   timestamp: string;
   href: string;
   actionLabel: string;
+  isPersistedDueNotification?: boolean;
+  persistedIsRead?: boolean;
 }
 
 function fmtPhp(val: number): string {
@@ -39,7 +42,7 @@ function fmtPhp(val: number): string {
  *
  * Respects notification preferences configured in SystemSetting.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     await requireAdmin();
   } catch (error: any) {
@@ -50,6 +53,10 @@ export async function GET() {
   }
 
   try {
+    const forceRefresh = request.nextUrl.searchParams.get('refresh') === '1';
+    if (forceRefresh) {
+      invalidateServerCache('notifications', 'feedback');
+    }
     const payload = await getOrSetServerCache(
       'admin:notifications:feed',
       20_000,
@@ -63,6 +70,7 @@ export async function GET() {
           recentPayments,
           smsIssues,
           recentFeedback,
+          dueAlerts,
         ] = await Promise.all([
           // Single SQL round-trip for settings flags + all 3 counts (replaces 4 separate queries)
           prisma.$queryRaw<
@@ -76,6 +84,7 @@ export async function GET() {
               pendingInquiriesCount: bigint;
               unpaidDeceasedCount: bigint;
               needsReviewCount: bigint;
+              latestReviewAt: Date | null;
             }>
           >`
             SELECT
@@ -87,7 +96,8 @@ export async function GET() {
               s."updatedAt" AS "settingsUpdatedAt",
               (SELECT COUNT(*) FROM "inquiries" WHERE "STATUS" IN ('Pending', 'PENDING', 'pending')) AS "pendingInquiriesCount",
               (SELECT COUNT(*) FROM "deceased_records" WHERE "isArchived" IS NOT TRUE AND "BALANCE" > 0) AS "unpaidDeceasedCount",
-              (SELECT COUNT(*) FROM "deceased_records" WHERE "isArchived" IS NOT TRUE AND "needsReview" = true) AS "needsReviewCount"
+              (SELECT COUNT(*) FROM "deceased_records" WHERE "isArchived" IS NOT TRUE AND "needsReview" = true) AS "needsReviewCount",
+              (SELECT MAX("updatedAt") FROM "deceased_records" WHERE "isArchived" IS NOT TRUE AND "needsReview" = true) AS "latestReviewAt"
             FROM (SELECT 1) AS dummy
             LEFT JOIN "system_settings" s ON s.id = 'default'
           `.catch(() => []),
@@ -160,9 +170,16 @@ export async function GET() {
               take: 6,
             })
             .catch(() => []),
-          getFeedback()
+          getFeedback({ bypassCache: forceRefresh })
             .then((res) => (res.success && Array.isArray(res.feedback) ? res.feedback.slice(0, 8) : []))
             .catch(() => []),
+          getActiveDueDateNotifications({ forceSync: forceRefresh }).catch(() => ({
+            manilaDate: '',
+            upcoming: [],
+            overdue: [],
+            unreadUpcomingCount: 0,
+            unreadOverdueCount: 0,
+          })),
         ]);
 
         const meta = settingsAndCounts[0];
@@ -221,19 +238,46 @@ export async function GET() {
           }
         }
 
-        // 3. Overdue / Unpaid Rental Accounts Summary Alert
-        if (allowOverdue && unpaidDeceasedCount > 0) {
+        // 3a. 7-Day Advance Upcoming Rental Payment Notifications (individual, persisted & deduplicated)
+        if (allowOverdue && dueAlerts.upcoming.length > 0) {
+          for (const item of dueAlerts.upcoming.slice(0, 12)) {
+            const targetHref = item.payorId
+              ? `/admin/sms?payor=${encodeURIComponent(item.payorId)}`
+              : `/admin/payment-records?search=${encodeURIComponent(item.deceasedName)}`;
+            notifications.push({
+              id: item.id,
+              category: 'payment',
+              severity: item.daysRemaining <= 3 ? 'urgent' : 'warning',
+              title: `Upcoming Rental Due: ${item.payorName}`,
+              description: `${item.deceasedName} · Due ${item.dueDateDisplay} (${item.daysRemainingLabel}) · ${fmtPhp(item.amountDue)}`,
+              meta: item.paymentStatus,
+              timestamp: item.updatedAt || item.createdAt,
+              href: targetHref,
+              actionLabel: item.payorId ? 'View Payor' : 'View Payment',
+              isPersistedDueNotification: true,
+              persistedIsRead: item.isRead,
+            });
+          }
+        }
+
+        // 3b. Overdue Rental Accounts Alert (handled separately from 7-day upcoming notifications)
+        const overdueTotal = dueAlerts.overdue.length > 0 ? dueAlerts.overdue.length : unpaidDeceasedCount;
+        if (allowOverdue && overdueTotal > 0) {
+          const latestOverdueTs =
+            dueAlerts.overdue[0]?.updatedAt ||
+            dueAlerts.overdue[0]?.createdAt ||
+            (meta?.settingsUpdatedAt ? new Date(meta.settingsUpdatedAt).toISOString() : new Date().toISOString());
           notifications.push({
-            id: `pay-unpaid-summary-${unpaidDeceasedCount}`,
+            id: 'pay-overdue-summary',
             category: 'payment',
             severity: 'warning',
-            title: `${unpaidDeceasedCount.toLocaleString()} Account${unpaidDeceasedCount === 1 ? '' : 's'} with Unpaid Balance`,
+            title: `${overdueTotal.toLocaleString()} Overdue Rental Account${overdueTotal === 1 ? '' : 's'}`,
             description:
-              'Deceased rental accounts have remaining balances due. Review payment records or send rental reminders.',
-            meta: 'Rental Monitoring',
-            timestamp: new Date().toISOString(),
-            href: '/admin/payment-records',
-            actionLabel: 'View Accounts',
+              'Past-due rental accounts remain unpaid. Review overdue accounts or follow up with the responsible payors.',
+            meta: 'Overdue Rentals',
+            timestamp: latestOverdueTs,
+            href: '/admin/deceased-information?sort=dueDate',
+            actionLabel: 'View Overdue',
           });
         }
 
@@ -299,15 +343,18 @@ export async function GET() {
 
         // 7. Records Flagged for Data Review
         if (allowSystem && needsReviewCount > 0) {
+          const latestReviewTs = meta?.latestReviewAt
+            ? new Date(meta.latestReviewAt).toISOString()
+            : new Date().toISOString();
           notifications.push({
-            id: `sys-needs-review-${needsReviewCount}`,
+            id: 'sys-needs-review',
             category: 'system',
             severity: 'info',
             title: `${needsReviewCount} Deceased Record${needsReviewCount === 1 ? '' : 's'} Flagged for Review`,
             description:
               'Some burial records have missing or unverified fields that need administrator confirmation.',
             meta: 'Data Integrity',
-            timestamp: new Date().toISOString(),
+            timestamp: latestReviewTs,
             href: '/admin/deceased-information',
             actionLabel: 'Inspect Records',
           });
@@ -320,11 +367,14 @@ export async function GET() {
 
         return {
           success: true,
-          notifications: notifications.slice(0, 25),
+          notifications: notifications.slice(0, 30),
           counts: {
             total: notifications.length,
             pendingInquiries: pendingInquiriesCount,
             unpaidAccounts: unpaidDeceasedCount,
+            upcomingDueCount: dueAlerts.upcoming.length,
+            unreadUpcomingDueCount: dueAlerts.unreadUpcomingCount,
+            overdueDueCount: dueAlerts.overdue.length,
             smsIssues: smsIssues.length + (smsEnabled ? 0 : 1),
             feedbackCount: recentFeedback.length,
             needsReview: needsReviewCount,

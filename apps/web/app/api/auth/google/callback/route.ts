@@ -4,6 +4,7 @@ import { prisma } from '../../../../../lib/prisma';
 import {
   consumeGoogleOAuthStateCookie,
   getGoogleOAuthConfig,
+  resolveRequestOrigin,
   setVerifiedEmailCookie,
 } from '../../../../../lib/email-verification-token';
 import { sendEmailOtp } from '../../../../actions/otp';
@@ -20,8 +21,9 @@ export const runtime = 'nodejs';
  */
 export async function GET(request: Request) {
   const reqUrl = new URL(request.url);
-  const origin = reqUrl.origin || getBaseUrl();
-  const redirectUri = `${origin.replace(/\/+$/, '')}/api/auth/google/callback`;
+  const origin = resolveRequestOrigin(request, getBaseUrl());
+  const { clientId, clientSecret, redirectUriOverride, isConfigured } = getGoogleOAuthConfig();
+  const redirectUri = redirectUriOverride || `${origin}/api/auth/google/callback`;
 
   const oauthError = reqUrl.searchParams.get('error');
   const code = reqUrl.searchParams.get('code');
@@ -33,7 +35,7 @@ export async function GET(request: Request) {
         ? 'Google sign-in was cancelled. You can retry or verify with a 6-digit Gmail OTP code.'
         : `Google sign-in failed (${oauthError}).`;
     return NextResponse.redirect(
-      new URL(`/inquiries?error=${encodeURIComponent(friendly)}`, origin)
+      new URL(`/inquiries?step=3&error=${encodeURIComponent(friendly)}`, origin)
     );
   }
 
@@ -42,7 +44,7 @@ export async function GET(request: Request) {
   if (!statePayload || !code) {
     return NextResponse.redirect(
       new URL(
-        `/inquiries?error=${encodeURIComponent(
+        `/inquiries?step=3&error=${encodeURIComponent(
           'Your Google verification session expired or failed security checks. Please try again.'
         )}`,
         origin
@@ -50,11 +52,10 @@ export async function GET(request: Request) {
     );
   }
 
-  const { clientId, clientSecret, isConfigured } = getGoogleOAuthConfig();
   if (!isConfigured) {
     return NextResponse.redirect(
       new URL(
-        `/inquiries?error=${encodeURIComponent('Google OAuth is not configured on the server.')}`,
+        `/inquiries?step=3&error=${encodeURIComponent('Google OAuth is not configured on the server.')}`,
         origin
       )
     );
@@ -118,7 +119,7 @@ export async function GET(request: Request) {
     // 4. Optional dual-factor mode: send a 6-digit OTP to the Google-authenticated email
     if (statePayload.mode === 'otp') {
       const otpRes = await sendEmailOtp(cleanEmail, displayName || undefined);
-      const target = new URL('/inquiries', origin);
+      const target = new URL(statePayload.returnTo || '/inquiries?step=3', origin);
       target.searchParams.set('googleAuth', otpRes.success ? 'otp_sent' : 'otp_error');
       target.searchParams.set('googleEmail', cleanEmail);
       if (displayName) target.searchParams.set('googleName', displayName);
@@ -151,14 +152,14 @@ export async function GET(request: Request) {
       ttlMinutes: 180,
     });
 
-    const target = new URL(statePayload.returnTo || '/inquiries', origin);
+    const target = new URL(statePayload.returnTo || '/inquiries?step=3', origin);
     target.searchParams.set('googleAuth', 'verified');
     return NextResponse.redirect(target);
   } catch (err: any) {
     console.error('[Google OAuth Callback Exception]:', err?.message || err);
     return NextResponse.redirect(
       new URL(
-        `/inquiries?error=${encodeURIComponent(
+        `/inquiries?step=3&error=${encodeURIComponent(
           'Security error during Google verification. Please try again.'
         )}`,
         origin

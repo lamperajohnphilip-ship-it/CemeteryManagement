@@ -129,9 +129,8 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: any) {
     console.error('[API /api/admin/sms/send Error]', error);
-    return NextResponse.json(
-      { success: false, error: error?.message || 'Internal server error while processing SMS.' },
-      { status: 500 }
-    );
+    const msg = error?.message || 'Internal server error while processing SMS.';
+    const status = msg.startsWith('Unauthorized') ? 401 : msg.startsWith('Forbidden') ? 403 : 500;
+    return NextResponse.json({ success: false, error: msg }, { status });
   }
 }
