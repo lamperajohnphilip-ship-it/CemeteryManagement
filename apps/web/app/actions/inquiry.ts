@@ -19,6 +19,7 @@ import { isEmailVerifiedRecently, clearVerifiedEmailSession } from './otp';
 import { requireAdmin } from '../../lib/auth';
 import { getOrSetServerCache, invalidateServerCache } from '../../lib/server-cache';
 import { sanitizeDeathCertificateUrl } from '../../lib/death-cert-url';
+import { formatJasaanAddress, findActiveBarangayAndPurok } from '../../lib/jasaan-locations';
 
 function safeRevalidate(path: string) {
   invalidateServerCache('inquiries', 'overview', 'notifications', 'sms');
@@ -36,6 +37,8 @@ export async function submitInquiry(data: {
   CONTACT: string;
   relationship: string;
   address?: string;
+  barangayId?: number | null;
+  purokId?: number | null;
   reason: string;
   DECEASED?: string;
   REQUESTED_PLOT?: string;
@@ -57,6 +60,33 @@ export async function submitInquiry(data: {
     ) {
       return { success: false, message: 'Please fill in all required fields (Name, Email, Contact, Reason).' };
     }
+
+    // Strict Backend Validation for Barangay & Purok Address
+    const parsedBarangayId = Number(data.barangayId);
+    const parsedPurokId = Number(data.purokId);
+    if (!Number.isInteger(parsedBarangayId) || parsedBarangayId <= 0) {
+      return { success: false, message: 'Please select your Barangay.' };
+    }
+    if (!Number.isInteger(parsedPurokId) || parsedPurokId <= 0) {
+      return { success: false, message: 'Please select your Purok.' };
+    }
+
+    const { barangay: barangayRecord, purok: purokRecord } = await findActiveBarangayAndPurok(
+      parsedBarangayId,
+      parsedPurokId
+    );
+
+    if (!barangayRecord) {
+      return { success: false, message: 'The selected Barangay is invalid or unavailable.' };
+    }
+    if (!purokRecord || purokRecord.barangayId !== barangayRecord.id) {
+      return {
+        success: false,
+        message: 'The selected Purok does not belong to the chosen Barangay. Please re-select your address.',
+      };
+    }
+
+    const formattedAddress = formatJasaanAddress(purokRecord.name, barangayRecord.name);
 
     const emailClean = data.email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
@@ -121,7 +151,9 @@ export async function submitInquiry(data: {
         email: emailClean,
         CONTACT: normalizedContact,
         relationship: data.relationship || 'Relative',
-        address: data.address?.trim() || null,
+        address: formattedAddress,
+        barangayId: barangayRecord.id,
+        purokId: purokRecord.id,
         reason: data.reason.trim(),
         DECEASED: data.DECEASED?.trim() || null,
         REQUESTED_PLOT: data.REQUESTED_PLOT?.trim() || null,
@@ -189,6 +221,12 @@ export async function getInquiries() {
       () =>
         prisma.inquiries.findMany({
           include: {
+            barangay: {
+              select: { id: true, name: true },
+            },
+            purok: {
+              select: { id: true, name: true },
+            },
             emailLogs: {
               select: {
                 id: true,

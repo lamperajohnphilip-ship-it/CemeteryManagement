@@ -63,6 +63,10 @@ interface Inquiry {
   emailVerifiedAt?: string;
   phone: string;
   relation: string;
+  barangayId?: number | null;
+  barangayName?: string;
+  purokId?: number | null;
+  purokName?: string;
   address: string;
   deceased: string;
   plot: string;
@@ -312,7 +316,14 @@ export default function InquiriesPage() {
           emailVerifiedAt: r.emailVerifiedAt ? new Date(r.emailVerifiedAt).toISOString() : undefined,
           phone: r.CONTACT || '',
           relation: r.relationship || '',
-          address: r.address || '',
+          barangayId: r.barangayId ?? null,
+          barangayName: r.barangay?.name || '',
+          purokId: r.purokId ?? null,
+          purokName: r.purok?.name || '',
+          address:
+            r.purok?.name && r.barangay?.name
+              ? `${r.purok.name}, ${r.barangay.name}, Jasaan, Misamis Oriental`
+              : r.address || '',
           deceased: r.DECEASED || '',
           plot: r.REQUESTED_PLOT || '',
           preferredDate: r.BURIAL_DATE ? new Date(r.BURIAL_DATE).toISOString().split('T')[0] : '',
@@ -1077,6 +1088,10 @@ export default function InquiriesPage() {
       'REQUESTER NAME',
       'CONTACT NUMBER',
       'EMAIL',
+      'RELATIONSHIP',
+      'BARANGAY',
+      'PUROK',
+      'HOME ADDRESS',
       'INQUIRY TYPE',
       'RELATED DECEASED',
       'REQUESTED PLOT',
@@ -1092,6 +1107,10 @@ export default function InquiriesPage() {
         a.fullName,
         a.phone,
         a.email,
+        a.relation || 'Relative',
+        a.barangayName || '—',
+        a.purokName || '—',
+        a.address || '—',
         a.reason,
         a.deceased,
         a.plot,
@@ -1747,8 +1766,16 @@ export default function InquiriesPage() {
                       </div>
                     )}
                   </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Barangay</div>
+                    <div className={styles.detailValue}>{viewApp.barangayName || '—'}</div>
+                  </div>
+                  <div className={styles.detailItem}>
+                    <div className={styles.detailLabel}>Purok</div>
+                    <div className={styles.detailValue}>{viewApp.purokName || '—'}</div>
+                  </div>
                   <div className={`${styles.detailItem} ${styles.detailItemFull}`}>
-                    <div className={styles.detailLabel}>Address</div>
+                    <div className={styles.detailLabel}>Home Address</div>
                     <div className={styles.detailValue}>{viewApp.address || 'Not provided'}</div>
                   </div>
                 </div>
