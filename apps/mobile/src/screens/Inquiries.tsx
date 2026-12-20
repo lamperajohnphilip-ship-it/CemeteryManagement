@@ -18,6 +18,17 @@ interface ScreenProps {
   initialInquiry?: { plot: string; notes: string } | null;
 }
 
+interface BarangayOption {
+  id: number;
+  name: string;
+}
+
+interface PurokOption {
+  id: number;
+  barangayId: number;
+  name: string;
+}
+
 function normalizePhilippineNumber(phone: string): string {
   let cleaned = phone.replace(/[\s\u00A0\-\u2013\u2014\(\)\.\,\/]/g, '').trim();
   if (cleaned.startsWith('0063')) {
@@ -51,6 +62,10 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
     email: '',
     phone: '',
     relation: '',
+    barangayId: '',
+    purokId: '',
+    barangayName: '',
+    purokName: '',
     address: '',
     smsInfo: false,
     reason: '',
@@ -62,6 +77,12 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
   });
 
   const [errors, setErrors] = useState<Record<string, boolean>>({});
+  const [barangays, setBarangays] = useState<BarangayOption[]>([]);
+  const [loadingBarangays, setLoadingBarangays] = useState(true);
+  const [barangayLoadError, setBarangayLoadError] = useState('');
+  const [puroks, setPuroks] = useState<PurokOption[]>([]);
+  const [loadingPuroks, setLoadingPuroks] = useState(false);
+  const [purokLoadError, setPurokLoadError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [refNum, setRefNum] = useState('');
@@ -92,6 +113,75 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    let active = true;
+    const loadBarangays = async () => {
+      setLoadingBarangays(true);
+      setBarangayLoadError('');
+      try {
+        const response = await fetch(`${baseUrl}/api/locations/barangays`);
+        const data = await response.json();
+        if (!active) return;
+        if (!response.ok || !data?.success || !Array.isArray(data.barangays)) {
+          setBarangayLoadError(data?.error || 'Could not load Barangays.');
+          return;
+        }
+        setBarangays(data.barangays);
+      } catch {
+        if (active) setBarangayLoadError('Could not load Barangays. Please try again.');
+      } finally {
+        if (active) setLoadingBarangays(false);
+      }
+    };
+    void loadBarangays();
+    return () => {
+      active = false;
+    };
+  }, [baseUrl]);
+
+  useEffect(() => {
+    const selectedBarangayId = Number(formData.barangayId);
+    if (!Number.isInteger(selectedBarangayId) || selectedBarangayId <= 0) {
+      setPuroks([]);
+      setLoadingPuroks(false);
+      setPurokLoadError('');
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    const loadPuroks = async () => {
+      setLoadingPuroks(true);
+      setPurokLoadError('');
+      try {
+        const response = await fetch(
+          `${baseUrl}/api/locations/puroks?barangayId=${selectedBarangayId}`,
+          { signal: controller.signal },
+        );
+        const data = await response.json();
+        if (!active) return;
+        if (!response.ok || !data?.success || !Array.isArray(data.puroks)) {
+          setPuroks([]);
+          setPurokLoadError(data?.error || 'Could not load Puroks for this Barangay.');
+          return;
+        }
+        setPuroks(data.puroks);
+      } catch (error) {
+        if (active && !(error instanceof Error && error.name === 'AbortError')) {
+          setPuroks([]);
+          setPurokLoadError('Could not load Puroks. Please choose the Barangay again.');
+        }
+      } finally {
+        if (active) setLoadingPuroks(false);
+      }
+    };
+    void loadPuroks();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [baseUrl, formData.barangayId]);
 
   useEffect(() => {
     if (!initialInquiry) return;
@@ -270,6 +360,8 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
 
   const [showRelationDropdown, setShowRelationDropdown] = useState(false);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
+  const [showBarangayDropdown, setShowBarangayDropdown] = useState(false);
+  const [showPurokDropdown, setShowPurokDropdown] = useState(false);
 
   const relationships = [
     'Spouse',
@@ -292,6 +384,43 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
     '4:00 PM – 5:00 PM'
   ];
 
+  const handleBarangayChange = (barangayId: string) => {
+    const selectedBarangay = barangays.find(option => String(option.id) === barangayId);
+    setPuroks([]);
+    setFormData(previous => ({
+      ...previous,
+      barangayId,
+      barangayName: selectedBarangay?.name ?? '',
+      purokId: '',
+      purokName: '',
+      address: '',
+    }));
+    setErrors(previous => ({ ...previous, barangayId: false, purokId: false }));
+    setShowBarangayDropdown(false);
+    setShowPurokDropdown(false);
+  };
+
+  const handlePurokChange = (purokId: string) => {
+    const selectedPurok = puroks.find(
+      option => String(option.id) === purokId && String(option.barangayId) === formData.barangayId,
+    );
+    const barangayName = formData.barangayName ||
+      barangays.find(option => String(option.id) === formData.barangayId)?.name ||
+      '';
+    const address = selectedPurok && barangayName
+      ? `${selectedPurok.name}, ${barangayName}, Jasaan, Misamis Oriental`
+      : '';
+    setFormData(previous => ({
+      ...previous,
+      purokId: selectedPurok ? String(selectedPurok.id) : '',
+      purokName: selectedPurok?.name ?? '',
+      barangayName,
+      address,
+    }));
+    setErrors(previous => ({ ...previous, purokId: false }));
+    setShowPurokDropdown(false);
+  };
+
   const handleInputChange = (field: string, value: any) => {
     if (field === 'email') {
       setIsEmailVerified(false);
@@ -310,6 +439,15 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) newErrors.email = true;
     if (!isValidPhilippineNumber(formData.phone.trim())) newErrors.phone = true;
     if (!formData.relation) newErrors.relation = true;
+    if (!formData.barangayId) newErrors.barangayId = true;
+    if (
+      !formData.purokId ||
+      !puroks.some(
+        option =>
+          String(option.id) === formData.purokId &&
+          String(option.barangayId) === formData.barangayId,
+      )
+    ) newErrors.purokId = true;
     if (!formData.smsInfo) newErrors.smsInfo = true;
     if (!isEmailVerified) {
       newErrors.emailNotVerified = true;
@@ -367,6 +505,8 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
           email: formData.email,
           CONTACT: normalizePhilippineNumber(formData.phone.trim()) || formData.phone.trim(),
           relationship: formData.relation,
+          barangayId: Number(formData.barangayId),
+          purokId: Number(formData.purokId),
           address: formData.address,
           reason: formData.reason,
           DECEASED: formData.deceased,
@@ -438,6 +578,10 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
       email: '',
       phone: '',
       relation: '',
+      barangayId: '',
+      purokId: '',
+      barangayName: '',
+      purokName: '',
       address: '',
       smsInfo: false,
       reason: '',
@@ -491,6 +635,10 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
             <View style={styles.successDetRow}>
               <Text style={styles.successDetKey}>EMAIL</Text>
               <Text style={[styles.successDetVal, { color: colors.text }]}>{formData.email}</Text>
+            </View>
+            <View style={styles.successDetRow}>
+              <Text style={styles.successDetKey}>HOME ADDRESS</Text>
+              <Text style={[styles.successDetVal, { color: colors.text }]}>{formData.address}</Text>
             </View>
             <View style={styles.successDetRow}>
               <Text style={styles.successDetKey}>CATEGORY</Text>
@@ -818,13 +966,98 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
 
             <View style={styles.formGroup}>
               <Text style={[styles.formLabel, { color: colors.textMuted }]}>Home Address</Text>
-              <TextInput
-                style={[styles.formInput, { backgroundColor: colors.appBg, borderColor: colors.inputBorder, color: colors.text }]}
-                placeholder="Barangay, Municipality, Province"
-                placeholderTextColor={colors.boneDim}
-                value={formData.address}
-                onChangeText={(val) => handleInputChange('address', val)}
-              />
+              <View style={{ marginBottom: 12 }}>
+                <Text style={[styles.formLabel, { color: colors.textMuted }]}>
+                  Barangay <Text style={[styles.req, { color: colors.gold }]}>*</Text>
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.dropdownTrigger,
+                    { backgroundColor: colors.appBg, borderColor: colors.inputBorder },
+                    errors.barangayId && styles.dropdownTriggerErr,
+                  ]}
+                  onPress={() => {
+                    setShowBarangayDropdown(!showBarangayDropdown);
+                    setShowPurokDropdown(false);
+                  }}
+                  disabled={loadingBarangays || barangays.length === 0}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[
+                    styles.dropdownTriggerText,
+                    { color: colors.text },
+                    !formData.barangayName && { color: colors.boneDim },
+                  ]}>
+                    {loadingBarangays
+                      ? 'Loading Barangays...'
+                      : formData.barangayName || 'Select your Barangay'}
+                  </Text>
+                  <Text style={[styles.dropdownTriggerArrow, { color: colors.gold }]}>▼</Text>
+                </TouchableOpacity>
+                {showBarangayDropdown && (
+                  <View style={[styles.dropdownContainer, { backgroundColor: colors.appBg, borderColor: colors.goldBorder }]}>
+                    {barangays.map(barangay => (
+                      <TouchableOpacity
+                        key={barangay.id}
+                        style={[styles.dropdownItem, { borderBottomColor: colors.divider }]}
+                        onPress={() => handleBarangayChange(String(barangay.id))}
+                      >
+                        <Text style={[styles.dropdownItemText, { color: colors.text }]}>{barangay.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {errors.barangayId && <Text style={styles.errMsg}>Please select your Barangay.</Text>}
+                {barangayLoadError ? <Text style={styles.errMsg}>{barangayLoadError}</Text> : null}
+              </View>
+
+              <View>
+                <Text style={[styles.formLabel, { color: colors.textMuted }]}>
+                  Purok <Text style={[styles.req, { color: colors.gold }]}>*</Text>
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.dropdownTrigger,
+                    { backgroundColor: colors.appBg, borderColor: colors.inputBorder },
+                    errors.purokId && styles.dropdownTriggerErr,
+                  ]}
+                  onPress={() => {
+                    setShowPurokDropdown(!showPurokDropdown);
+                    setShowBarangayDropdown(false);
+                  }}
+                  disabled={!formData.barangayId || loadingPuroks || puroks.length === 0}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[
+                    styles.dropdownTriggerText,
+                    { color: colors.text },
+                    !formData.purokName && { color: colors.boneDim },
+                  ]}>
+                    {loadingPuroks
+                      ? 'Loading Puroks...'
+                      : formData.purokName || 'Select your Purok'}
+                  </Text>
+                  <Text style={[styles.dropdownTriggerArrow, { color: colors.gold }]}>▼</Text>
+                </TouchableOpacity>
+                {showPurokDropdown && (
+                  <View style={[styles.dropdownContainer, { backgroundColor: colors.appBg, borderColor: colors.goldBorder }]}>
+                    {puroks.map(purok => (
+                      <TouchableOpacity
+                        key={purok.id}
+                        style={[styles.dropdownItem, { borderBottomColor: colors.divider }]}
+                        onPress={() => handlePurokChange(String(purok.id))}
+                      >
+                        <Text style={[styles.dropdownItemText, { color: colors.text }]}>{purok.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                {errors.purokId && <Text style={styles.errMsg}>Please select your Purok.</Text>}
+                {purokLoadError ? <Text style={styles.errMsg}>{purokLoadError}</Text> : null}
+              </View>
+              {formData.address ? (
+                <Text style={[styles.validHint, { color: colors.gold }]}>✓ {formData.address}</Text>
+              ) : null}
             </View>
 
             <TouchableOpacity
@@ -836,10 +1069,10 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
                 {formData.smsInfo && <Text style={[styles.checkboxCheck, { color: colors.stone }]}>✓</Text>}
               </View>
               <Text style={[styles.consentText, { color: colors.boneMuted }]}>
-                I agree to receive SMS notifications regarding my inquiry status. <Text style={[styles.req, { color: colors.gold }]}>*</Text>
+                I agree to receive automatic SMS and Email notifications regarding my inquiry approval and status updates. <Text style={[styles.req, { color: colors.gold }]}>*</Text>
               </Text>
             </TouchableOpacity>
-            {errors.smsInfo && <Text style={styles.errMsg}>You must agree to receive SMS notifications.</Text>}
+            {errors.smsInfo && <Text style={styles.errMsg}>Please agree so we can notify you via SMS and Email.</Text>}
           </View>
 
           <TouchableOpacity style={[styles.btnNext, { backgroundColor: colors.gold }]} onPress={goToStep2}>
@@ -1062,7 +1295,15 @@ export default function Inquiries({ baseUrl, theme = 'light', initialInquiry }: 
                 <Text style={[styles.reviewVal, { color: colors.text }]}>{formData.relation}</Text>
               </View>
               <View style={styles.reviewRow}>
-                <Text style={[styles.reviewKey, { color: colors.textMuted }]}>Address</Text>
+                <Text style={[styles.reviewKey, { color: colors.textMuted }]}>Barangay</Text>
+                <Text style={[styles.reviewVal, { color: colors.text }]}>{formData.barangayName || 'Not selected'}</Text>
+              </View>
+              <View style={styles.reviewRow}>
+                <Text style={[styles.reviewKey, { color: colors.textMuted }]}>Purok</Text>
+                <Text style={[styles.reviewVal, { color: colors.text }]}>{formData.purokName || 'Not selected'}</Text>
+              </View>
+              <View style={styles.reviewRow}>
+                <Text style={[styles.reviewKey, { color: colors.textMuted }]}>Home Address</Text>
                 <Text style={[styles.reviewVal, { color: colors.text }]}>{formData.address || 'Not provided'}</Text>
               </View>
             </View>
