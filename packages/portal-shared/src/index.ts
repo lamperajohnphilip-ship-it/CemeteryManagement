@@ -78,7 +78,7 @@ export const PORTAL_NAV_ITEMS: {
   label: string;
   icon: 'grid' | 'message-circle' | 'map' | 'bell' | 'info' | 'phone';
 }[] = [
-  { screen: 'dashboard', path: '/dashboard', label: 'DASHBOARD', icon: 'grid' },
+  { screen: 'dashboard', path: '/dashboard', label: 'HOME', icon: 'grid' },
   { screen: 'inquiries', path: '/inquiries', label: 'INQUIRIES', icon: 'message-circle' },
   { screen: 'mapping', path: '/grave-mapping', label: 'GRAVE MAPPING', icon: 'map' },
   { screen: 'announcements', path: '/announcements', label: 'ANNOUNCEMENTS', icon: 'bell' },

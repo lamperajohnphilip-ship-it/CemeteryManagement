@@ -72,6 +72,7 @@ export default function App() {
   const [systemLogo, setSystemLogo] = useState<string | null>(null);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
   const drawerAnimation = useRef(new Animated.Value(0)).current;
+  const screenEnterAnimation = useRef(new Animated.Value(1)).current;
   const colors: ThemeColors = themeColors[theme];
 
   useEffect(() => {
@@ -120,6 +121,15 @@ export default function App() {
     AsyncStorage.setItem('cemetery_mobile_theme', theme)
       .catch((error) => console.error('Could not save mobile theme:', error));
   }, [theme, themeReady]);
+
+  useEffect(() => {
+    screenEnterAnimation.setValue(0);
+    Animated.timing(screenEnterAnimation, {
+      toValue: 1,
+      duration: 420,
+      useNativeDriver: true,
+    }).start();
+  }, [activeScreen, screenEnterAnimation]);
 
   useEffect(() => {
     if (!drawerVisible) return;
@@ -195,7 +205,7 @@ export default function App() {
     }
   };
 
-  const screenTitle = NAV_ITEMS.find((item) => item.screen === activeScreen)?.label ?? 'DASHBOARD';
+  const screenTitle = NAV_ITEMS.find((item) => item.screen === activeScreen)?.label ?? 'HOME';
   const drawerTranslateX = drawerAnimation.interpolate({
     inputRange: [0, 1],
     outputRange: [-300, 0],
@@ -244,7 +254,24 @@ export default function App() {
           </View>
         ) : null}
 
-        <View style={styles.content}>{renderActiveScreen()}</View>
+        <Animated.View
+          style={[
+            styles.content,
+            {
+              opacity: screenEnterAnimation,
+              transform: [
+                {
+                  scale: screenEnterAnimation.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.992, 1],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          {renderActiveScreen()}
+        </Animated.View>
 
         {drawerVisible && (
           <>

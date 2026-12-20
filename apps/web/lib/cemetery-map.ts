@@ -313,16 +313,6 @@ function isGravePerson(value: unknown): value is GravePerson {
   );
 }
 
-function hasUniqueGravePersonLayers(people: GravePerson[]): boolean {
-  const layerIndexes = new Set<number>();
-  return people.every((person, index) => {
-    const layerIndex = person.layerIndex ?? index;
-    if (layerIndexes.has(layerIndex)) return false;
-    layerIndexes.add(layerIndex);
-    return true;
-  });
-}
-
 function isGravePlotPosition(value: unknown): value is GravePlotPosition {
   if (!value || typeof value !== 'object') return false;
   const position = value as Record<string, unknown>;
@@ -529,8 +519,7 @@ export function isCemeteryMaps(value: unknown): value is CemeteryMap[] {
             (plot.referenceBlue === undefined || typeof plot.referenceBlue === 'boolean') &&
             (plot.people === undefined ||
               (Array.isArray(plot.people) &&
-                plot.people.every(isGravePerson) &&
-                hasUniqueGravePersonLayers(plot.people))),
+                plot.people.every(isGravePerson))),
         ),
     )
   );
@@ -632,8 +621,7 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
                   /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl)) &&
                 (person.memorialText === undefined ||
                   (typeof person.memorialText === 'string' && person.memorialText.length <= 240)),
-            ) &&
-            hasUniqueGravePersonLayers(plot.people),
+            ),
         ),
     )
   );

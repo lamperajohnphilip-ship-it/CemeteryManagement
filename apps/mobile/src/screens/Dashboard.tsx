@@ -295,9 +295,19 @@ export default function Dashboard({ baseUrl, onLocateGrave, onNavigate, theme = 
 
         {/* Hero Section */}
         <View style={styles.heroSection}>
-          <Text style={styles.heroEyebrow}>MUNICIPALITY OF JASAAN · ETERNAL REST CEMETERY PORTAL</Text>
-          <Text style={styles.heroTitle}>Honoring Lives.</Text>
-          <Text style={[styles.heroTitle, styles.heroTitleGold]}>Preserving Memories.</Text>
+          <View style={styles.heroEyebrowPill}>
+            <Text style={styles.heroEyebrow}>MUNICIPALITY OF JASAAN · ETERNAL REST CEMETERY PORTAL</Text>
+          </View>
+          <Text style={styles.heroTitle}>
+            Eternal <Text style={styles.heroTitleGold}>Rest</Text>
+          </Text>
+          <View style={styles.heroOrnament} pointerEvents="none">
+            <View style={styles.heroOrnamentLine} />
+            <View style={styles.heroOrnamentDiamond}>
+              <View style={styles.heroOrnamentDiamondInner} />
+            </View>
+            <View style={styles.heroOrnamentLine} />
+          </View>
           <Text style={styles.heroSubtitle}>Preserving memory. Honoring lives. Guiding families.</Text>
           <Text style={styles.heroTagline}>Proudly Serving Families with Dignity &amp; Respect</Text>
 
@@ -321,6 +331,13 @@ export default function Dashboard({ baseUrl, onLocateGrave, onNavigate, theme = 
 
           {/* Search Wrap */}
           <View style={styles.searchWrap}>
+            <View style={styles.searchLabelRow}>
+              <View style={styles.searchDot} />
+              <Text style={[styles.searchLabelText, { color: colors.gold }]}>Search Memorial Records:</Text>
+              <Text style={[styles.searchLabelSub, { color: colors.textMuted }]}>
+                locate records by deceased name, payor, or plot reference
+              </Text>
+            </View>
             <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.goldBorder }]}>
               <TextInput
                 style={[styles.searchInput, { color: colors.text }]}
@@ -494,6 +511,21 @@ export default function Dashboard({ baseUrl, onLocateGrave, onNavigate, theme = 
           {tributeMessage ? (
             <Text style={[styles.tributeMessage, { color: colors.gold }]}>{tributeMessage}</Text>
           ) : null}
+        </View>
+
+        <View style={styles.scrollCue}>
+          <Text style={[styles.scrollCueText, { color: colors.gold }]}>MEMORIAL SHOWCASE &amp; VIDEO TOUR</Text>
+          <View style={styles.scrollCueArrowWrap}>
+            <View style={[styles.scrollCueChevron, { borderColor: colors.gold }]} />
+          </View>
+        </View>
+
+        <View style={styles.showcaseFloralBridge}>
+          <View style={styles.bridgeLine} />
+          <View style={styles.bridgeDiamond}>
+            <View style={styles.bridgeDiamondInner} />
+          </View>
+          <View style={styles.bridgeLine} />
         </View>
 
         <View style={[styles.showcaseSection, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}>
@@ -677,17 +709,58 @@ const getStyles = (colors: any) => StyleSheet.create({
     backgroundColor: colors.gold,
   },
   heroSection: {
-    paddingVertical: 50,
-    paddingHorizontal: 24,
+    minHeight: 250,
+    paddingVertical: 34,
+    paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  heroEyebrowPill: {
+    width: '100%',
+    maxWidth: 330,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(212,174,114,0.18)',
+    paddingHorizontal: 14,
+    marginBottom: 14,
+  },
+  heroOrnament: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
+  heroOrnamentLine: {
+    width: 42,
+    height: 1,
+    backgroundColor: colors.gold,
+    opacity: 0.42,
+  },
+  heroOrnamentDiamond: {
+    width: 16,
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.gold,
+    transform: [{ rotate: '45deg' }],
+  },
+  heroOrnamentDiamondInner: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: colors.gold,
+  },
   heroEyebrow: {
-    fontSize: 9,
-    letterSpacing: 2.5,
+    fontSize: 8,
+    letterSpacing: 1.8,
     color: colors.gold,
     textAlign: 'center',
-    marginBottom: 16,
     textTransform: 'uppercase',
     ...Platform.select({
       ios: { fontFamily: 'DM Mono' },
@@ -695,9 +768,11 @@ const getStyles = (colors: any) => StyleSheet.create({
     }),
   },
   heroTitle: {
-    fontSize: 32,
+    fontSize: 30,
+    lineHeight: 36,
     color: colors.text,
-    fontWeight: 'bold',
+    fontWeight: '700',
+    marginTop: 0,
     textAlign: 'center',
     ...Platform.select({
       ios: { fontFamily: 'Cinzel' },
@@ -708,51 +783,70 @@ const getStyles = (colors: any) => StyleSheet.create({
     color: colors.gold,
   },
   heroSubtitle: {
-    fontSize: 14,
+    fontSize: 13,
     color: colors.textMuted,
     textAlign: 'center',
-    lineHeight: 21,
-    marginTop: 12,
+    lineHeight: 20,
+    marginTop: 10,
     marginBottom: 6,
   },
   heroTagline: {
-    fontSize: 10,
+    fontSize: 8,
     color: colors.boneDim,
-    letterSpacing: 1.1,
+    letterSpacing: 1.3,
     textTransform: 'uppercase',
     textAlign: 'center',
     marginBottom: 22,
   },
   quickActions: {
     width: '100%',
-    gap: 9,
+    flexDirection: 'row',
+    gap: 7,
     marginBottom: 22,
   },
   quickAction: {
-    minHeight: 62,
+    minHeight: 118,
+    flex: 1,
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    flexDirection: 'row',
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 12,
+    flexDirection: 'column',
     alignItems: 'center',
-    gap: 11,
+    justifyContent: 'center',
+    gap: 7,
   },
   quickActionIcon: {
-    fontSize: 22,
+    width: 46,
+    height: 46,
+    borderRadius: 12,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    overflow: 'hidden',
+    backgroundColor: colors.goldHover,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    fontSize: 20,
+    lineHeight: 44,
   },
   quickActionCopy: {
-    flex: 1,
+    width: '100%',
+    alignItems: 'center',
   },
   quickActionTitle: {
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '700',
+    textAlign: 'center',
   },
   quickActionSubtitle: {
-    fontSize: 10,
-    marginTop: 3,
+    fontSize: 7,
+    lineHeight: 10,
+    marginTop: 2,
+    textAlign: 'center',
+    textTransform: 'uppercase',
   },
   quickActionArrow: {
-    fontSize: 24,
+    display: 'none',
   },
   searchWrap: {
     width: '100%',
@@ -760,21 +854,42 @@ const getStyles = (colors: any) => StyleSheet.create({
     marginBottom: 22,
     zIndex: 2,
   },
+  searchLabelRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  searchDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.gold,
+  },
+  searchLabelText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  searchLabelSub: {
+    fontSize: 8,
+  },
   searchBox: {
     flexDirection: 'row',
-    borderWidth: 1,
-    borderRadius: 8,
+    borderWidth: 1.5,
+    borderRadius: 12,
     overflow: 'hidden',
   },
   searchInput: {
     flex: 1,
-    height: 52,
+    height: 58,
     paddingHorizontal: 16,
     fontSize: 14,
   },
   searchBtn: {
-    width: 52,
-    height: 52,
+    width: 76,
+    height: 58,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1023,28 +1138,90 @@ const getStyles = (colors: any) => StyleSheet.create({
     fontWeight: '700',
   },
   showcaseSection: {
-    marginHorizontal: 18,
+    marginHorizontal: 16,
     marginBottom: 30,
-    padding: 16,
+    padding: 20,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 14,
     alignItems: 'center',
   },
+  scrollCue: {
+    alignSelf: 'center',
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 999,
+    borderColor: 'rgba(212,174,114,0.34)',
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    paddingHorizontal: 14,
+    marginTop: 4,
+  },
+  scrollCueText: {
+    fontSize: 8,
+    lineHeight: 10,
+    letterSpacing: 1.2,
+  },
+  scrollCueArrowWrap: {
+    width: 12,
+    height: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scrollCueChevron: {
+    width: 7,
+    height: 7,
+    borderRightWidth: 1.5,
+    borderBottomWidth: 1.5,
+    transform: [{ rotate: '45deg' }, { translateY: -2 }],
+  },
+  showcaseFloralBridge: {
+    height: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginVertical: 4,
+  },
+  bridgeLine: {
+    width: 70,
+    height: 1,
+    backgroundColor: 'rgba(52,123,88,0.45)',
+  },
+  bridgeDiamond: {
+    width: 12,
+    height: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#6D9A7E',
+    transform: [{ rotate: '45deg' }],
+  },
+  bridgeDiamondInner: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6D9A7E',
+  },
   showcaseTitle: {
-    fontSize: 21,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '700',
     textAlign: 'center',
   },
   showcaseDescription: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 20,
     textAlign: 'center',
-    marginTop: 6,
+    marginTop: 8,
     marginBottom: 14,
   },
   showcaseImageWrap: {
     width: '100%',
-    height: 190,
-    borderRadius: 9,
+    aspectRatio: 4 / 3,
+    borderRadius: 14,
     overflow: 'hidden',
     justifyContent: 'flex-end',
   },
@@ -1066,10 +1243,12 @@ const getStyles = (colors: any) => StyleSheet.create({
   showcaseControl: {
     position: 'absolute',
     top: '42%',
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.55)',
+    backgroundColor: 'rgba(20,83,45,0.82)',
     alignItems: 'center',
     justifyContent: 'center',
   },

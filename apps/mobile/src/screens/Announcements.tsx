@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Animated,
   StyleSheet,
   View,
   Text,
@@ -42,6 +43,9 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
 
   const [toastMsg, setToastMsg] = useState('');
   const [showToast, setShowToast] = useState(false);
+  const emptyPulse = React.useRef(new Animated.Value(0)).current;
+  const waitingBounce = React.useRef(new Animated.Value(0)).current;
+  const spinnerRotation = React.useRef(new Animated.Value(0)).current;
 
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
@@ -159,6 +163,33 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
     return currentFilter === 'all' || normalizeCategory(a.category) === currentFilter;
   });
 
+  useEffect(() => {
+    if (loading || publicAnnouncements.length > 0) return;
+    emptyPulse.setValue(0);
+    waitingBounce.setValue(0);
+    spinnerRotation.setValue(0);
+    Animated.loop(
+      Animated.timing(emptyPulse, {
+        toValue: 1,
+        duration: 2000,
+        useNativeDriver: true,
+      }),
+    ).start();
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(waitingBounce, { toValue: -10, duration: 1000, useNativeDriver: true }),
+        Animated.timing(waitingBounce, { toValue: 0, duration: 1000, useNativeDriver: true }),
+      ]),
+    ).start();
+    Animated.loop(
+      Animated.timing(spinnerRotation, {
+        toValue: 1,
+        duration: 900,
+        useNativeDriver: true,
+      }),
+    ).start();
+  }, [loading, publicAnnouncements.length, emptyPulse, waitingBounce, spinnerRotation]);
+
   return (
     <View style={[styles.container, { backgroundColor: colors.appBg }]}>
       {/* Header Info */}
@@ -174,11 +205,15 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
           {categories.map((filter) => (
             <TouchableOpacity
               key={filter}
-              style={[styles.filterTab, { borderColor: colors.boneMuted }, currentFilter === filter && { backgroundColor: colors.gold, borderColor: colors.gold }]}
+              style={[
+                styles.filterTab,
+                { borderBottomColor: 'transparent' },
+                currentFilter === filter && { borderBottomColor: colors.gold },
+              ]}
               onPress={() => setCurrentFilter(filter)}
               activeOpacity={0.7}
             >
-              <Text style={[styles.filterTabText, { color: colors.boneMuted }, currentFilter === filter && { color: colors.stone }]}>
+              <Text style={[styles.filterTabText, { color: colors.textMuted }, currentFilter === filter && { color: colors.text }]}>
                 {categoryLabel(filter)} ({filter === 'all'
                   ? publicAnnouncements.length
                   : publicAnnouncements.filter((announcement) => normalizeCategory(announcement.category) === filter).length})
@@ -203,11 +238,75 @@ export default function Announcements({ baseUrl, theme = 'dark' }: ScreenProps) 
           }
         >
           {filteredAnnouncements.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyIcon}>⏳</Text>
-              <Text style={[styles.emptyTitle, { color: colors.gold }]}>No Announcements Yet</Text>
-              <Text style={[styles.emptyText, { color: colors.textMuted }]}>The cemetery office hasn't posted any updates under this category.</Text>
-            </View>
+            publicAnnouncements.length === 0 ? (
+              <Animated.View
+                style={[
+                  styles.emptyState,
+                  {
+                    opacity: emptyPulse.interpolate({
+                      inputRange: [0, 0.5, 1],
+                      outputRange: [0.8, 1, 0.8],
+                    }),
+                  },
+                ]}
+              >
+                <Animated.Text
+                  style={[
+                    styles.emptyIcon,
+                    { transform: [{ translateY: waitingBounce }] },
+                  ]}
+                >
+                  ⏳
+                </Animated.Text>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>No Announcements Yet</Text>
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  The cemetery office hasn&apos;t posted{'\n'}
+                  any announcements.{'\n'}
+                  Please check back later for updates.
+                </Text>
+                <View style={[styles.waitingBadge, { backgroundColor: colors.goldHover, borderColor: colors.goldBorder }]}>
+                  <Animated.View
+                    style={[
+                      styles.waitingSpinner,
+                      {
+                        borderColor: colors.divider,
+                        transform: [{
+                          rotate: spinnerRotation.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: ['0deg', '360deg'],
+                          }),
+                        }],
+                      },
+                    ]}
+                  />
+                  <Text style={[styles.waitingBadgeText, { color: colors.text }]}>
+                    Waiting for admin to post announcements
+                  </Text>
+                </View>
+              </Animated.View>
+            ) : (
+              <Animated.View style={[styles.emptyState, { opacity: emptyPulse }]}>
+                <Animated.Text
+                  style={[
+                    styles.emptyIcon,
+                    { transform: [{ translateY: waitingBounce }] },
+                  ]}
+                >
+                  ⏳
+                </Animated.Text>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>No posts found in this category</Text>
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  There are currently no announcements matching this filter.{'\n'}
+                  Please check All Posts.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.waitingBadge, { backgroundColor: 'transparent', borderColor: colors.goldBorder }]}
+                  onPress={() => setCurrentFilter('all')}
+                >
+                  <Text style={[styles.waitingBadgeText, { color: colors.text }]}>← View all announcements</Text>
+                </TouchableOpacity>
+              </Animated.View>
+            )
           ) : (
             filteredAnnouncements.map((ann) => (
               <View key={ann.id} style={[styles.annCard, { backgroundColor: colors.cardBg, borderColor: colors.goldBorder }]}>
@@ -264,22 +363,25 @@ const getStyles = (colors: any) => StyleSheet.create({
     flex: 1,
   },
   annHeader: {
-    padding: 20,
-    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 16,
+    alignItems: 'flex-start',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(201, 168, 76, 0.15)',
   },
   subhead: {
-    fontSize: 9,
-    letterSpacing: 2,
+    fontSize: 8,
+    letterSpacing: 1.8,
     color: colors.gold,
-    textAlign: 'center',
+    textAlign: 'left',
     fontWeight: 'bold',
-    marginBottom: 6,
+    marginBottom: 10,
   },
   title: {
     fontSize: 24,
-    fontWeight: 'bold',
+    lineHeight: 30,
+    fontWeight: '400',
     color: colors.text,
     ...Platform.select({
       ios: { fontFamily: 'Cinzel' },
@@ -287,80 +389,126 @@ const getStyles = (colors: any) => StyleSheet.create({
     }),
   },
   description: {
-    fontSize: 12,
+    maxWidth: 700,
+    fontSize: 13,
+    lineHeight: 19,
     color: colors.boneMuted,
-    textAlign: 'center',
-    marginTop: 6,
+    textAlign: 'left',
+    marginTop: 5,
   },
   filterTabsWrap: {
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
   },
   filterTabs: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    gap: 8,
+    paddingHorizontal: 12,
+    gap: 0,
   },
   filterTab: {
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.boneMuted,
-    marginRight: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+    marginRight: 4,
   },
   filterTabActive: {
     backgroundColor: colors.gold,
     borderColor: colors.gold,
   },
   filterTabText: {
-    fontSize: 10,
-    fontWeight: 'bold',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '600',
     color: colors.boneDim,
-    letterSpacing: 1,
+    letterSpacing: 1.2,
   },
   filterTabTextActive: {
     color: colors.stone,
   },
   feedContent: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 20,
     paddingBottom: 40,
   },
   emptyState: {
     alignItems: 'center',
-    paddingVertical: 50,
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 48,
+    marginVertical: 24,
   },
   emptyIcon: {
-    fontSize: 40,
-    marginBottom: 16,
+    fontSize: 42,
+    marginBottom: 14,
   },
   emptyTitle: {
-    fontSize: 18,
+    fontSize: 20,
+    lineHeight: 26,
     color: colors.gold,
-    fontWeight: 'bold',
-    marginBottom: 6,
+    fontWeight: '400',
+    textAlign: 'center',
+    marginBottom: 12,
+    ...Platform.select({
+      ios: { fontFamily: 'Cinzel' },
+      android: { fontFamily: 'serif' },
+    }),
   },
   emptyText: {
     fontSize: 12,
+    lineHeight: 21,
     color: colors.boneDim,
     textAlign: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 10,
+    marginBottom: 18,
+  },
+  waitingBadge: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 30,
+    paddingHorizontal: 16,
+  },
+  waitingBadgeText: {
+    flexShrink: 1,
+    fontSize: 10,
+    lineHeight: 14,
+    textAlign: 'center',
+  },
+  waitingSpinner: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderRightColor: 'transparent',
   },
   annCard: {
     backgroundColor: colors.cardBg,
     borderWidth: 1,
     borderColor: colors.goldBorder,
-    borderRadius: 8,
-    padding: 16,
+    borderRadius: 12,
+    padding: 18,
     marginBottom: 20,
   },
   cardHeader: {
     marginBottom: 12,
   },
   cardTitle: {
-    fontSize: 18,
+    fontSize: 17,
+    lineHeight: 23,
     color: colors.text,
-    fontWeight: 'bold',
+    fontWeight: '400',
+    ...Platform.select({
+      ios: { fontFamily: 'Cinzel' },
+      android: { fontFamily: 'serif' },
+    }),
   },
   cardMeta: {
     flexDirection: 'row',
@@ -370,9 +518,11 @@ const getStyles = (colors: any) => StyleSheet.create({
   },
   badge: {
     backgroundColor: colors.gold,
-    paddingVertical: 2,
-    paddingHorizontal: 8,
-    borderRadius: 4,
+    borderRadius: 30,
+    borderWidth: 1,
+    borderColor: colors.goldBorder,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
   },
   badgeText: {
     fontSize: 9,
@@ -384,7 +534,10 @@ const getStyles = (colors: any) => StyleSheet.create({
     color: colors.boneDim,
   },
   cardBody: {
-    marginBottom: 16,
+    marginBottom: 0,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
   },
   toast: {
     position: 'absolute',

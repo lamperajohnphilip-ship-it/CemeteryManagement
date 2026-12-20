@@ -269,7 +269,7 @@ function restoreMapsWithLowerCemeteryPlots(maps: CemeteryMap[]): CemeteryMap[] {
               name: index === 0 ? plot.name : '',
               birthDate: '',
               deathDate: '',
-              photoDataUrl: '',
+              photoDataUrl: plot.people.find(current => current.photoDataUrl)?.photoDataUrl ?? '',
               memorialText: '',
             }),
           );
@@ -348,6 +348,7 @@ export default function GraveMappingPage() {
   const [graveStatusFilter, setGraveStatusFilter] = useState<'all' | GravePlotStatus>('all');
   const [focusPlotRequest, setFocusPlotRequest] = useState<{ plotId: string; version: number } | null>(null);
   const [personDraft, setPersonDraft] = useState<GravePerson | null>(null);
+  const [addAnotherAfterSave, setAddAnotherAfterSave] = useState(false);
   const [graveDetailsDraft, setGraveDetailsDraft] = useState<{
     plotId: string;
     layerIndex: number;
@@ -430,6 +431,11 @@ export default function GraveMappingPage() {
   const activeLayerPerson = selectedPlot
     ? getGraveLayerPerson(selectedPlot, activeLayerIndex)
     : undefined;
+  const activeLayerPeople = selectedPlot
+    ? selectedPlot.people.filter((person, index) =>
+        (person.layerIndex ?? index) === activeLayerIndex,
+      )
+    : [];
   const activeLayerStatus = selectedPlot
     ? getGraveLayerStatus(selectedPlot, activeLayerIndex)
     : 'available';
@@ -1424,7 +1430,6 @@ export default function GraveMappingPage() {
   };
 
   const openPersonEditor = (plot: GravePlot, person?: GravePerson, targetLayerIndex?: number) => {
-    setGraveDetailsDraft(null);
     setSelectedPlotId(plot.id);
     if (person) {
       const personIndex = plot.people.findIndex(current => current.id === person.id);
@@ -1434,10 +1439,12 @@ export default function GraveMappingPage() {
       ? person.layerIndex ?? plot.people.findIndex(current => current.id === person.id)
       : targetLayerIndex ?? selectedLayerIndex;
     if (!person) setSelectedLayerIndex(layerIndex);
-    if (!person && getGraveLayerPerson(plot, layerIndex)) {
-      setFormError(`Grave ${getGraveLayerLabel(plot.label, layerIndex)} already has a resident.`);
-      return;
-    }
+    setGraveDetailsDraft({
+      plotId: plot.id,
+      layerIndex,
+      label: plot.label,
+      status: 'occupied',
+    });
     setPersonDraft(person ?? {
       id: `${plot.id}-person-${Date.now()}`,
       name: '',
@@ -1454,6 +1461,7 @@ export default function GraveMappingPage() {
   const savePerson = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!activeMap || !selectedPlot || !personDraft) return;
+    const shouldAddAnother = addAnotherAfterSave;
     if (!personDraft.name.trim()) {
       if (graveDetailsDraft) {
         saveEmptyGraveDetails();
@@ -1468,15 +1476,10 @@ export default function GraveMappingPage() {
     }
 
     const existingPerson = selectedPlot.people.find(person => person.id === personDraft.id);
-    const layerIndex = personDraft.layerIndex ??
+    const layerIndex = shouldAddAnother ? 0 : personDraft.layerIndex ??
       (existingPerson
         ? existingPerson.layerIndex ?? selectedPlot.people.indexOf(existingPerson)
         : activeLayerIndex);
-    const layerOccupant = getGraveLayerPerson(selectedPlot, layerIndex);
-    if (layerOccupant && layerOccupant.id !== personDraft.id) {
-      setFormError(`Grave ${getGraveLayerLabel(selectedPlot.label, layerIndex)} already has a resident.`);
-      return;
-    }
     setSelectedLayerIndex(layerIndex);
     setMaps(current =>
       current.map(map =>
@@ -1490,11 +1493,13 @@ export default function GraveMappingPage() {
                       const people = [...plot.people];
                       const savedPerson = {
                         ...personDraft,
+                        id: shouldAddAnother ? `${plot.id}-person-${Date.now()}` : personDraft.id,
                         name: personDraft.name.trim(),
                         memorialText: personDraft.memorialText?.trim() ?? '',
                         layerIndex,
                       };
-                      if (existingIndex < 0) people.push(savedPerson);
+                      if (shouldAddAnother) people.push(savedPerson);
+                      else if (existingIndex < 0) people.push(savedPerson);
                       else people[existingIndex] = savedPerson;
                       const layerCount = Math.max(getGraveLayerCount(plot), layerIndex + 1);
                       const layerStatuses = Array.from(
@@ -1521,6 +1526,28 @@ export default function GraveMappingPage() {
           : map,
       ),
     );
+    if (shouldAddAnother) {
+      setAddAnotherAfterSave(false);
+      setSelectedLayerIndex(0);
+      setGraveDetailsDraft({
+        plotId: selectedPlot.id,
+        layerIndex: 0,
+        label: selectedPlot.label,
+        status: 'occupied',
+      });
+      setPersonDraft({
+        id: `${selectedPlot.id}-person-${Date.now()}`,
+        name: '',
+        birthDate: '',
+        deathDate: '',
+        photoDataUrl: personDraft.photoDataUrl,
+        memorialText: '',
+        layerIndex: 0,
+      });
+      setFormError('');
+      return;
+    }
+    setAddAnotherAfterSave(false);
     setPersonDraft(null);
     setGraveDetailsDraft(null);
     setFormError('');
@@ -2369,6 +2396,50 @@ export default function GraveMappingPage() {
                           </div>
                         </div>
                       </article>
+                      {activeLayerPeople.slice(1).map((resident, residentIndex) => (
+                        <article className={styles.personCard} key={resident.id}>
+                          <div className={styles.personInfo}>
+                            <div className={styles.personDataHeading}>
+                              <span className={styles.personGraveLabel}>
+                                PERSON {residentIndex + 2} · {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
+                              </span>
+                              <span className={styles.memorialFixedText}>IN LOVING MEMORY OF</span>
+                              <strong className={styles.memorialPersonName}>{resident.name || 'Name not entered'}</strong>
+                            </div>
+                            <div className={styles.personData}>
+                              <span>
+                                <small>Born</small>
+                                <strong>{formatPersonDate(resident.birthDate)}</strong>
+                              </span>
+                              <span>
+                                <small>Died</small>
+                                <strong>{formatPersonDate(resident.deathDate)}</strong>
+                              </span>
+                            </div>
+                            {resident.memorialText?.trim() && (
+                              <div className={styles.memorialHeading}>
+                                <p className={styles.memorialText}>{resident.memorialText.trim()}</p>
+                              </div>
+                            )}
+                            <div className={styles.personActions}>
+                              <button
+                                type="button"
+                                className={`${styles.personAction} ${styles.editAction}`}
+                                onClick={() => openPersonEditor(selectedPlot, resident)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.personAction} ${styles.deleteAction}`}
+                                onClick={() => deletePerson(selectedPlot, resident)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      ))}
                     </div>
                   </>
                 ) : (
@@ -2586,14 +2657,14 @@ export default function GraveMappingPage() {
                 <div className={styles.residentModalHeader}>
                   <div>
                     <span className={styles.modalEyebrow}>
-                      {graveDetailsDraft ? `GRAVE DETAILS · ${activeMap.name}` : `RESIDENT RECORD · ${activeMap.name}`}
+                      {selectedPlot.people.some(person => person.id === personDraft.id)
+                        ? `RESIDENT RECORD · ${activeMap.name}`
+                        : `RESIDENT RECORD · ${activeMap.name}`}
                     </span>
                     <h2 id="map-modal-title">
-                      {graveDetailsDraft
-                        ? 'Edit grave'
-                        : selectedPlot.people.some(person => person.id === personDraft.id)
-                          ? 'Edit resident'
-                          : 'Add resident'}
+                      {selectedPlot.people.some(person => person.id === personDraft.id)
+                        ? 'Edit resident'
+                        : 'Add resident'}
                     </h2>
                     <span className={styles.residentModalPlot}>
                       Grave {getGraveLayerLabel(
@@ -2608,6 +2679,7 @@ export default function GraveMappingPage() {
                     onClick={() => {
                       setPersonDraft(null);
                       setGraveDetailsDraft(null);
+                      setAddAnotherAfterSave(false);
                     }}
                     aria-label="Close"
                   >
@@ -2637,8 +2709,10 @@ export default function GraveMappingPage() {
                           <select
                             id="grave-status"
                             className={`${styles.textInput} ${styles.residentStatusSelect}`}
-                            value={personDraft.name.trim() ? 'occupied' : graveDetailsDraft.status}
-                            disabled={Boolean(personDraft.name.trim())}
+                            value={personDraft.name.trim() || selectedPlot.people.length > 0
+                              ? 'occupied'
+                              : graveDetailsDraft.status}
+                            disabled
                             onChange={event => {
                               if (isGravePlotStatus(event.target.value)) {
                                 setGraveDetailsDraft({
@@ -2655,24 +2729,9 @@ export default function GraveMappingPage() {
                         </div>
                       </div>
                       <p className={styles.fieldHint}>Changing this label updates all layers of this grave.</p>
-                      {personDraft.name.trim() && (
-                        <p className={styles.fieldHint}>A grave with a resident record is always marked Occupied.</p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <label className={styles.fieldLabel} htmlFor="resident-status">Status after saving</label>
-                      <select
-                        id="resident-status"
-                        className={`${styles.textInput} ${styles.residentStatusSelect}`}
-                        value="occupied"
-                        disabled
-                      >
-                        <option value="occupied">Occupied</option>
-                      </select>
                       <p className={styles.fieldHint}>A grave with a resident record is always marked Occupied.</p>
                     </>
-                  )}
+                  ) : null}
                   <label className={styles.fieldLabel} htmlFor="resident-name">
                     Full name
                   </label>
@@ -2802,12 +2861,26 @@ export default function GraveMappingPage() {
                   {formError && <p className={styles.formError} role="alert">{formError}</p>}
                 </div>
                 <div className={`${styles.modalActions} ${styles.residentModalActions}`}>
+                  {selectedPlot.people.length > 0 && (
+                    <button
+                      type="submit"
+                      data-add-another="true"
+                      className={styles.residentAddAnotherButton}
+                      onClick={() => setAddAnotherAfterSave(true)}
+                    >
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M10 4v12M4 10h12" />
+                      </svg>
+                      Add another person
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={styles.secondaryButton}
                     onClick={() => {
                       setPersonDraft(null);
                       setGraveDetailsDraft(null);
+                      setAddAnotherAfterSave(false);
                     }}
                   >
                     Cancel

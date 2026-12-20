@@ -8,7 +8,6 @@ import { getDefaultPlotPosition, MAP_HEIGHT, MAP_WIDTH } from '../../(admin)/adm
 import {
   getGraveLayerCount,
   getGraveLayerLabel,
-  getGraveLayerPerson,
   getGraveLayerStatus,
   isPublicCemeteryMaps,
   type GravePlotStatus,
@@ -429,9 +428,11 @@ export default function MappingPage() {
   const selectedPlot = selectedMap?.plots.find(plot => plot.id === selectedPlotId) ?? null;
   const selectedLayerCount = selectedPlot ? getGraveLayerCount(selectedPlot) : 1;
   const activeLayerIndex = Math.min(selectedLayerIndex, selectedLayerCount - 1);
-  const activeLayerPerson = selectedPlot
-    ? getGraveLayerPerson(selectedPlot, activeLayerIndex)
-    : undefined;
+  const activeLayerPeople = selectedPlot
+    ? selectedPlot.people.filter((person, index) =>
+        (person.layerIndex ?? index) === activeLayerIndex,
+      )
+    : [];
   const activeLayerStatus = selectedPlot
     ? getGraveLayerStatus(selectedPlot, activeLayerIndex)
     : 'available';
@@ -1206,69 +1207,75 @@ export default function MappingPage() {
             {selectedPlot ? (
               <>
                 <div className={styles.peopleList}>
-                  {activeLayerPerson ? (
-                    <article className={mapStyles.personCard} key={activeLayerPerson.id}>
-                      <button
-                        type="button"
-                        className={mapStyles.personPhotoButton}
-                        onClick={event => {
-                          const image = event.currentTarget.querySelector<HTMLImageElement>('img');
-                          setPhotoPreview({
-                            src: activeLayerPerson.photoDataUrl || '/grave-default.jpg',
-                            alt: activeLayerPerson.name
-                              ? `Memorial image for ${activeLayerPerson.name}`
-                              : 'Memorial image',
-                            width: image?.naturalWidth || 612,
-                            height: image?.naturalHeight || 408,
-                          });
-                        }}
-                        aria-label={`View memorial image for ${activeLayerPerson.name || 'resident'}`}
-                      >
-                        <Image
-                          className={`${mapStyles.personPhoto} ${activeLayerPerson.photoDataUrl ? '' : mapStyles.defaultPersonPhoto}`}
-                          src={activeLayerPerson.photoDataUrl || '/grave-default.jpg'}
-                          alt={activeLayerPerson.name
-                            ? `Memorial image for ${activeLayerPerson.name}`
-                            : 'Memorial image'}
-                          fill
-                          sizes="(max-width: 800px) 90vw, 28vw"
-                          unoptimized
-                          loading={activeLayerIndex === 0 ? 'eager' : 'lazy'}
-                        />
-                        <span className={mapStyles.personPhotoLabel}>
-                          {activeLayerPerson.photoDataUrl ? 'Resident photo' : 'Memorial image'}
-                        </span>
-                        <span className={mapStyles.photoViewHint}>View photo</span>
-                      </button>
+                  {activeLayerPeople.length > 0 ? (
+                    activeLayerPeople.map((resident, residentIndex) => (
+                    <article className={mapStyles.personCard} key={resident.id}>
+                      {residentIndex === 0 ? (
+                        <button
+                          type="button"
+                          className={mapStyles.personPhotoButton}
+                          onClick={event => {
+                            const image = event.currentTarget.querySelector<HTMLImageElement>('img');
+                            setPhotoPreview({
+                              src: resident.photoDataUrl || '/grave-default.jpg',
+                              alt: resident.name
+                                ? `Memorial image for ${resident.name}`
+                                : 'Memorial image',
+                              width: image?.naturalWidth || 612,
+                              height: image?.naturalHeight || 408,
+                            });
+                          }}
+                          aria-label={`View memorial image for ${resident.name || 'resident'}`}
+                        >
+                          <Image
+                            className={`${mapStyles.personPhoto} ${resident.photoDataUrl ? '' : mapStyles.defaultPersonPhoto}`}
+                            src={resident.photoDataUrl || '/grave-default.jpg'}
+                            alt={resident.name
+                              ? `Memorial image for ${resident.name}`
+                              : 'Memorial image'}
+                            fill
+                            sizes="(max-width: 800px) 90vw, 28vw"
+                            unoptimized
+                            loading={activeLayerIndex === 0 ? 'eager' : 'lazy'}
+                          />
+                          <span className={mapStyles.personPhotoLabel}>
+                            {resident.photoDataUrl ? 'Shared grave image' : 'Memorial image'}
+                          </span>
+                          <span className={mapStyles.photoViewHint}>View photo</span>
+                        </button>
+                      ) : null}
                       <div className={mapStyles.personInfo}>
                         <div className={mapStyles.personDataHeading}>
                           <span className={mapStyles.personGraveLabel}>
-                            {getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
+                            {activeLayerPeople.length > 1
+                              ? `PERSON ${residentIndex + 1} · ${getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}`
+                              : getGraveLayerLabel(selectedPlot.label, activeLayerIndex)}
                           </span>
                           <span className={mapStyles.memorialFixedText}>IN LOVING MEMORY OF</span>
                           <strong className={mapStyles.memorialPersonName}>
-                            {activeLayerPerson.name || 'Name not entered'}
+                            {resident.name || 'Name not entered'}
                           </strong>
                         </div>
                         <div className={mapStyles.personData}>
                           <span>
                             <small>Born</small>
-                            <strong>{formatPersonDate(activeLayerPerson.birthDate)}</strong>
+                            <strong>{formatPersonDate(resident.birthDate)}</strong>
                           </span>
                           <span>
                             <small>Died</small>
-                            <strong>{formatPersonDate(activeLayerPerson.deathDate)}</strong>
+                            <strong>{formatPersonDate(resident.deathDate)}</strong>
                           </span>
                         </div>
-                        {activeLayerPerson.memorialText?.trim() && (
+                        {resident.memorialText?.trim() && (
                           <div className={mapStyles.memorialHeading}>
                             <p className={mapStyles.memorialText}>
-                              {activeLayerPerson.memorialText.trim()}
+                              {resident.memorialText.trim()}
                             </p>
                           </div>
                         )}
                       </div>
                     </article>
+                    ))
                   ) : (
                     <section
                       className={styles.availabilityCard}

@@ -4,6 +4,7 @@ import {
   Animated,
   Alert,
   Image,
+  Modal,
   Keyboard,
   PanResponder,
   Platform,
@@ -339,11 +340,11 @@ function renderSectionGrid(map: CemeteryMap, gridVisible: boolean) {
   });
 }
 
-function MapPreview({ map }: { map: CemeteryMap }) {
+function MapPreview({ map, dark = false }: { map: CemeteryMap; dark?: boolean }) {
   const { width, height } = getMapSize(map);
   return (
-    <Svg width="100%" height={130} viewBox={`0 0 ${width} ${height}`}>
-      <Rect width={width} height={height} fill="#F1F4EE" />
+    <Svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
+      <Rect width={width} height={height} fill={dark ? 'transparent' : '#F1F4EE'} />
       {map.roads.map((road) => (
         <Polyline
           key={road.id}
@@ -364,7 +365,15 @@ function MapPreview({ map }: { map: CemeteryMap }) {
             width={position.width}
             height={position.height}
             rx={2}
-            fill={STATUS_COLORS[plot.status]}
+            fill={dark
+              ? plot.people.length
+                ? '#B9C9A7'
+                : plot.status === 'reserved'
+                  ? '#B9D1D2'
+                  : plot.status === 'maintenance'
+                    ? '#D9C58F'
+                    : '#D6D6CB'
+              : STATUS_COLORS[plot.status]}
             transform={position.rotation
               ? `rotate(${position.rotation} ${position.x + position.width / 2} ${position.y + position.height / 2})`
               : undefined}
@@ -385,6 +394,7 @@ export default function GraveMapping({
   const [maps, setMaps] = useState<CemeteryMap[]>([]);
   const [selectedMapId, setSelectedMapId] = useState('');
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
+  const [activeLabelPlotId, setActiveLabelPlotId] = useState<string | null>(null);
   const [selectedLayer, setSelectedLayer] = useState(0);
   const [routeGuideVisible, setRouteGuideVisible] = useState(false);
   const [routeStart, setRouteStart] = useState<MapPoint | null>(null);
@@ -394,9 +404,11 @@ export default function GraveMapping({
   const [routePickMode, setRoutePickMode] = useState<RoutePickMode>(null);
   const [routeStopSearchText, setRouteStopSearchText] = useState('');
   const [routeSelectionError, setRouteSelectionError] = useState('');
-  const [sectionGridVisible, setSectionGridVisible] = useState(true);
+  const [sectionGridVisible, setSectionGridVisible] = useState(false);
   const [mapSearchOpen, setMapSearchOpen] = useState(false);
   const [mapFullscreen, setMapFullscreen] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<{ uri: string; title: string } | null>(null);
+  const [mapSwitchingId, setMapSwitchingId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | PlotStatus>('all');
   const [mapSearch, setMapSearch] = useState('');
   const [plotSearch, setPlotSearch] = useState('');
@@ -412,6 +424,10 @@ export default function GraveMapping({
   const [mapViewportSize, setMapViewportSize] = useState({ width: 0, height: 0 });
   const [mapViewportOrigin, setMapViewportOrigin] = useState({ x: 0, y: 0 });
   const mapViewportRef = useRef<View>(null);
+  const overviewEnter = useRef(new Animated.Value(0)).current;
+  const mapCardEntrance = useRef(new Map<string, Animated.Value>()).current;
+  const mapSwitchEnter = useRef(new Animated.Value(0)).current;
+  const mapContentEnter = useRef(new Animated.Value(0)).current;
   const routeStartBeforePickingRef = useRef<MapPoint | null>(null);
   const routeStartPlotIdBeforePickingRef = useRef<string | null>(null);
   const firstRouteStartRef = useRef<MapPoint | null>(null);
@@ -500,8 +516,8 @@ export default function GraveMapping({
       setError('');
       setOfflineNotice('');
       setSelectedMapId((current) => {
-        const currentMap = nextMaps.find((map) => map.id === current && map.publicationStatus !== 'creating');
-        return currentMap?.id ?? nextMaps.find((map) => map.publicationStatus !== 'creating')?.id ?? '';
+        if (!current) return '';
+        return nextMaps.find((map) => map.id === current && map.publicationStatus !== 'creating')?.id ?? '';
       });
       try {
         await AsyncStorage.setItem(PUBLIC_MAP_CACHE_KEY, JSON.stringify({
@@ -529,11 +545,10 @@ export default function GraveMapping({
           }
           const cachedMaps = cached.maps;
           setMaps(cachedMaps);
-          setSelectedMapId((current) => (
-            cachedMaps.find((map) => map.id === current && map.publicationStatus !== 'creating')?.id ??
-            cachedMaps.find((map) => map.publicationStatus !== 'creating')?.id ??
-            ''
-          ));
+          setSelectedMapId((current) => {
+            if (!current) return '';
+            return cachedMaps.find((map) => map.id === current && map.publicationStatus !== 'creating')?.id ?? '';
+          });
           const cachedAt = 'cachedAt' in cached && typeof cached.cachedAt === 'string'
             ? new Date(cached.cachedAt)
             : null;
@@ -564,6 +579,15 @@ export default function GraveMapping({
   const selectedMap = maps.find((map) => map.id === selectedMapId) ?? null;
 
   useEffect(() => {
+    overviewEnter.setValue(0);
+    Animated.timing(overviewEnter, {
+      toValue: 1,
+      duration: 520,
+      useNativeDriver: true,
+    }).start();
+  }, [overviewEnter, selectedMapId]);
+
+  useEffect(() => {
     setRouteGuideVisible(false);
     setRouteStart(null);
     setRouteStartPlotId(null);
@@ -576,6 +600,14 @@ export default function GraveMapping({
     routeStartPlotIdBeforePickingRef.current = null;
     firstRouteStartRef.current = null;
     firstRouteStartPlotIdRef.current = null;
+    if (!selectedMapId) return;
+    mapContentEnter.setValue(0);
+    Animated.timing(mapContentEnter, {
+      toValue: 1,
+      duration: 520,
+      delay: 100,
+      useNativeDriver: true,
+    }).start();
   }, [selectedMapId]);
 
   useEffect(() => {
@@ -587,7 +619,10 @@ export default function GraveMapping({
       Boolean(plotQuery && plot.label.toLowerCase().includes(plotQuery)) ||
       Boolean(nameQuery && plot.people.some((person) => person.name.toLowerCase().includes(nameQuery))),
     );
-    if (match) setSelectedPlotId(match.id);
+    if (match) {
+      setSelectedPlotId(match.id);
+      setActiveLabelPlotId(match.id);
+    }
   }, [locateGraveData, selectedMap]);
 
   const availableMaps = useMemo(() => {
@@ -600,6 +635,11 @@ export default function GraveMapping({
       return matchesStatus && (!query || map.name.toLowerCase().includes(query));
     });
   }, [maps, mapSearch, overviewFilter]);
+  const mapOverviewFilterCounts = useMemo(() => ({
+    all: maps.length,
+    ready: maps.filter((map) => map.publicationStatus !== 'creating').length,
+    'coming-soon': maps.filter((map) => map.publicationStatus === 'creating').length,
+  }), [maps]);
 
   const mapSize = useMemo(
     () => selectedMap ? getMapSize(selectedMap) : { width: 900, height: 760 },
@@ -620,11 +660,17 @@ export default function GraveMapping({
     setZoom(nextZoom);
   }, [applyMapTransform, mapViewportSize]);
   const selectedPlot = selectedMap?.plots.find((plot) => plot.id === selectedPlotId) ?? null;
+  const activeLabelPlot = selectedMap?.plots.find((plot) => plot.id === activeLabelPlotId) ?? null;
   const showMapDetails = Boolean(selectedPlot && !routeGuideVisible);
   const selectedPlotIndex = selectedMap?.plots.findIndex((plot) => plot.id === selectedPlotId) ?? -1;
   const selectedPerson = selectedPlot?.people.find(
     (person, index) => (person.layerIndex ?? index) === selectedLayer,
   );
+  const activeLayerPeople = selectedPlot
+    ? selectedPlot.people.filter((person, index) =>
+        (person.layerIndex ?? index) === selectedLayer,
+      )
+    : [];
   const layerCount = selectedPlot
     ? Math.max(selectedPlot.layerCount ?? 1, selectedPlot.layerStatuses?.length ?? 0, selectedPlot.people.length, 1)
     : 1;
@@ -948,6 +994,7 @@ export default function GraveMapping({
       return;
     }
     setSelectedPlotId(plot.id);
+    setActiveLabelPlotId(plot.id);
     setSelectedLayer(0);
     setStatusFilter('all');
   }, [addRouteStopFromPlot, routePickMode, setRouteStartFromPlot]);
@@ -1199,18 +1246,6 @@ export default function GraveMapping({
                 strokeWidth={selected ? 4 : 1}
                 onPress={() => selectSearchResult(plot)}
               />
-              {position.width > 40 && (
-                <SvgText
-                  x={position.x + position.width / 2}
-                  y={position.y + position.height / 2 + 3}
-                  fontSize={Math.min(11, position.height * 0.4)}
-                  fill="#26372C"
-                  textAnchor="middle"
-                  onPress={() => selectSearchResult(plot)}
-                >
-                  {plot.label}
-                </SvgText>
-              )}
             </G>
           );
         })}
@@ -1244,7 +1279,6 @@ export default function GraveMapping({
                   fill="none"
                   stroke="#F3BB43"
                   strokeWidth={7}
-                  strokeDasharray={segmentIndex === 1 ? undefined : '8 6'}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -1325,20 +1359,62 @@ export default function GraveMapping({
           />
         }
       >
-        <Text style={[styles.eyebrow, { color: colors.gold }]}>PUBLIC CEMETERY MAPS</Text>
-        <Text style={[styles.pageTitle, { color: colors.text }]}>Find a location, with care.</Text>
-        <Text style={[styles.intro, { color: colors.textMuted }]}>
-          Explore cemetery layouts, check plot availability, and find the right resting place.
-        </Text>
+        <Animated.View
+          style={[
+            styles.mapOverviewHeader,
+            {
+              opacity: overviewEnter,
+              transform: [{
+                translateY: overviewEnter.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [18, 0],
+                }),
+              }],
+            },
+          ]}
+        >
+          <View style={styles.mapOverviewIntro}>
+            <Text style={styles.mapOverviewEyebrow}>PUBLIC CEMETERY MAPS</Text>
+            <Text style={styles.mapOverviewTitle}>Find a location, with care.</Text>
+            <Text style={styles.mapOverviewSubtitle}>
+              Explore cemetery layouts, check plot availability, and find the right resting place.
+            </Text>
+          </View>
+          <View style={styles.mapOverviewSummary}>
+            <Text style={styles.mapOverviewSummaryLabel}>MAPS</Text>
+            <Text style={styles.mapOverviewSummaryCount}>{maps.length}</Text>
+            <Text style={styles.mapOverviewSummaryReady}>
+              {maps.filter((map) => map.publicationStatus !== 'creating').length} ready to explore
+            </Text>
+          </View>
+        </Animated.View>
         {offlineNotice ? <Text style={[styles.offlineNotice, { color: colors.textMuted }]}>{offlineNotice}</Text> : null}
-        <TextInput
-          style={[styles.searchInput, { color: colors.text, backgroundColor: colors.cardBg, borderColor: colors.divider }]}
-          value={mapSearch}
-          onChangeText={setMapSearch}
-          placeholder="Search cemetery maps"
-          placeholderTextColor={colors.textDim}
-        />
-        <View style={styles.filterRow}>
+        <View style={styles.mapOverviewSectionHeader}>
+          <View>
+            <Text style={[styles.mapOverviewSectionTitle, { color: colors.text }]}>Explore cemetery maps</Text>
+            <Text style={[styles.mapOverviewSectionSubtitle, { color: colors.textMuted }]}>
+              Select a layout to view its plots and grave details.
+            </Text>
+          </View>
+          <Text style={[styles.mapOverviewCount, { color: colors.textMuted }]}>
+            {availableMaps.length} {availableMaps.length === 1 ? 'cemetery map' : 'cemetery maps'}
+          </Text>
+        </View>
+        <View style={styles.mapOverviewToolbar}>
+          <View style={[styles.mapOverviewSearch, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}>
+            <Feather name="search" size={16} color={colors.textMuted} />
+            <TextInput
+              style={[styles.mapOverviewSearchInput, { color: colors.text }]}
+              value={mapSearch}
+              onChangeText={setMapSearch}
+              placeholder="Search cemetery maps"
+              placeholderTextColor={colors.textDim}
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+            />
+          </View>
+        </View>
+        <View style={styles.mapOverviewFilters}>
           {([
             ['all', 'All maps'],
             ['ready', 'Ready'],
@@ -1349,47 +1425,171 @@ export default function GraveMapping({
               onPress={() => setOverviewFilter(value)}
               style={[
                 styles.chip,
-                { borderColor: colors.divider },
+                { borderColor: colors.divider, backgroundColor: colors.cardBg },
                 overviewFilter === value && { backgroundColor: colors.gold, borderColor: colors.gold },
               ]}
             >
               <NativeText style={{ color: overviewFilter === value ? colors.stone : colors.textMuted }}>
                 {label}
               </NativeText>
-            </TouchableOpacity>
-          ))}
-        </View>
-        {availableMaps.length ? availableMaps.map((map) => {
-          const published = map.publicationStatus !== 'creating';
-          const occupied = map.occupiedPlotCount ?? map.plots.filter((plot) => plot.status === 'occupied').length;
-          const available = map.plots.filter((plot) => plot.status === 'available').length;
-          return (
-            <TouchableOpacity
-              key={map.id}
-              style={[styles.mapCard, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}
-              disabled={!published}
-              onPress={() => {
-                setSelectedMapId(map.id);
-                setSelectedPlotId(null);
-                setPlotSearch('');
-                setZoom(1);
-                applyMapTransform({ zoom: 1, x: 0, y: 0 });
-              }}
-            >
-              <View style={styles.previewWrap}><MapPreview map={map} /></View>
-              <View style={styles.mapCardBody}>
-                <NativeText style={[styles.cardEyebrow, { color: colors.gold }]}>
-                  {published ? 'READY TO EXPLORE' : 'AVAILABLE SOON'}
-                </NativeText>
-                <NativeText style={[styles.mapName, { color: colors.text }]}>{map.name}</NativeText>
-                <NativeText style={[styles.mapStats, { color: colors.textMuted }]}>
-                  {map.plots.length} plots · {occupied} occupied · {available} available
-                </NativeText>
-                <NativeText style={[styles.mapAction, { color: colors.gold }]}>
-                  {published ? 'Explore map  →' : 'Map in preparation'}
+              <View
+                style={[
+                  styles.mapOverviewFilterCount,
+                  overviewFilter === value
+                    ? { backgroundColor: 'rgba(255,255,255,0.18)' }
+                    : { backgroundColor: colors.appBg },
+                ]}
+              >
+                <NativeText
+                  style={{ color: overviewFilter === value ? colors.stone : colors.textMuted, fontSize: 8, fontWeight: '700' }}
+                >
+                  {mapOverviewFilterCounts[value]}
                 </NativeText>
               </View>
             </TouchableOpacity>
+          ))}
+        </View>
+        {availableMaps.length ? availableMaps.map((map, index) => {
+          const published = map.publicationStatus !== 'creating';
+          const occupied = map.occupiedPlotCount ?? map.plots.filter((plot) => plot.status === 'occupied').length;
+          const available = map.plots.filter((plot) => plot.status === 'available').length;
+          const cardEntrance = mapCardEntrance.get(map.id) ?? new Animated.Value(0);
+          if (!mapCardEntrance.has(map.id)) mapCardEntrance.set(map.id, cardEntrance);
+          cardEntrance.setValue(0);
+          Animated.timing(cardEntrance, {
+            toValue: 1,
+            duration: 480,
+            delay: Math.min(index, 7) * 65,
+            useNativeDriver: true,
+          }).start();
+          return (
+            <Animated.View
+              key={map.id}
+              style={{
+                opacity: cardEntrance,
+                transform: [{
+                  translateY: cardEntrance.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [18, 0],
+                  }),
+                }, {
+                  scale: cardEntrance.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.99, 1],
+                  }),
+                }],
+              }}
+            >
+            <TouchableOpacity
+              key={map.id}
+              activeOpacity={0.96}
+              style={[
+                styles.mapOverviewCard,
+                { backgroundColor: colors.cardBg, borderColor: colors.divider },
+                !published && styles.mapOverviewCardUnavailable,
+              ]}
+              disabled={!published}
+              onPress={() => {
+                setMapSwitchingId(map.id);
+                Animated.parallel([
+                  Animated.timing(cardEntrance, {
+                    toValue: 0.975,
+                    duration: 120,
+                    useNativeDriver: true,
+                  }),
+                  Animated.timing(mapSwitchEnter, {
+                    toValue: 0,
+                    duration: 80,
+                    useNativeDriver: true,
+                  }),
+                ]).start(() => {
+                  setSelectedMapId(map.id);
+                  setSelectedPlotId(null);
+                  setActiveLabelPlotId(null);
+                  setPlotSearch('');
+                  setZoom(1);
+                  applyMapTransform({ zoom: 1, x: 0, y: 0 });
+                  mapSwitchEnter.setValue(0);
+                  Animated.timing(mapSwitchEnter, {
+                    toValue: 1,
+                    duration: 420,
+                    useNativeDriver: true,
+                  }).start(() => setMapSwitchingId(null));
+                });
+              }}
+            >
+              <View style={styles.previewWrap}>
+                <View style={styles.previewGridBackground}>
+                  <Svg width="100%" height="100%">
+                    {Array.from({ length: 13 }, (_, index) => (
+                      <Path
+                        key={`preview-grid-x-${index}`}
+                        d={`M ${index * 30} 0 V 220`}
+                        fill="none"
+                        stroke="#F2ECCD"
+                        strokeWidth={1}
+                        opacity={0.12}
+                      />
+                    ))}
+                    {Array.from({ length: 8 }, (_, index) => (
+                      <Path
+                        key={`preview-grid-y-${index}`}
+                        d={`M 0 ${index * 30} H 360`}
+                        fill="none"
+                        stroke="#F2ECCD"
+                        strokeWidth={1}
+                        opacity={0.12}
+                      />
+                    ))}
+                  </Svg>
+                </View>
+                <MapPreview map={map} dark />
+                {!published ? (
+                  <View style={styles.mapOverviewUnavailableOverlay}>
+                    <View style={styles.mapOverviewUnavailableIcon}>
+                      <Feather name="clock" size={18} color="#F3D982" />
+                    </View>
+                    <Text style={styles.mapOverviewUnavailableTitle}>AVAILABLE SOON</Text>
+                    <Text style={styles.mapOverviewUnavailableSubtitle}>This map is being prepared</Text>
+                  </View>
+                ) : null}
+              </View>
+              {published ? (
+                <View style={styles.mapOverviewPreviewStatus}>
+                  <Text style={styles.mapOverviewPreviewStatusText}>READY TO EXPLORE</Text>
+                </View>
+              ) : null}
+              <View style={styles.mapOverviewPreviewLabel}>
+                <Text style={styles.mapOverviewPreviewLabelText}>CEMETERY LAYOUT</Text>
+              </View>
+              <View style={styles.mapCardBody}>
+                <NativeText style={[styles.mapOverviewCardEyebrow, { color: colors.gold }]}>
+                  MAP {String(index + 1).padStart(2, '0')}
+                </NativeText>
+                <NativeText style={[styles.mapName, { color: colors.text }]}>{map.name}</NativeText>
+                <View style={styles.mapOverviewCardStats}>
+                  <Text style={[styles.mapOverviewCardStat, { color: colors.textMuted }]}>
+                    {map.plots.length} plots
+                  </Text>
+                  <Text style={[styles.mapOverviewCardStat, { color: colors.textMuted }]}>
+                    {occupied} occupied
+                  </Text>
+                  <Text style={[styles.mapOverviewCardStat, { color: colors.textMuted }]}>
+                    {available} available
+                  </Text>
+                </View>
+                <View style={styles.mapOverviewCardAction}>
+                  <NativeText style={[styles.mapAction, { color: colors.gold }]}>
+                    {published ? 'Explore map' : 'Map in preparation'}
+                  </NativeText>
+                  {published ? <Feather name="arrow-right" size={16} color={colors.gold} /> : null}
+                  {!published ? (
+                    <Text style={[styles.mapOverviewComingSoonTag, { color: colors.textMuted }]}>SOON</Text>
+                  ) : null}
+                </View>
+              </View>
+            </TouchableOpacity>
+            </Animated.View>
           );
         }) : (
           <View style={[styles.emptyState, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}>
@@ -1410,20 +1610,50 @@ export default function GraveMapping({
     ? { ...StyleSheet.absoluteFillObject, touchAction: 'none' as const }
     : StyleSheet.absoluteFillObject;
   const detailsSheetMaxHeight = mapPageHeight > 0 ? mapPageHeight * 0.94 : 560;
+  const multipleResidents = activeLayerPeople.length > 1;
+  const normalizedDetailsHeight = 520;
   const detailsSheetHeight = Math.min(
     detailsSheetMaxHeight,
-    detailsContentHeight > 0 ? detailsContentHeight + 2 : 420,
+    normalizedDetailsHeight,
   );
   const routeGuideMaxHeight = mapPageHeight > 0 ? mapPageHeight * 0.78 : 520;
   const routeStopListMaxHeight = mapPageHeight > 0 ? Math.min(190, mapPageHeight * 0.26) : 160;
 
   return (
-    <View
-      style={[styles.container, styles.mapPageContent, { backgroundColor: colors.appBg }]}
+    <Animated.View
+      style={[
+        styles.container,
+        styles.mapPageContent,
+        {
+          backgroundColor: colors.appBg,
+          opacity: mapSwitchEnter,
+          transform: [{
+            scale: mapSwitchEnter.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.985, 1],
+            }),
+          }],
+        },
+      ]}
       onLayout={(event) => setMapPageHeight(event.nativeEvent.layout.height)}
     >
       {!mapFullscreen && (
-        <View style={[styles.mapHeader, { backgroundColor: colors.cardBg, borderColor: colors.divider }]}>
+        <Animated.View
+          style={[
+            styles.mapHeader,
+            {
+              backgroundColor: colors.cardBg,
+              borderColor: colors.divider,
+              opacity: mapContentEnter,
+              transform: [{
+                translateY: mapContentEnter.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-10, 0],
+                }),
+              }],
+            },
+          ]}
+        >
           <View style={styles.mapHeaderCopy}>
             <NativeText style={[styles.mapHeaderEyebrow, { color: colors.gold }]}>MAP VIEW</NativeText>
             <NativeText style={[styles.mapHeaderTitle, { color: colors.text }]} numberOfLines={1}>
@@ -1446,21 +1676,38 @@ export default function GraveMapping({
             onPress={() => {
               setSelectedMapId('');
               setSelectedPlotId(null);
+              setActiveLabelPlotId(null);
               setMapFullscreen(false);
             }}
           >
             <Feather name="map" size={14} color={colors.stone} />
             <NativeText style={[styles.selectMapText, { color: colors.stone }]}>SELECT MAP</NativeText>
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       )}
       {offlineNotice ? <Text style={[styles.offlineNotice, { color: colors.textMuted }]}>{offlineNotice}</Text> : null}
 
-      <View style={[
-        styles.mapViewport,
-        mapFullscreen && styles.mapViewportFull,
-        { backgroundColor: '#41583E', borderColor: colors.divider },
-      ]}
+      <Animated.View
+        style={[
+          styles.mapViewport,
+          mapFullscreen && styles.mapViewportFull,
+          {
+            backgroundColor: '#41583E',
+            borderColor: colors.divider,
+            opacity: mapContentEnter,
+            transform: [{
+              scale: mapContentEnter.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.985, 1],
+              }),
+            }, {
+              translateY: mapContentEnter.interpolate({
+                inputRange: [0, 1],
+                outputRange: [12, 0],
+              }),
+            }],
+          },
+        ]}
         ref={mapViewportRef}
         {...mapPanResponder.panHandlers}
         onLayout={(event) => {
@@ -1495,7 +1742,71 @@ export default function GraveMapping({
           >
             {mapArtwork}
           </Svg>
+          {selectedMap.plots.map((plot, index) => {
+            const position = getPlotPosition(plot, index, selectedMap.id);
+            const visible = statusFilter === 'all' || plot.status === statusFilter;
+            if (!visible) return null;
+            return (
+              <TouchableOpacity
+                key={`hit-${plot.id}`}
+                activeOpacity={1}
+                hitSlop={{ top: 6, right: 6, bottom: 6, left: 6 }}
+                accessibilityRole="button"
+                accessibilityLabel={getRoutePlotLabel(plot.label)}
+                style={[
+                  styles.graveHitTarget,
+                  {
+                    left: `${(position.x / mapSize.width) * 100}%`,
+                    top: `${(position.y / mapSize.height) * 100}%`,
+                    width: `${(position.width / mapSize.width) * 100}%`,
+                    height: `${(position.height / mapSize.height) * 100}%`,
+                    transform: [
+                      { rotate: `${position.rotation ?? 0}deg` },
+                    ],
+                    zIndex: index + 1,
+                  },
+                ]}
+                onPress={() => selectSearchResult(plot)}
+              />
+            );
+          })}
         </Animated.View>
+        {activeLabelPlot && selectedMap && mapViewportSize.width > 0 && mapViewportSize.height > 0 ? (
+          (() => {
+            const activeLabelPlotIndex = selectedMap.plots.findIndex((plot) => plot.id === activeLabelPlot.id);
+            const selectedPosition = getPlotPosition(activeLabelPlot, activeLabelPlotIndex, selectedMap.id);
+            return (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.mapRouteMarkerLayer,
+                  {
+                    transform: [
+                      { translateX: mapTranslateXValue },
+                      { translateY: mapTranslateYValue },
+                      { scale: mapZoomValue },
+                    ],
+                  },
+                ]}
+              >
+                <Animated.View
+                  style={[
+                    styles.selectedPlotLabelLayer,
+                    {
+                      left: ((selectedPosition.x + selectedPosition.width / 2) / mapSize.width) * mapViewportSize.width,
+                      top: (selectedPosition.y / mapSize.height) * mapViewportSize.height,
+                      transform: [{ scale: inverseMapZoomValue }],
+                    },
+                  ]}
+                >
+                  <View style={styles.selectedPlotLabelDot} />
+                  <Text style={styles.selectedPlotLabelText}>{getRoutePlotLabel(activeLabelPlot.label)}</Text>
+                  <View style={styles.selectedPlotLabelTail} />
+                </Animated.View>
+              </Animated.View>
+            );
+          })()
+        ) : null}
         {mapViewportSize.width > 0 && mapViewportSize.height > 0 && mapSize.width > 0 && mapSize.height > 0 && (routeStart || routeStops.length > 0) ? (
           <Animated.View
             pointerEvents="none"
@@ -1521,6 +1832,9 @@ export default function GraveMapping({
                   },
                 ]}
               >
+                <View style={styles.routeStartLabel}>
+                  <Text style={styles.routeStartLabelText}>START</Text>
+                </View>
                 <Text style={styles.mapRouteMarkerText}>A</Text>
               </Animated.View>
             ) : null}
@@ -1688,9 +2002,20 @@ export default function GraveMapping({
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </Animated.View>
 
       {!mapFullscreen && (
+        <Animated.View
+          style={{
+            opacity: mapContentEnter,
+            transform: [{
+              translateY: mapContentEnter.interpolate({
+                inputRange: [0, 1],
+                outputRange: [8, 0],
+              }),
+            }],
+          }}
+        >
         <ScrollView
           horizontal
           style={styles.mapStatusFilterScroll}
@@ -1719,6 +2044,7 @@ export default function GraveMapping({
             );
           })}
         </ScrollView>
+        </Animated.View>
       )}
 
       {!mapFullscreen && !showMapDetails && !routeGuideVisible ? (
@@ -1733,7 +2059,7 @@ export default function GraveMapping({
             style={styles.detailsBackdrop}
             onPress={closeMapDetails}
           />
-          <ScrollView
+          <View
             style={[
               styles.mapDetailsSheet,
               {
@@ -1743,9 +2069,6 @@ export default function GraveMapping({
                 borderColor: colors.goldBorder,
               },
             ]}
-            contentContainerStyle={styles.mapDetailsSheetContent}
-            onContentSizeChange={(_, height) => setDetailsContentHeight(height)}
-            showsVerticalScrollIndicator={false}
           >
             <View style={[styles.detailSheetHandle, { backgroundColor: colors.divider }]} />
             <View style={[styles.detailSheetHeader, { borderBottomColor: colors.divider }]}>
@@ -1783,64 +2106,98 @@ export default function GraveMapping({
                 </TouchableOpacity>
               </View>
             ) : null}
-
-            {selectedPlot ? (
-              selectedPerson ? (
-                <View style={[styles.memorialCard, { backgroundColor: colors.appBg, borderColor: colors.divider }]}>
-                  <View style={styles.memorialPhotoWrap}>
-                    <Image
-                      accessibilityLabel={`${selectedPerson.name || 'Memorial'} photo`}
-                      source={{
-                        uri: selectedPerson.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
-                      }}
-                      style={styles.memorialImage}
-                      resizeMode="cover"
-                    />
-                    <View style={styles.photoCaption}>
-                      <NativeText style={styles.photoCaptionText}>
-                        {selectedPerson.photoDataUrl ? 'RESIDENT PHOTO' : 'MEMORIAL'}
-                      </NativeText>
-                    </View>
-                  </View>
-                  <View style={styles.memorialInfo}>
-                    <Text style={[styles.memorialPlotLabel, { color: colors.gold }]}>
-                      {getGraveLayerLabel(selectedPlot.label, selectedLayer)}
-                    </Text>
-                    <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>IN LOVING MEMORY OF</Text>
-                    <Text style={[styles.memorialPersonName, { color: colors.text }]}>
-                      {selectedPerson.name || 'Name not recorded'}
-                    </Text>
-                    <View style={styles.personDates}>
-                      <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
-                        <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>BORN</Text>
-                        <Text style={[styles.personDateValue, { color: colors.text }]}>
-                          {formatPersonDate(selectedPerson.birthDate)}
+            {activeLayerPeople.length > 1 ? (
+              <ScrollView
+                style={styles.graveDetailsScroll}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+              >
+                {selectedPlot ? (
+                  activeLayerPeople.length > 0 ? (
+                <View style={styles.graveResidentList}>
+                  {activeLayerPeople.map((resident, residentIndex) => (
+                    <View
+                      key={resident.id}
+                      style={[styles.memorialCard, { backgroundColor: colors.appBg, borderColor: colors.divider }]}
+                    >
+                      {residentIndex === 0 ? (
+                        <TouchableOpacity
+                          activeOpacity={0.92}
+                          accessibilityRole="button"
+                          accessibilityLabel="View shared grave image full screen"
+                          style={styles.memorialPhotoWrap}
+                          onPress={() => setPhotoPreview({
+                            uri: activeLayerPeople[0]?.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                            title: getGraveLayerLabel(selectedPlot.label, selectedLayer),
+                          })}
+                        >
+                          <Image
+                            accessibilityLabel={`${resident.name || 'Memorial'} photo`}
+                            source={{
+                              uri: resident.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                            }}
+                            style={styles.memorialImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.photoCaption}>
+                            <NativeText style={styles.photoCaptionText}>
+                              {resident.photoDataUrl ? 'SHARED GRAVE IMAGE' : 'MEMORIAL'}
+                            </NativeText>
+                          </View>
+                        </TouchableOpacity>
+                      ) : null}
+                      <View style={styles.memorialInfo}>
+                        <Text style={[styles.memorialPlotLabel, { color: colors.gold }]}>
+                          {activeLayerPeople.length > 1
+                            ? `PERSON ${residentIndex + 1} · ${getGraveLayerLabel(selectedPlot.label, selectedLayer)}`
+                            : getGraveLayerLabel(selectedPlot.label, selectedLayer)}
                         </Text>
-                      </View>
-                      <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
-                        <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>DIED</Text>
-                        <Text style={[styles.personDateValue, { color: colors.text }]}>
-                          {formatPersonDate(selectedPerson.deathDate)}
+                        <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>IN LOVING MEMORY OF</Text>
+                        <Text style={[styles.memorialPersonName, { color: colors.text }]}>
+                          {resident.name || 'Name not recorded'}
                         </Text>
+                        <View style={styles.personDates}>
+                          <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
+                            <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>BORN</Text>
+                            <Text style={[styles.personDateValue, { color: colors.text }]}>
+                              {formatPersonDate(resident.birthDate)}
+                            </Text>
+                          </View>
+                          <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
+                            <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>DIED</Text>
+                            <Text style={[styles.personDateValue, { color: colors.text }]}>
+                              {formatPersonDate(resident.deathDate)}
+                            </Text>
+                          </View>
+                        </View>
+                        {resident.memorialText?.trim() ? (
+                          <Text style={[styles.memorialText, { color: colors.textMuted }]}>
+                            {resident.memorialText}
+                          </Text>
+                        ) : null}
                       </View>
                     </View>
-                    {selectedPerson.memorialText?.trim() ? (
-                      <Text style={[styles.memorialText, { color: colors.textMuted }]}>
-                        {selectedPerson.memorialText}
-                      </Text>
-                    ) : null}
-                  </View>
+                  ))}
                 </View>
               ) : (
                 <View style={[styles.availabilityCard, { backgroundColor: colors.appBg, borderColor: colors.divider }]}>
-                  <View style={styles.memorialPhotoWrap}>
+                  <TouchableOpacity
+                    activeOpacity={0.92}
+                    accessibilityRole="button"
+                    accessibilityLabel="View resident image full screen"
+                    style={styles.memorialPhotoWrap}
+                    onPress={() => setPhotoPreview({
+                      uri: activeLayerPeople[0]?.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                      title: getGraveLayerLabel(selectedPlot.label, selectedLayer),
+                    })}
+                  >
                     <Image
                       accessibilityLabel="Cemetery memorial"
                       source={{ uri: `${baseUrl.replace(/\/$/, '')}/grave-default.jpg` }}
                       style={styles.memorialImage}
                       resizeMode="cover"
                     />
-                  </View>
+                  </TouchableOpacity>
                   <View style={styles.memorialInfo}>
                     <Text style={[styles.memorialPlotLabel, { color: colors.gold }]}>
                       {getGraveLayerLabel(selectedPlot.label, selectedLayer)}
@@ -1871,10 +2228,130 @@ export default function GraveMapping({
                   </View>
                 </View>
               )
+                ) : (
+                  <Text style={[styles.intro, { color: colors.textMuted }]}>
+                    Select a grave to see its details and walking directions.
+                  </Text>
+                )}
+              </ScrollView>
             ) : (
-              <Text style={[styles.intro, { color: colors.textMuted }]}>
-                Select a grave to see its details and walking directions.
-              </Text>
+              <View>
+                {selectedPlot ? (
+                  activeLayerPeople.length > 0 ? (
+                    activeLayerPeople.map((resident) => (
+                      <View
+                        key={resident.id}
+                        style={[styles.memorialCard, { backgroundColor: colors.appBg, borderColor: colors.divider }]}
+                      >
+                        <TouchableOpacity
+                          activeOpacity={0.92}
+                          accessibilityRole="button"
+                          accessibilityLabel="View resident image full screen"
+                          style={styles.memorialPhotoWrap}
+                          onPress={() => setPhotoPreview({
+                            uri: resident.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                            title: getGraveLayerLabel(selectedPlot.label, selectedLayer),
+                          })}
+                        >
+                          <Image
+                            accessibilityLabel={`${resident.name || 'Memorial'} photo`}
+                            source={{
+                              uri: resident.photoDataUrl || `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                            }}
+                            style={styles.memorialImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.photoCaption}>
+                            <NativeText style={styles.photoCaptionText}>
+                              {resident.photoDataUrl ? 'SHARED GRAVE IMAGE' : 'MEMORIAL'}
+                            </NativeText>
+                          </View>
+                        </TouchableOpacity>
+                        <View style={styles.memorialInfo}>
+                          <Text style={[styles.memorialPlotLabel, { color: colors.gold }]}>
+                            {getGraveLayerLabel(selectedPlot.label, selectedLayer)}
+                          </Text>
+                          <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>IN LOVING MEMORY OF</Text>
+                          <Text style={[styles.memorialPersonName, { color: colors.text }]}>
+                            {resident.name || 'Name not recorded'}
+                          </Text>
+                          <View style={styles.personDates}>
+                            <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
+                              <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>BORN</Text>
+                              <Text style={[styles.personDateValue, { color: colors.text }]}>
+                                {formatPersonDate(resident.birthDate)}
+                              </Text>
+                            </View>
+                            <View style={[styles.personDateCell, { borderColor: colors.divider }]}>
+                              <Text style={[styles.memorialEyebrow, { color: colors.textMuted }]}>DIED</Text>
+                              <Text style={[styles.personDateValue, { color: colors.text }]}>
+                                {formatPersonDate(resident.deathDate)}
+                              </Text>
+                            </View>
+                          </View>
+                          {resident.memorialText?.trim() ? (
+                            <Text style={[styles.memorialText, { color: colors.textMuted }]}>
+                              {resident.memorialText}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    ))
+                  ) : (
+                    <View style={[styles.availabilityCard, { backgroundColor: colors.appBg, borderColor: colors.divider }]}>
+                      <TouchableOpacity
+                        activeOpacity={0.92}
+                        accessibilityRole="button"
+                        accessibilityLabel="View cemetery memorial image full screen"
+                        style={styles.memorialPhotoWrap}
+                        onPress={() => setPhotoPreview({
+                          uri: `${baseUrl.replace(/\/$/, '')}/grave-default.jpg`,
+                          title: getGraveLayerLabel(selectedPlot.label, selectedLayer),
+                        })}
+                      >
+                        <Image
+                          accessibilityLabel="Cemetery memorial"
+                          source={{ uri: `${baseUrl.replace(/\/$/, '')}/grave-default.jpg` }}
+                          style={styles.memorialImage}
+                          resizeMode="cover"
+                        />
+                      </TouchableOpacity>
+                      <View style={styles.memorialInfo}>
+                        <Text style={[styles.memorialPlotLabel, { color: colors.gold }]}>
+                          {getGraveLayerLabel(selectedPlot.label, selectedLayer)}
+                        </Text>
+                        <Text style={[styles.memorialEyebrow, { color: STATUS_COLORS[getPlotStatus(selectedPlot, selectedLayer)] }]}>
+                          {getPlotStatus(selectedPlot, selectedLayer).toUpperCase()}
+                        </Text>
+                        <Text style={[styles.memorialPersonName, { color: colors.text }]}>
+                          {getPlotStatus(selectedPlot, selectedLayer) === 'available'
+                            ? 'This grave is available'
+                            : getPlotStatus(selectedPlot, selectedLayer) === 'reserved'
+                              ? 'This grave is reserved'
+                              : getPlotStatus(selectedPlot, selectedLayer) === 'maintenance'
+                                ? 'Temporarily unavailable'
+                                : 'Resident details are not published'}
+                        </Text>
+                        {getPlotStatus(selectedPlot, selectedLayer) === 'available' ? (
+                          <TouchableOpacity
+                            style={[styles.inquireButton, { backgroundColor: colors.gold }]}
+                            onPress={() => onInquire?.(
+                              `${selectedMap.name} · Grave ${getGraveLayerLabel(selectedPlot.label, selectedLayer)}`,
+                              `I would like to inquire about the availability of Grave ${getGraveLayerLabel(selectedPlot.label, selectedLayer)} in ${selectedMap.name}.`,
+                            )}
+                          >
+                            <Text style={[styles.sheetActionPrimaryText, { color: colors.stone }]}>Inquire about plot</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    </View>
+                  )
+                ) : (
+                  <Text style={[styles.intro, { color: colors.textMuted }]}>
+                    Select a grave to see its details and walking directions.
+                  </Text>
+                )}
+              </View>
             )}
 
             {selectedPlot && layerCount > 1 ? (
@@ -1898,11 +2375,48 @@ export default function GraveMapping({
                 </TouchableOpacity>
               </View>
             ) : null}
-          </ScrollView>
+          </View>
         </>
       ) : null}
+      <Modal
+        visible={Boolean(photoPreview)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setPhotoPreview(null)}
+      >
+        <View style={styles.photoPreviewOverlay}>
+          <View style={styles.photoPreviewHeader}>
+            <Text style={styles.photoPreviewTitle}>{photoPreview?.title ?? 'Grave image'}</Text>
+          </View>
+          {photoPreview ? (
+            <View style={styles.photoPreviewImageWrap}>
+              <Image
+                accessibilityLabel="Full-size grave image"
+                source={{ uri: photoPreview.uri }}
+                style={styles.photoPreviewImage}
+                resizeMode="contain"
+              />
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Close full-size image"
+                style={styles.photoPreviewCloseInHeader}
+                onPress={() => setPhotoPreview(null)}
+              >
+                <Feather name="x" size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
       {routeGuideVisible ? (
-        <View pointerEvents="box-none" style={styles.routeGuideLayer}>
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.routeGuideLayer,
+            routePickMode ? styles.routePickOverlayCompact : null,
+          ]}
+        >
           <ScrollView
             accessibilityLabel="Walking route guide"
             style={[
@@ -1940,6 +2454,8 @@ export default function GraveMapping({
               <Text style={[styles.routePickingHint, { color: colors.textMuted }]}>{routePickingHint}</Text>
             ) : null}
 
+            {routePickMode !== 'start' ? (
+              <>
             {routePickMode === 'destination' ? (
               <View style={styles.routeStopSearch}>
                 <View style={styles.routeStopSearchControls}>
@@ -2105,16 +2621,14 @@ export default function GraveMapping({
 
             <View style={styles.routeActions}>
               <TouchableOpacity
-                accessibilityLabel={routePickMode === 'start'
-                  ? 'Cancel starting point selection'
-                  : routeStart
+                accessibilityLabel={routeStart
                     ? 'Remove starting point'
                     : 'Set starting point'}
                 style={[styles.routeStartButton, { backgroundColor: colors.gold }]}
                 onPress={toggleRouteStartSelection}
               >
                 <Text style={[styles.routeStartButtonText, { color: colors.stone }]}>
-                  {routePickMode === 'start' ? 'Cancel' : routeStart ? 'Remove start' : 'Set start'}
+                  {routeStart ? 'Remove start' : 'Set start'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -2154,17 +2668,157 @@ export default function GraveMapping({
                 </Text>
               </TouchableOpacity>
             ) : null}
+              </>
+            ) : null}
           </ScrollView>
         </View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  pageContent: { padding: 18, paddingBottom: 42 },
+  mapSwitchOverlay: {
+    position: 'absolute',
+    top: 18,
+    right: 18,
+    zIndex: 30,
+  },
+  photoPreviewOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5,12,8,0.96)',
+  },
+  photoPreviewHeader: {
+    height: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 16,
+  },
+  photoPreviewTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  photoPreviewCloseInHeader: {
+    position: 'absolute',
+    bottom: 18,
+    left: '50%',
+    marginLeft: -20,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.38)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(9,18,13,0.92)',
+  },
+  photoPreviewImageWrap: {
+    flex: 1,
+    width: '100%',
+  },
+  photoPreviewImage: {
+    flex: 1,
+    width: '100%',
+  },
+  pageContent: { padding: 16, paddingBottom: 42 },
   mapPageContent: { flex: 1, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8 },
+  mapOverviewHeader: {
+    minHeight: 184,
+    flexDirection: 'row',
+    borderRadius: 3,
+    backgroundColor: '#193A2E',
+    paddingHorizontal: 18,
+    paddingVertical: 24,
+    marginBottom: 20,
+  },
+  mapOverviewIntro: { flex: 1, justifyContent: 'center', minWidth: 0 },
+  mapOverviewEyebrow: {
+    alignSelf: 'flex-start',
+    color: '#D4C790',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '800',
+    letterSpacing: 1.7,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(212,199,144,0.45)',
+    paddingBottom: 5,
+    marginBottom: 10,
+  },
+  mapOverviewTitle: {
+    color: '#F7F4EB',
+    fontFamily: 'Georgia',
+    fontSize: 28,
+    lineHeight: 32,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  mapOverviewSubtitle: {
+    color: 'rgba(235,239,230,0.76)',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  mapOverviewSummary: {
+    width: 78,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(212,199,144,0.16)',
+    marginLeft: 10,
+  },
+  mapOverviewSummaryLabel: {
+    color: '#D7B77E',
+    fontSize: 8,
+    letterSpacing: 1.8,
+    fontWeight: '800',
+  },
+  mapOverviewSummaryCount: {
+    color: '#F7F4EB',
+    fontFamily: 'Georgia',
+    fontSize: 42,
+    lineHeight: 46,
+  },
+  mapOverviewSummaryReady: {
+    color: 'rgba(235,239,230,0.72)',
+    fontSize: 8,
+    lineHeight: 12,
+    textAlign: 'center',
+  },
+  mapOverviewSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 14,
+  },
+  mapOverviewSectionTitle: { fontSize: 18, lineHeight: 23, fontWeight: '600' },
+  mapOverviewSectionSubtitle: { fontSize: 12, lineHeight: 17, marginTop: 3 },
+  mapOverviewCount: { fontSize: 10, fontWeight: '600', letterSpacing: 0.4, paddingBottom: 1 },
+  mapOverviewToolbar: { marginBottom: 12 },
+  mapOverviewSearch: {
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 13,
+  },
+  mapOverviewSearchInput: {
+    flex: 1,
+    height: 40,
+    fontSize: 13,
+  },
+  mapOverviewFilters: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
   centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   stateText: { marginTop: 12, textAlign: 'center', fontSize: 14 },
   eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1.8, marginBottom: 8 },
@@ -2173,14 +2827,159 @@ const styles = StyleSheet.create({
   offlineNotice: { fontSize: 10, lineHeight: 15, marginBottom: 8 },
   searchInput: { height: 46, borderWidth: 1, borderRadius: 8, paddingHorizontal: 13, fontSize: 13 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 12 },
-  chip: { paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderRadius: 18 },
+  chip: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderRadius: 18,
+  },
+  mapOverviewFilterCount: {
+    minWidth: 19,
+    height: 19,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
   mapCard: { borderWidth: 1, borderRadius: 12, marginTop: 12, overflow: 'hidden' },
-  previewWrap: { height: 130, backgroundColor: '#F1F4EE' },
-  mapCardBody: { padding: 16 },
+  mapOverviewCard: {
+    position: 'relative',
+    borderWidth: 1,
+    borderRadius: 5,
+    marginTop: 12,
+    overflow: 'hidden',
+    elevation: 0,
+    shadowColor: 'transparent',
+  },
+  mapOverviewCardUnavailable: { opacity: 0.72 },
+  previewWrap: {
+    height: 220,
+    backgroundColor: '#354638',
+    overflow: 'hidden',
+    padding: 10,
+  },
+  previewGridBackground: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  mapOverviewUnavailableOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(21,34,26,0.38)',
+  },
+  mapOverviewUnavailableIcon: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#D6BD69',
+    borderRadius: 16,
+    backgroundColor: '#354638',
+  },
+  mapOverviewUnavailableTitle: {
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(215,187,92,0.8)',
+    color: '#F3D982',
+    fontSize: 8,
+    lineHeight: 12,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    paddingHorizontal: 2,
+    paddingVertical: 4,
+  },
+  mapOverviewUnavailableSubtitle: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 9,
+    lineHeight: 12,
+  },
+  mapOverviewPreviewStatus: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    borderLeftWidth: 2,
+    borderLeftColor: '#D7BB5C',
+    backgroundColor: 'rgba(24,55,39,0.92)',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  mapOverviewPreviewStatusText: {
+    color: '#FFFFFF',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  mapOverviewPreviewLabel: {
+    position: 'absolute',
+    top: 184,
+    left: 13,
+    borderLeftWidth: 2,
+    borderLeftColor: '#D7BB5C',
+    backgroundColor: 'rgba(18,38,26,0.72)',
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+  },
+  mapOverviewPreviewLabelText: {
+    color: 'rgba(255,255,255,0.82)',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  mapCardBody: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 16 },
+  mapOverviewCardEyebrow: { fontSize: 8, lineHeight: 10, fontWeight: '800', letterSpacing: 1.2, marginBottom: 4 },
   cardEyebrow: { fontSize: 9, fontWeight: '700', letterSpacing: 1.5 },
-  mapName: { fontSize: 18, fontWeight: '600', marginTop: 5 },
+  mapName: { fontFamily: 'Georgia', fontSize: 25, lineHeight: 32, fontWeight: '700', marginTop: 9 },
   mapStats: { fontSize: 11, marginTop: 7 },
-  mapAction: { fontSize: 12, fontWeight: '700', marginTop: 12 },
+  mapOverviewCardStats: {
+    width: '100%',
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: '#E5E7DF',
+    marginTop: 15,
+  },
+  mapOverviewCardStat: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 9,
+    lineHeight: 13,
+    paddingVertical: 9,
+  },
+  mapOverviewCardAction: {
+    minHeight: 42,
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7DF',
+    marginTop: 10,
+    paddingTop: 12,
+  },
+  mapOverviewComingSoonTag: {
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(166,133,57,0.4)',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  mapAction: { fontSize: 12, fontWeight: '700' },
   emptyState: { alignItems: 'center', padding: 24, borderWidth: 1, borderRadius: 12, marginTop: 16 },
   backButton: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
   backText: { fontSize: 12, fontWeight: '700' },
@@ -2236,7 +3035,6 @@ const styles = StyleSheet.create({
     minHeight: 280,
     borderWidth: 1,
     overflow: 'hidden',
-    borderRadius: 16,
     marginTop: 8,
     position: 'relative',
   },
@@ -2261,6 +3059,9 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     overflow: 'hidden',
     zIndex: 11,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    paddingBottom: 16,
     elevation: 14,
     shadowColor: '#0A2014',
     shadowOpacity: 0.24,
@@ -2288,6 +3089,9 @@ const styles = StyleSheet.create({
   },
   detailSheetTitle: { fontSize: 17, fontWeight: '700', marginTop: 3 },
   detailActions: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  graveDetailsScroll: {
+    maxHeight: 360,
+  },
   sheetActionPrimary: {
     flex: 1,
     minHeight: 40,
@@ -2313,6 +3117,7 @@ const styles = StyleSheet.create({
   sheetActionSecondaryText: { fontSize: 10, fontWeight: '700' },
   memorialCard: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
   availabilityCard: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
+  graveResidentList: { gap: 10 },
   memorialPhotoWrap: { height: 110, position: 'relative', overflow: 'hidden' },
   memorialImage: { width: '100%', height: '100%' },
   photoCaption: {
@@ -2356,7 +3161,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 16,
-    marginTop: 10,
+    marginTop: 8,
+    marginBottom: 0,
   },
   layerPaginationText: { fontSize: 10, fontWeight: '600', minWidth: 100, textAlign: 'center' },
   mapOverlayTop: {
@@ -2386,6 +3192,59 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     zIndex: 4,
   },
+  graveHitTarget: {
+    position: 'absolute',
+    backgroundColor: 'transparent',
+  },
+  selectedPlotLabelLayer: {
+    position: 'absolute',
+    zIndex: 5,
+    marginLeft: -44,
+    marginTop: -20,
+    width: 88,
+    minHeight: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderColor: '#E2C36C',
+    borderRadius: 999,
+    backgroundColor: '#1B493D',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    elevation: 3,
+    shadowColor: '#122117',
+    shadowOpacity: 0.32,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  selectedPlotLabelDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#F3D37D',
+  },
+  selectedPlotLabelText: {
+    color: '#FFF7DB',
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: '800',
+    letterSpacing: 0.75,
+  },
+  selectedPlotLabelTail: {
+    position: 'absolute',
+    bottom: -4,
+    left: 40,
+    width: 8,
+    height: 8,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: '#E2C36C',
+    backgroundColor: '#1B493D',
+    transform: [{ rotate: '45deg' }],
+  },
   mapRouteStartMarker: {
     position: 'absolute',
     width: 28,
@@ -2403,6 +3262,28 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 2 },
+  },
+  routeStartLabel: {
+    position: 'absolute',
+    top: -18,
+    left: 14,
+    transform: [{ translateX: -18 }],
+    minWidth: 36,
+    height: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+    borderRadius: 999,
+    backgroundColor: '#1D5E4D',
+    paddingHorizontal: 5,
+  },
+  routeStartLabelText: {
+    color: '#FFFFFF',
+    fontSize: 7,
+    lineHeight: 9,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   mapRouteDestinationMarker: {
     position: 'absolute',
@@ -2527,6 +3408,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 12,
+  },
+  routePickOverlayCompact: {
+    justifyContent: 'flex-start',
+    paddingTop: 12,
   },
   walkingGuidePanel: {
     width: '100%',
