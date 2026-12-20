@@ -112,6 +112,10 @@ export default function InquiryPage() {
     email: '',
     phone: '',
     relation: '',
+    barangayId: '',
+    purokId: '',
+    barangayName: '',
+    purokName: '',
     address: '',
     smsInfo: false,
     reason: '',
@@ -119,6 +123,14 @@ export default function InquiryPage() {
     plot: '',
     notes: ''
   });
+
+  // Dynamic Barangay & Purok options loaded strictly from database APIs
+  const [barangays, setBarangays] = useState<Array<{ id: number; name: string }>>([]);
+  const [loadingBarangays, setLoadingBarangays] = useState(true);
+  const [barangayLoadError, setBarangayLoadError] = useState<string | null>(null);
+  const [puroks, setPuroks] = useState<Array<{ id: number; barangayId: number; name: string }>>([]);
+  const [loadingPuroks, setLoadingPuroks] = useState(false);
+  const [purokLoadError, setPurokLoadError] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<Record<string, boolean | string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -254,6 +266,10 @@ export default function InquiryPage() {
               email: parsed.email || prev.email,
               phone: parsed.phone || prev.phone,
               relation: parsed.relation || prev.relation,
+              barangayId: parsed.barangayId ? String(parsed.barangayId) : prev.barangayId,
+              purokId: parsed.purokId ? String(parsed.purokId) : prev.purokId,
+              barangayName: parsed.barangayName || prev.barangayName,
+              purokName: parsed.purokName || prev.purokName,
               address: parsed.address || prev.address,
               smsInfo: typeof parsed.smsInfo === 'boolean' ? parsed.smsInfo : prev.smsInfo,
               reason: parsed.reason || prev.reason,
@@ -436,6 +452,129 @@ export default function InquiryPage() {
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [otpSent, isEmailVerified]);
+
+  // Load official Jasaan Barangays dynamically from PostgreSQL
+  useEffect(() => {
+    let active = true;
+    const loadBarangays = async () => {
+      setLoadingBarangays(true);
+      setBarangayLoadError(null);
+      try {
+        const res = await fetch('/api/locations/barangays', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (!active) return;
+        if (res.ok && data?.success && Array.isArray(data.barangays)) {
+          setBarangays(data.barangays);
+        } else {
+          setBarangayLoadError(data?.error || 'Could not load Barangays.');
+        }
+      } catch {
+        if (active) setBarangayLoadError('Could not load Barangays. Please refresh.');
+      } finally {
+        if (active) setLoadingBarangays(false);
+      }
+    };
+    void loadBarangays();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load Puroks belonging ONLY to the selected Barangay dynamically from PostgreSQL
+  useEffect(() => {
+    const selectedId = Number(formData.barangayId);
+    if (!Number.isInteger(selectedId) || selectedId <= 0) {
+      setPuroks([]);
+      setLoadingPuroks(false);
+      setPurokLoadError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    const loadPuroks = async () => {
+      setLoadingPuroks(true);
+      setPurokLoadError(null);
+      try {
+        const res = await fetch(`/api/locations/puroks?barangayId=${selectedId}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (!active) return;
+        if (res.ok && data?.success && Array.isArray(data.puroks)) {
+          const validPuroks: Array<{ id: number; barangayId: number; name: string }> = data.puroks;
+          setPuroks(validPuroks);
+          // Safety check: if a restored purokId does not belong to this Barangay, clear it
+          setFormData(prev => {
+            if (!prev.purokId) return prev;
+            const match = validPuroks.find(p => String(p.id) === String(prev.purokId));
+            if (!match) {
+              return { ...prev, purokId: '', purokName: '', address: '' };
+            }
+            const nextAddress = prev.barangayName
+              ? `${match.name}, ${prev.barangayName}, Jasaan, Misamis Oriental`
+              : prev.address;
+            return { ...prev, purokName: match.name, address: nextAddress };
+          });
+        } else {
+          setPuroks([]);
+          setPurokLoadError(data?.error || 'Could not load Puroks for this Barangay.');
+        }
+      } catch (err: any) {
+        if (active && err?.name !== 'AbortError') {
+          setPuroks([]);
+          setPurokLoadError('Could not load Puroks. Please try selecting your Barangay again.');
+        }
+      } finally {
+        if (active) setLoadingPuroks(false);
+      }
+    };
+
+    void loadPuroks();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [formData.barangayId]);
+
+  const handleBarangayChange = (nextBarangayId: string) => {
+    const selectedBarangay = barangays.find(b => String(b.id) === nextBarangayId);
+    setPuroks([]);
+    setFormData(prev => ({
+      ...prev,
+      barangayId: nextBarangayId,
+      barangayName: selectedBarangay?.name || '',
+      purokId: '',
+      purokName: '',
+      address: '',
+    }));
+    setErrors(prev => ({ ...prev, barangayId: false, purokId: false }));
+  };
+
+  const handlePurokChange = (nextPurokId: string) => {
+    const selectedPurok = puroks.find(
+      p => String(p.id) === nextPurokId && String(p.barangayId) === String(formData.barangayId)
+    );
+    const bName =
+      formData.barangayName ||
+      barangays.find(b => String(b.id) === String(formData.barangayId))?.name ||
+      '';
+    const formatted =
+      selectedPurok && bName
+        ? `${selectedPurok.name}, ${bName}, Jasaan, Misamis Oriental`
+        : '';
+
+    setFormData(prev => ({
+      ...prev,
+      purokId: selectedPurok ? String(selectedPurok.id) : '',
+      purokName: selectedPurok?.name || '',
+      barangayName: bName,
+      address: formatted,
+    }));
+    setErrors(prev => ({ ...prev, purokId: false }));
+  };
 
   const handleInputChange = (field: string, value: string | boolean) => {
     if (field === 'email') {
@@ -728,6 +867,20 @@ export default function InquiryPage() {
     if (formData.lastName.trim().length < 2) newErrors.lastName = true;
     if (!isValidPhilippineNumber(formData.phone.trim())) newErrors.phone = true;
     if (!formData.relation) newErrors.relation = true;
+    if (!formData.barangayId) {
+      newErrors.barangayId = 'Please select your Barangay.';
+    }
+    const purokBelongsToBarangay =
+      Boolean(formData.purokId) &&
+      (puroks.length === 0 ||
+        puroks.some(
+          p =>
+            String(p.id) === String(formData.purokId) &&
+            String(p.barangayId) === String(formData.barangayId)
+        ));
+    if (!formData.purokId || !purokBelongsToBarangay) {
+      newErrors.purokId = 'Please select your Purok.';
+    }
     if (!formData.smsInfo) newErrors.smsInfo = true;
 
     setErrors(newErrors);
@@ -800,9 +953,11 @@ export default function InquiryPage() {
       formData.lastName.trim().length < 2 ||
       !isValidPhilippineNumber(formData.phone.trim()) ||
       !formData.relation ||
+      !formData.barangayId ||
+      !formData.purokId ||
       !formData.smsInfo
     ) {
-      setSubmitError('Please complete your personal details in Step 1 before submitting.');
+      setSubmitError('Please complete your personal details and Home Address (Barangay & Purok) in Step 1 before submitting.');
       setStep(1);
       scrollToFormTop();
       return;
@@ -850,13 +1005,28 @@ export default function InquiryPage() {
         finalCert = uploadRes.file;
       }
 
+      const resolvedBarangayName =
+        formData.barangayName ||
+        barangays.find(b => String(b.id) === String(formData.barangayId))?.name ||
+        '';
+      const resolvedPurokName =
+        formData.purokName ||
+        puroks.find(p => String(p.id) === String(formData.purokId))?.name ||
+        '';
+      const resolvedFormattedAddress =
+        resolvedPurokName && resolvedBarangayName
+          ? `${resolvedPurokName}, ${resolvedBarangayName}, Jasaan, Misamis Oriental`
+          : formData.address.trim();
+
       const res = await submitInquiry({
         APP_ID: ref,
         FAMILY_NAME: formData.firstName.trim() + ' ' + formData.lastName.trim(),
         email: formData.email.trim(),
         CONTACT: normalizePhilippineNumber(formData.phone.trim()) || formData.phone.trim(),
         relationship: formData.relation,
-        address: formData.address.trim(),
+        barangayId: Number(formData.barangayId),
+        purokId: Number(formData.purokId),
+        address: resolvedFormattedAddress,
         reason: formData.reason,
         DECEASED: formData.deceased.trim(),
         REQUESTED_PLOT: formData.plot.trim(),
@@ -961,6 +1131,7 @@ export default function InquiryPage() {
 
         <div className={styles.successDetails}>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>NAME</div><div className={styles.successDetVal}>{formData.firstName + ' ' + formData.lastName}</div></div>
+          <div className={styles.successDetRow}><div className={styles.successDetKey}>HOME ADDRESS</div><div className={styles.successDetVal}>{formData.address || `${formData.purokName}, ${formData.barangayName}, Jasaan, Misamis Oriental`}</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>EMAIL</div><div className={styles.successDetVal}>{formData.email} (✓ Verified)</div></div>
           <div className={styles.successDetRow}><div className={styles.successDetKey}>CATEGORY</div><div className={styles.successDetVal}>{formData.reason}</div></div>
           <div className={styles.successDetRow}>
@@ -1255,18 +1426,81 @@ export default function InquiryPage() {
                     </div>
 
                     <div className={styles.formGroup}>
-                      <label className={styles.formLabel} htmlFor="inq-address">
-                        Home Address <span className={styles.optionalTag}>(Optional)</span>
-                      </label>
-                      <input
-                        id="inq-address"
-                        className={styles.formInput}
-                        type="text"
-                        autoComplete="street-address"
-                        placeholder="Barangay, Municipality, Province"
-                        value={formData.address}
-                        onChange={e => handleInputChange('address', e.target.value)}
-                      />
+                      <div className={styles.formLabel}>Home Address</div>
+                      <div className={styles.formRow2}>
+                        <div className={styles.formGroup} data-field="barangayId">
+                          <label className={styles.formLabel} htmlFor="inq-barangay">
+                            Barangay <span className={styles.req}>*</span>
+                          </label>
+                          <select
+                            id="inq-barangay"
+                            className={`${styles.formSelect} ${errors.barangayId ? styles.formSelectErr : ''}`}
+                            value={formData.barangayId}
+                            onChange={e => handleBarangayChange(e.target.value)}
+                            disabled={loadingBarangays}
+                          >
+                            <option value="" disabled>
+                              {loadingBarangays ? 'Loading Barangays…' : 'Select your Barangay'}
+                            </option>
+                            {barangays.map(b => (
+                              <option key={b.id} value={String(b.id)}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                          {errors.barangayId && (
+                            <div className={styles.errMsg}>
+                              {typeof errors.barangayId === 'string'
+                                ? errors.barangayId
+                                : 'Please select your Barangay.'}
+                            </div>
+                          )}
+                          {barangayLoadError && (
+                            <div className={styles.errMsg}>{barangayLoadError}</div>
+                          )}
+                        </div>
+
+                        <div className={styles.formGroup} data-field="purokId">
+                          <label className={styles.formLabel} htmlFor="inq-purok">
+                            Purok <span className={styles.req}>*</span>
+                          </label>
+                          <select
+                            id="inq-purok"
+                            className={`${styles.formSelect} ${errors.purokId ? styles.formSelectErr : ''}`}
+                            value={formData.purokId}
+                            onChange={e => handlePurokChange(e.target.value)}
+                            disabled={!formData.barangayId || loadingPuroks}
+                          >
+                            <option value="" disabled>
+                              {!formData.barangayId
+                                ? 'Select your Purok'
+                                : loadingPuroks
+                                  ? 'Loading Puroks…'
+                                  : 'Select your Purok'}
+                            </option>
+                            {puroks.map(p => (
+                              <option key={p.id} value={String(p.id)}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          {errors.purokId && (
+                            <div className={styles.errMsg}>
+                              {typeof errors.purokId === 'string'
+                                ? errors.purokId
+                                : 'Please select your Purok.'}
+                            </div>
+                          )}
+                          {purokLoadError && (
+                            <div className={styles.errMsg}>{purokLoadError}</div>
+                          )}
+                        </div>
+                      </div>
+                      {formData.barangayName && formData.purokName && (
+                        <div className={styles.validHint}>
+                          ✓ {formData.purokName}, {formData.barangayName}, Jasaan, Misamis Oriental
+                        </div>
+                      )}
                     </div>
 
                     <div data-field="smsInfo">
@@ -1595,7 +1829,16 @@ export default function InquiryPage() {
                       </div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Mobile (SMS)</div><div className={styles.reviewVal}>{normalizedPhone || formData.phone}</div></div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Relationship</div><div className={styles.reviewVal}>{formData.relation}</div></div>
-                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Address</div><div className={styles.reviewVal}>{formData.address || 'Not provided'}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Barangay</div><div className={styles.reviewVal}>{formData.barangayName || 'Not selected'}</div></div>
+                      <div className={styles.reviewRow}><div className={styles.reviewKey}>Purok</div><div className={styles.reviewVal}>{formData.purokName || 'Not selected'}</div></div>
+                      <div className={styles.reviewRow}>
+                        <div className={styles.reviewKey}>Home Address</div>
+                        <div className={styles.reviewVal}>
+                          {formData.purokName && formData.barangayName
+                            ? `${formData.purokName}, ${formData.barangayName}, Jasaan, Misamis Oriental`
+                            : formData.address || 'Not provided'}
+                        </div>
+                      </div>
                       <div className={styles.reviewRow}><div className={styles.reviewKey}>Notifications</div><div className={styles.reviewVal}>Automatic SMS &amp; Email enabled</div></div>
                     </div>
 
