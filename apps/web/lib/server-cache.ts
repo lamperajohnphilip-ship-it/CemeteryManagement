@@ -17,7 +17,8 @@ export type CacheTag =
   | 'settings'
   | 'announcements'
   | 'feedback'
-  | 'grave-map';
+  | 'grave-map'
+  | 'locations';
 
 interface CacheEntry<T> {
   value: T;

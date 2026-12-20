@@ -62,12 +62,26 @@ function buildOptimizedDatasourceUrl(): string | undefined {
 
 const datasourceUrl = buildOptimizedDatasourceUrl();
 
+// In Next.js dev HMR, discard a stale cached PrismaClient if new schema models were added
+const cachedClient = globalForPrisma.prisma;
+const hasCurrentModels = Boolean(
+  cachedClient &&
+    typeof (cachedClient as unknown as Record<string, unknown>).barangay === 'object' &&
+    typeof (cachedClient as unknown as Record<string, unknown>).purok === 'object'
+);
+
+if (cachedClient && !hasCurrentModels) {
+  globalForPrisma.prismaRetryAttached = false;
+  void cachedClient.$disconnect().catch(() => {});
+}
+
 export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    ...(datasourceUrl ? { datasources: { db: { url: datasourceUrl } } } : {}),
-    log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
-  });
+  hasCurrentModels && cachedClient
+    ? cachedClient
+    : new PrismaClient({
+        ...(datasourceUrl ? { datasources: { db: { url: datasourceUrl } } } : {}),
+        log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
+      });
 
 if (!globalForPrisma.prismaRetryAttached) {
   prisma.$use(async (params, next) => {

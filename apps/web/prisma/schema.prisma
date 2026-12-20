@@ -221,6 +221,10 @@ model Inquiries {
   emailVerifiedAt  DateTime?
   relationship     String
   address          String?
+  barangayId       Int?
+  barangay         Barangay? @relation(fields: [barangayId], references: [id], onDelete: SetNull)
+  purokId          Int?
+  purok            Purok?    @relation(fields: [purokId], references: [id], onDelete: SetNull)
   reason           String
   notes            String?
   remarks          String?
@@ -246,7 +250,39 @@ model Inquiries {
   @@index([createdAt])
   @@index([STATUS, createdAt])
   @@index([documentStatus])
+  @@index([barangayId])
+  @@index([purokId])
   @@map("inquiries")
+}
+
+model Barangay {
+  id        Int         @id @default(autoincrement())
+  name      String      @unique
+  status    String      @default("active")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  puroks    Purok[]
+  inquiries Inquiries[]
+
+  @@index([status])
+  @@map("barangays")
+}
+
+model Purok {
+  id         Int         @id @default(autoincrement())
+  barangayId Int
+  barangay   Barangay    @relation(fields: [barangayId], references: [id], onDelete: Cascade)
+  name       String
+  status     String      @default("active")
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  inquiries  Inquiries[]
+
+  @@unique([barangayId, name])
+  @@index([barangayId, status])
+  @@map("puroks")
 }
 
 model Announcement {
