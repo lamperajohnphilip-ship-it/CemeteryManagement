@@ -115,6 +115,8 @@ const STATUS_COLORS: Record<PlotStatus, string> = {
   reserved: '#6B9DA1',
   maintenance: '#C59B5F',
 };
+const MAP_TAP_HIT_SLOP = 8;
+const MAP_TAP_MOVE_THRESHOLD = 10;
 const PUBLIC_MAP_CACHE_KEY = 'cemetery_public_maps';
 
 interface MapTransform {
@@ -433,7 +435,10 @@ export default function GraveMapping({
   const firstRouteStartRef = useRef<MapPoint | null>(null);
   const firstRouteStartPlotIdRef = useRef<string | null>(null);
   const routePathCacheRef = useRef(new WeakMap<CemeteryMap, Map<string, CachedRoutePath>>());
+  const [routeLegs, setRouteLegs] = useState<RouteLeg[]>([]);
+  const [routeCalculating, setRouteCalculating] = useState(false);
   const draggingRouteStartRef = useRef(false);
+  const mapTapCandidateRef = useRef<string | null>(null);
   const mapZoomValue = useRef(new Animated.Value(1)).current;
   const mapTranslateXValue = useRef(new Animated.Value(0)).current;
   const mapTranslateYValue = useRef(new Animated.Value(0)).current;
@@ -750,44 +755,57 @@ export default function GraveMapping({
       : [],
     [selectedMap],
   );
-  const routeLegs = useMemo<RouteLeg[]>(() => {
-    if (!selectedMap || !routeStart) return [];
-    let cachedPaths = routePathCacheRef.current.get(selectedMap);
-    if (!cachedPaths) {
-      cachedPaths = new Map<string, CachedRoutePath>();
-      routePathCacheRef.current.set(selectedMap, cachedPaths);
+  useEffect(() => {
+    if (!selectedMap || !routeStart || routeStops.length === 0) {
+      setRouteLegs([]);
+      setRouteCalculating(false);
+      return;
     }
-    const legs: RouteLeg[] = [];
-    let legStart = routeStart;
-    for (const stop of routeStops) {
-      const cacheKey = `${legStart.x},${legStart.y}:${stop.plotId}:${stop.point.x},${stop.point.y}`;
-      let routePath = cachedPaths.get(cacheKey);
-      if (!routePath) {
-        const result = findWalkingRoute(
-          selectedMap.roads,
-          legStart,
-          stop.point,
-          routeObstacles,
-          stop.plotId,
-          mapSize,
-          { maxGapGridCells: 80_000 },
-        );
-        routePath = result.route
-          ? { route: result.route, error: null }
-          : { route: null, error: result.error };
-        if (cachedPaths.size >= 64) {
-          const oldestKey = cachedPaths.keys().next().value;
-          if (oldestKey !== undefined) cachedPaths.delete(oldestKey);
+    setRouteCalculating(true);
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      let cachedPaths = routePathCacheRef.current.get(selectedMap);
+      if (!cachedPaths) {
+        cachedPaths = new Map<string, CachedRoutePath>();
+        routePathCacheRef.current.set(selectedMap, cachedPaths);
+      }
+      const legs: RouteLeg[] = [];
+      let legStart = routeStart;
+      for (const stop of routeStops) {
+        const cacheKey = `${legStart.x},${legStart.y}:${stop.plotId}:${stop.point.x},${stop.point.y}`;
+        let routePath = cachedPaths.get(cacheKey);
+        if (!routePath) {
+          const result = findWalkingRoute(
+            selectedMap.roads,
+            legStart,
+            stop.point,
+            routeObstacles,
+            stop.plotId,
+            mapSize,
+            { maxGapGridCells: 20_000 },
+          );
+          routePath = result.route
+            ? { route: result.route, error: null }
+            : { route: null, error: result.error };
+          if (cachedPaths.size >= 64) {
+            const oldestKey = cachedPaths.keys().next().value;
+            if (oldestKey !== undefined) cachedPaths.delete(oldestKey);
+          }
+          cachedPaths.set(cacheKey, routePath);
         }
-        cachedPaths.set(cacheKey, routePath);
+        legs.push({ stop, ...routePath });
+        if (!routePath.route) break;
+        legStart = stop.point;
       }
-      legs.push({ stop, ...routePath });
-      if (!routePath.route) {
-        break;
+      if (!cancelled) {
+        setRouteLegs(legs);
+        setRouteCalculating(false);
       }
-      legStart = stop.point;
-    }
-    return legs;
+    }, 140);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [mapSize, routeObstacles, routeStart, routeStops, selectedMap]);
   const routeIssue = routeLegs.find((leg) => leg.error) ?? null;
   const routeStartPlot = selectedMap?.plots.find((plot) => plot.id === routeStartPlotId) ?? null;
@@ -814,7 +832,9 @@ export default function GraveMapping({
     : routePickMode === 'start'
       ? 'Tap anywhere on map'
       : 'Not set yet';
-  const routeStatusLabel = routePickMode === 'destination'
+  const routeStatusLabel = routeCalculating
+    ? 'CALCULATING ROUTE'
+    : routePickMode === 'destination'
     ? 'PICK A DESTINATION'
     : routePickMode === 'start'
       ? 'PICK A START'
@@ -825,7 +845,9 @@ export default function GraveMapping({
           : routeStart
             ? 'ADD DESTINATIONS'
             : 'START NEEDED';
-  const routeStatusText = routePickMode === 'destination'
+  const routeStatusText = routeCalculating
+    ? 'Calculating the walking path. You can continue using the map.'
+    : routePickMode === 'destination'
     ? routeSelectionError || 'Tap a grave to add it as the next destination in your route.'
     : routePickMode === 'start'
       ? 'Tap or drag on the map to place your starting point.'
@@ -1037,19 +1059,55 @@ export default function GraveMapping({
         viewport.height / 2 + transform.y;
       return Math.hypot(touch.pageX - markerX, touch.pageY - markerY) <= 32;
     };
+    const findPlotAtTouch = (touch: { pageX: number; pageY: number }) => {
+      if (Platform.OS === 'web' || !selectedMap) return null;
+      const transform = mapTransformRef.current;
+      const screenX = touch.pageX - mapViewportOrigin.x;
+      const screenY = touch.pageY - mapViewportOrigin.y;
+      const mapX = (
+        (screenX - viewport.width / 2 - transform.x) / transform.zoom + viewport.width / 2
+      ) / viewport.width * mapSize.width;
+      const mapY = (
+        (screenY - viewport.height / 2 - transform.y) / transform.zoom + viewport.height / 2
+      ) / viewport.height * mapSize.height;
+      const hitToleranceX = MAP_TAP_HIT_SLOP * mapSize.width / viewport.width / transform.zoom;
+      const hitToleranceY = MAP_TAP_HIT_SLOP * mapSize.height / viewport.height / transform.zoom;
+
+      for (let index = selectedMap.plots.length - 1; index >= 0; index -= 1) {
+        const plot = selectedMap.plots[index];
+        if (!plot) continue;
+        const position = getPlotPosition(plot, index, selectedMap.id);
+        const centerX = position.x + position.width / 2;
+        const centerY = position.y + position.height / 2;
+        const radians = (position.rotation ?? 0) * Math.PI / 180;
+        const dx = mapX - centerX;
+        const dy = mapY - centerY;
+        const plotX = centerX + dx * Math.cos(radians) + dy * Math.sin(radians);
+        const plotY = centerY - dx * Math.sin(radians) + dy * Math.cos(radians);
+        if (
+          plotX >= position.x - hitToleranceX &&
+          plotX <= position.x + position.width + hitToleranceX &&
+          plotY >= position.y - hitToleranceY &&
+          plotY <= position.y + position.height + hitToleranceY
+        ) {
+          return plot;
+        }
+      }
+      return null;
+    };
 
     return PanResponder.create({
       onStartShouldSetPanResponder: (event) => {
         const touch = event.nativeEvent.touches[0];
         return routePickMode === 'start' ||
           event.nativeEvent.touches.length > 1 ||
-          Boolean(touch && isRouteStartTouch(touch));
+          Boolean(touch && (isRouteStartTouch(touch) || findPlotAtTouch(touch)));
       },
       onStartShouldSetPanResponderCapture: (event) => {
         const touch = event.nativeEvent.touches[0];
         return routePickMode === 'start' ||
           event.nativeEvent.touches.length > 1 ||
-          Boolean(touch && isRouteStartTouch(touch));
+          Boolean(touch && (isRouteStartTouch(touch) || findPlotAtTouch(touch)));
       },
       onMoveShouldSetPanResponder: (event, gesture) => (
         event.nativeEvent.touches.length > 1 ||
@@ -1066,6 +1124,12 @@ export default function GraveMapping({
         const firstTouch = touches[0];
         draggingRouteStartRef.current = routePickMode !== 'start' &&
           Boolean(firstTouch && isRouteStartTouch(firstTouch));
+        mapTapCandidateRef.current = routePickMode === 'start' ||
+          draggingRouteStartRef.current ||
+          touches.length > 1 ||
+          !firstTouch
+          ? null
+          : findPlotAtTouch(firstTouch)?.id ?? null;
         if (routePickMode === 'start' || draggingRouteStartRef.current) {
           setRouteStartDragActive(true);
           if (firstTouch) {
@@ -1084,6 +1148,7 @@ export default function GraveMapping({
         };
       },
       onPanResponderMove: (event, gesture) => {
+        if (event.nativeEvent.touches.length > 1) mapTapCandidateRef.current = null;
         if (routePickMode === 'start' || draggingRouteStartRef.current) {
           const touch = event.nativeEvent.touches[0];
           if (touch) {
@@ -1094,7 +1159,19 @@ export default function GraveMapping({
         }
         const touches = event.nativeEvent.touches;
         const start = mapGestureStart.current;
-        if (touches.length > 1 && start.distance > 0) {
+        if (touches.length > 1 && start.distance <= 0) {
+          mapGestureStart.current = {
+            ...mapTransformRef.current,
+            distance: distanceBetween(touches),
+            focalX: touchCenter(touches, 'x', viewport.width / 2),
+            focalY: touchCenter(touches, 'y', viewport.height / 2),
+            gestureDx: gesture.dx,
+            gestureDy: gesture.dy,
+          };
+          return;
+        }
+
+        if (touches.length > 1) {
           const centerX = touchCenter(touches, 'x', viewport.width / 2);
           const centerY = touchCenter(touches, 'y', viewport.height / 2);
           const nextZoom = Math.max(1, Math.min(2.4, start.zoom * distanceBetween(touches) / start.distance));
@@ -1135,12 +1212,22 @@ export default function GraveMapping({
           routeStartDragYValue.setValue(pageY - mapViewportOrigin.y);
           setRouteStartAtScreenPoint(pageX, pageY);
           setRouteStartDragActive(false);
+        } else if (
+          mapTapCandidateRef.current &&
+          Math.hypot(gesture.dx, gesture.dy) <= MAP_TAP_MOVE_THRESHOLD
+        ) {
+          const tappedPlot = selectedMap?.plots.find(
+            (plot) => plot.id === mapTapCandidateRef.current,
+          );
+          if (tappedPlot) selectSearchResult(tappedPlot);
         }
+        mapTapCandidateRef.current = null;
         draggingRouteStartRef.current = false;
         flushMapGestureUpdate();
       },
       onPanResponderTerminationRequest: () => false,
       onPanResponderTerminate: () => {
+        mapTapCandidateRef.current = null;
         draggingRouteStartRef.current = false;
         setRouteStartDragActive(false);
         flushMapGestureUpdate();
@@ -1153,11 +1240,13 @@ export default function GraveMapping({
     mapViewportSize,
     mapSize.height,
     mapSize.width,
+    selectedMap,
     routePickMode,
     routeStartDragXValue,
     routeStartDragYValue,
     routeStart,
     scheduleMapGestureUpdate,
+    selectSearchResult,
     setRouteStartAtScreenPoint,
   ]);
 
@@ -1178,7 +1267,7 @@ export default function GraveMapping({
           </LinearGradient>
         </Defs>
         <Rect width={mapSize.width} height={mapSize.height} fill="url(#cemetery-ground)" />
-        {Array.from({ length: 220 }, (_, index) => {
+        {Array.from({ length: 60 }, (_, index) => {
           const x = ((index * 193 + 37) % 997) / 997 * mapSize.width;
           const y = ((index * 317 + 83) % 991) / 991 * mapSize.height;
           const radius = 4 + ((index * 29) % 24);
@@ -1258,49 +1347,50 @@ export default function GraveMapping({
             </SvgText>
           </G>
         ))}
-        {routeLegs.map((leg, index) => leg.route ? (
-          <G key={`route-${leg.stop.plotId}`}>
-            {[
-              leg.route.startConnectorPoints,
-              leg.route.roadPoints,
-              leg.route.gapPoints,
-            ].map((points, segmentIndex) => points.length > 1 ? (
-              <G key={`${leg.stop.plotId}-${segmentIndex}`}>
-                <Polyline
-                  points={points.map((point) => `${point.x},${point.y}`).join(' ')}
-                  fill="none"
-                  stroke="#FFFFFF"
-                  strokeWidth={12}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <Polyline
-                  points={points.map((point) => `${point.x},${point.y}`).join(' ')}
-                  fill="none"
-                  stroke="#F3BB43"
-                  strokeWidth={7}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </G>
-            ) : null)}
-          </G>
-        ) : null)}
       </>
     );
   }, [
     mapSize.height,
     mapSize.width,
-    routeLegs,
-    routeStartDragActive,
-    routeStart,
-    routeStops,
     sectionGridVisible,
     selectSearchResult,
     selectedMap,
     selectedPlotId,
     statusFilter,
   ]);
+
+  const routeArtwork = useMemo(() => (
+    <>
+      {routeLegs.map((leg) => leg.route ? (
+        <G key={`route-${leg.stop.plotId}`}>
+          {[
+            leg.route.startConnectorPoints,
+            leg.route.roadPoints,
+            leg.route.gapPoints,
+          ].map((points, segmentIndex) => points.length > 1 ? (
+            <G key={`${leg.stop.plotId}-${segmentIndex}`}>
+              <Polyline
+                points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth={12}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <Polyline
+                points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill="none"
+                stroke="#F3BB43"
+                strokeWidth={7}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </G>
+          ) : null)}
+        </G>
+      ) : null)}
+    </>
+  ), [routeLegs]);
 
   const sharePlot = async () => {
     if (!selectedMap || !selectedPlot) return;
@@ -1723,6 +1813,8 @@ export default function GraveMapping({
         }}
       >
         <Animated.View
+          shouldRasterizeIOS
+          renderToHardwareTextureAndroid
           style={[
             mapGestureSurfaceStyle,
             {
@@ -1742,7 +1834,19 @@ export default function GraveMapping({
           >
             {mapArtwork}
           </Svg>
-          {selectedMap.plots.map((plot, index) => {
+          {routeLegs.length > 0 ? (
+            <Svg
+              pointerEvents="none"
+              style={StyleSheet.absoluteFill}
+              width="100%"
+              height="100%"
+              viewBox={`0 0 ${mapSize.width} ${mapSize.height}`}
+              preserveAspectRatio="none"
+            >
+              {routeArtwork}
+            </Svg>
+          ) : null}
+          {Platform.OS === 'web' ? selectedMap.plots.map((plot, index) => {
             const position = getPlotPosition(plot, index, selectedMap.id);
             const visible = statusFilter === 'all' || plot.status === statusFilter;
             if (!visible) return null;
@@ -1769,7 +1873,7 @@ export default function GraveMapping({
                 onPress={() => selectSearchResult(plot)}
               />
             );
-          })}
+          }) : null}
         </Animated.View>
         {activeLabelPlot && selectedMap && mapViewportSize.width > 0 && mapViewportSize.height > 0 ? (
           (() => {

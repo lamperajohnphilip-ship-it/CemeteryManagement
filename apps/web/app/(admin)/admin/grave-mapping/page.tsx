@@ -348,7 +348,6 @@ export default function GraveMappingPage() {
   const [graveStatusFilter, setGraveStatusFilter] = useState<'all' | GravePlotStatus>('all');
   const [focusPlotRequest, setFocusPlotRequest] = useState<{ plotId: string; version: number } | null>(null);
   const [personDraft, setPersonDraft] = useState<GravePerson | null>(null);
-  const [addAnotherAfterSave, setAddAnotherAfterSave] = useState(false);
   const [graveDetailsDraft, setGraveDetailsDraft] = useState<{
     plotId: string;
     layerIndex: number;
@@ -1461,7 +1460,6 @@ export default function GraveMappingPage() {
   const savePerson = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!activeMap || !selectedPlot || !personDraft) return;
-    const shouldAddAnother = addAnotherAfterSave;
     if (!personDraft.name.trim()) {
       if (graveDetailsDraft) {
         saveEmptyGraveDetails();
@@ -1476,7 +1474,7 @@ export default function GraveMappingPage() {
     }
 
     const existingPerson = selectedPlot.people.find(person => person.id === personDraft.id);
-    const layerIndex = shouldAddAnother ? 0 : personDraft.layerIndex ??
+    const layerIndex = personDraft.layerIndex ??
       (existingPerson
         ? existingPerson.layerIndex ?? selectedPlot.people.indexOf(existingPerson)
         : activeLayerIndex);
@@ -1493,13 +1491,11 @@ export default function GraveMappingPage() {
                       const people = [...plot.people];
                       const savedPerson = {
                         ...personDraft,
-                        id: shouldAddAnother ? `${plot.id}-person-${Date.now()}` : personDraft.id,
                         name: personDraft.name.trim(),
                         memorialText: personDraft.memorialText?.trim() ?? '',
                         layerIndex,
                       };
-                      if (shouldAddAnother) people.push(savedPerson);
-                      else if (existingIndex < 0) people.push(savedPerson);
+                      if (existingIndex < 0) people.push(savedPerson);
                       else people[existingIndex] = savedPerson;
                       const layerCount = Math.max(getGraveLayerCount(plot), layerIndex + 1);
                       const layerStatuses = Array.from(
@@ -1526,28 +1522,6 @@ export default function GraveMappingPage() {
           : map,
       ),
     );
-    if (shouldAddAnother) {
-      setAddAnotherAfterSave(false);
-      setSelectedLayerIndex(0);
-      setGraveDetailsDraft({
-        plotId: selectedPlot.id,
-        layerIndex: 0,
-        label: selectedPlot.label,
-        status: 'occupied',
-      });
-      setPersonDraft({
-        id: `${selectedPlot.id}-person-${Date.now()}`,
-        name: '',
-        birthDate: '',
-        deathDate: '',
-        photoDataUrl: personDraft.photoDataUrl,
-        memorialText: '',
-        layerIndex: 0,
-      });
-      setFormError('');
-      return;
-    }
-    setAddAnotherAfterSave(false);
     setPersonDraft(null);
     setGraveDetailsDraft(null);
     setFormError('');
@@ -2315,6 +2289,18 @@ export default function GraveMappingPage() {
                       Browse available ({availableGraves.length})
                     </button>
                   )}
+                  {selectedPlot.people.length > 0 && (
+                    <button
+                      type="button"
+                      className={styles.addPersonButton}
+                      onClick={() => openPersonEditor(selectedPlot, undefined, activeLayerIndex)}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                        <path d="M10 4v12M4 10h12" />
+                      </svg>
+                      Add another person
+                    </button>
+                  )}
                 </div>
                 {activeLayerPerson ? (
                   <>
@@ -2679,7 +2665,6 @@ export default function GraveMappingPage() {
                     onClick={() => {
                       setPersonDraft(null);
                       setGraveDetailsDraft(null);
-                      setAddAnotherAfterSave(false);
                     }}
                     aria-label="Close"
                   >
@@ -2861,26 +2846,12 @@ export default function GraveMappingPage() {
                   {formError && <p className={styles.formError} role="alert">{formError}</p>}
                 </div>
                 <div className={`${styles.modalActions} ${styles.residentModalActions}`}>
-                  {selectedPlot.people.length > 0 && (
-                    <button
-                      type="submit"
-                      data-add-another="true"
-                      className={styles.residentAddAnotherButton}
-                      onClick={() => setAddAnotherAfterSave(true)}
-                    >
-                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                        <path d="M10 4v12M4 10h12" />
-                      </svg>
-                      Add another person
-                    </button>
-                  )}
                   <button
                     type="button"
                     className={styles.secondaryButton}
                     onClick={() => {
                       setPersonDraft(null);
                       setGraveDetailsDraft(null);
-                      setAddAnotherAfterSave(false);
                     }}
                   >
                     Cancel
