@@ -10,6 +10,9 @@ export interface AdminGmailOAuthStatePayload {
   currentEmail: string;
   sessionJti: string;
   passwordConfirmed: boolean;
+  mode?: 'sender_only' | 'verify_admin';
+  returnTab?: string;
+  redirectUri?: string;
   exp: number;
 }
 
@@ -26,12 +29,15 @@ function sign(payloadB64: string): string {
   return crypto.createHmac('sha256', getSigningSecret()).update(payloadB64).digest('base64url');
 }
 
-export async function createAdminGmailOAuthStateCookie(params: {
+export function buildAdminGmailOAuthStateCookieToken(params: {
   adminId: string;
   currentEmail: string;
   sessionJti: string;
   passwordConfirmed: boolean;
-}): Promise<{ state: string; codeChallenge: string }> {
+  mode?: 'sender_only' | 'verify_admin';
+  returnTab?: string;
+  redirectUri?: string;
+}): { state: string; codeChallenge: string; token: string; maxAge: number } {
   const state = crypto.randomBytes(24).toString('base64url');
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
@@ -43,11 +49,27 @@ export async function createAdminGmailOAuthStateCookie(params: {
     currentEmail: params.currentEmail.trim().toLowerCase(),
     sessionJti: params.sessionJti,
     passwordConfirmed: params.passwordConfirmed,
+    mode: params.mode || 'verify_admin',
+    returnTab: params.returnTab || 'account',
+    redirectUri: params.redirectUri,
     exp: Date.now() + 10 * 60 * 1000, // 10 minutes
   };
 
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const token = `${payloadB64}.${sign(payloadB64)}`;
+
+  return { state, codeChallenge, token, maxAge: 600 };
+}
+
+export async function createAdminGmailOAuthStateCookie(params: {
+  adminId: string;
+  currentEmail: string;
+  sessionJti: string;
+  passwordConfirmed: boolean;
+  mode?: 'sender_only' | 'verify_admin';
+  returnTab?: string;
+}): Promise<{ state: string; codeChallenge: string }> {
+  const { state, codeChallenge, token, maxAge } = buildAdminGmailOAuthStateCookieToken(params);
 
   const cookieStore = await cookies();
   cookieStore.set(ADMIN_GMAIL_OAUTH_STATE_COOKIE, token, {
@@ -55,7 +77,7 @@ export async function createAdminGmailOAuthStateCookie(params: {
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
-    maxAge: 600,
+    maxAge,
   });
 
   return { state, codeChallenge };

@@ -43,6 +43,7 @@ import {
   verifyOldRecoveryGmailOtp,
   requestNewRecoveryGmailOtp,
   confirmNewRecoveryGmailOtp,
+  disconnectAdminGmailApi,
   updateSessionTimeout,
   logoutAllDevices,
   updateSystemSettings,
@@ -221,6 +222,9 @@ export default function AdminSettingsPage() {
   const [gmailVerifyingOtp, setGmailVerifyingOtp] = useState(false);
   const [gmailCooldown, setGmailCooldown] = useState(0);
   const [gmailApiConnected, setGmailApiConnected] = useState(false);
+  const [gmailApiClientConfigured, setGmailApiClientConfigured] = useState(false);
+  const [gmailApiSenderEmail, setGmailApiSenderEmail] = useState<string | null>(null);
+  const [disconnectingGmailApi, setDisconnectingGmailApi] = useState(false);
 
   // 2-Phase Change Verified Recovery Email State (Current Password -> Old Gmail OTP -> New Gmail OTP)
   const [changeRecoveryOpen, setChangeRecoveryOpen] = useState(false);
@@ -387,6 +391,8 @@ export default function AdminSettingsPage() {
         }
         if (res.gmailApi) {
           setGmailApiConnected(Boolean(res.gmailApi.connected));
+          setGmailApiClientConfigured(Boolean(res.gmailApi.clientConfigured));
+          setGmailApiSenderEmail(res.gmailApi.senderEmail || null);
         }
 
         if (res.stats) setStats(res.stats);
@@ -443,6 +449,61 @@ export default function AdminSettingsPage() {
   useEffect(() => {
     fetchInitialData();
   }, [fetchInitialData]);
+
+  // Handle OAuth return from /api/admin/gmail/callback
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as TabKey | null;
+    const gmailApiParam = params.get('gmailApi');
+    const gmailEmailParam = params.get('gmailEmail');
+    const gmailErrParam = params.get('gmailApiError');
+
+    if (
+      tabParam &&
+      ['account', 'operations', 'office_portal', 'communications', 'appearance', 'reports_audit'].includes(tabParam)
+    ) {
+      setActiveTab(tabParam);
+    }
+
+    if (gmailApiParam === 'connected') {
+      showToast(
+        gmailEmailParam
+          ? `Gmail API connected as ${gmailEmailParam}! OTP codes & approval emails will now send via Gmail REST API.`
+          : 'Gmail API connected successfully! OTP codes & approval emails are now active.',
+        'success'
+      );
+      fetchInitialData();
+    } else if (gmailApiParam === 'api_only') {
+      showToast(gmailErrParam || 'Gmail API sender connected.', 'info');
+      fetchInitialData();
+    } else if (gmailApiParam === 'error') {
+      showToast(gmailErrParam || 'Could not connect Gmail API. Please try again.', 'error');
+    }
+
+    if (gmailApiParam || gmailEmailParam || gmailErrParam || tabParam) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [showToast, fetchInitialData]);
+
+  const handleDisconnectGmailApi = async () => {
+    setDisconnectingGmailApi(true);
+    try {
+      const res = await disconnectAdminGmailApi();
+      if (res.success) {
+        setGmailApiConnected(false);
+        setGmailApiSenderEmail(null);
+        showToast(res.message || 'Gmail API disconnected.', 'info');
+        fetchInitialData();
+      } else {
+        showToast(res.error || 'Failed to disconnect Gmail API.', 'error');
+      }
+    } catch {
+      showToast('Error disconnecting Gmail API.', 'error');
+    } finally {
+      setDisconnectingGmailApi(false);
+    }
+  };
 
   const fetchAuditLogs = useCallback(
     async (page = 1, category = auditCategory, search = auditSearch, status = auditStatusFilter) => {
@@ -2305,9 +2366,64 @@ export default function AdminSettingsPage() {
                   </div>
                 </div>
 
-                {/* Email SMTP */}
+                {/* Email Gateway (Gmail REST API & SMTP) */}
                 <div className={styles.subSectionCard}>
-                  <div className={styles.sectionDividerTitle}>Email SMTP (Gmail / Nodemailer)</div>
+                  <div className={styles.sectionDividerTitle}>
+                    Email Delivery ({gmailApiConnected ? 'Gmail REST API Connected' : 'Gmail API / SMTP'})
+                  </div>
+
+                  {/* 1-Click Gmail REST API OAuth Connection Box */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      padding: '12px 14px',
+                      marginBottom: 14,
+                      borderRadius: 10,
+                      border: `1px solid ${gmailApiConnected ? 'var(--status-ok-border)' : 'var(--border-strong)'}`,
+                      background: gmailApiConnected ? 'var(--status-ok-bg)' : 'var(--bg-subtle)',
+                    }}
+                  >
+                    <div style={{ minWidth: 220, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                        {gmailApiConnected
+                          ? `✓ Gmail REST API Connected (${gmailApiSenderEmail || 'Authorized'})`
+                          : 'Gmail REST API (Recommended for OTP & Approval Emails)'}
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                        {gmailApiConnected
+                          ? 'OTP codes, Forgot Password codes, and Inquiry approval emails are dispatched directly via Google Gmail REST API over HTTPS (no App Password needed).'
+                          : gmailApiClientConfigured
+                            ? 'Authorize a Gmail account to send 6-digit OTP verification codes and inquiry approval emails reliably without SMTP App Password errors.'
+                            : 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.local / Vercel first, then connect your Gmail here.'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {gmailApiClientConfigured && (
+                        <a
+                          href="/api/admin/gmail/connect?mode=sender_only&tab=communications"
+                          className={gmailApiConnected ? `${styles.btnOutline} ${styles.btnSmall}` : `${styles.btnGold} ${styles.btnSmall}`}
+                          style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}
+                        >
+                          {gmailApiConnected ? 'Reconnect Gmail API' : 'Connect Gmail API'}
+                        </a>
+                      )}
+                      {gmailApiConnected && (
+                        <button
+                          type="button"
+                          className={`${styles.btnOutline} ${styles.btnSmall}`}
+                          onClick={handleDisconnectGmailApi}
+                          disabled={disconnectingGmailApi}
+                        >
+                          {disconnectingGmailApi ? 'Disconnecting…' : 'Disconnect'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className={styles.toggleRow}>
                     <div className={styles.toggleInfo}>
                       <h5>Enable Email Notifications</h5>

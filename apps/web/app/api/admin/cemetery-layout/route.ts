@@ -12,7 +12,7 @@ import { prisma } from '../../../../lib/prisma';
 import { invalidateServerCache } from '../../../../lib/server-cache';
 
 const CEMETERY_KEY = 'grave-mapping';
-const MAX_HISTORY_ITEMS = 30;
+const MAX_HISTORY_ITEMS = 3;
 
 function getNextUpdatedAt(current: Date): Date {
   return new Date(Math.max(Date.now(), current.getTime() + 1));
@@ -361,83 +361,85 @@ export async function PUT(request: Request) {
 
   const snapshot = toMapSnapshot(maps);
   try {
-    const result = await prisma.$transaction(
-      async transaction => {
-        const current = await transaction.cemeteryMapState.findUnique({
-          where: { cemetery: CEMETERY_KEY },
-          select: { id: true, updatedAt: true },
-        });
+    // Use direct atomic optimistic-concurrency queries (no long interactive transaction)
+    // so large map payloads with photos never hit Prisma transaction timeouts over Supabase pooler.
+    const current = await prisma.cemeteryMapState.findUnique({
+      where: { cemetery: CEMETERY_KEY },
+      select: { id: true, updatedAt: true },
+    });
 
-        if (body.expectedUpdatedAt === null) {
-          if (current) return { conflict: true as const, updatedAt: current.updatedAt };
-          const state = await transaction.cemeteryMapState.create({
-            data: {
-              cemetery: CEMETERY_KEY,
-              draftData: snapshot,
-              updatedBy: session.adminId,
-            },
-            select: { id: true, updatedAt: true },
-          });
-          return { conflict: false as const, state };
-        }
+    let savedState: { id: string; updatedAt: Date };
 
-        if (
-          !current ||
-          current.updatedAt.getTime() !== Date.parse(body.expectedUpdatedAt)
-        ) {
-          return { conflict: true as const, updatedAt: current?.updatedAt ?? null };
-        }
-
-        const nextUpdatedAt = getNextUpdatedAt(current.updatedAt);
-        const updated = await transaction.cemeteryMapState.updateMany({
-          where: {
-            id: current.id,
-            updatedAt: current.updatedAt,
+    if (body.expectedUpdatedAt === null) {
+      if (current) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Shared maps changed in another session. Reload the latest data before saving.',
+            updatedAt: current.updatedAt.toISOString(),
           },
-          data: {
-            draftData: snapshot,
-            updatedBy: session.adminId,
-            updatedAt: nextUpdatedAt,
-          },
-        });
-        if (updated.count !== 1) {
-          const latest = await transaction.cemeteryMapState.findUnique({
-            where: { cemetery: CEMETERY_KEY },
-            select: { updatedAt: true },
-          });
-          return { conflict: true as const, updatedAt: latest?.updatedAt ?? null };
-        }
-
-        return {
-          conflict: false as const,
-          state: { id: current.id, updatedAt: nextUpdatedAt },
-        };
-      },
-      { maxWait: 10_000, timeout: 25_000 },
-    );
-
-    if (result.conflict) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'Shared maps changed in another session. Reload the latest data before saving.',
-          updatedAt: result.updatedAt?.toISOString() ?? null,
+          { status: 409 },
+        );
+      }
+      savedState = await prisma.cemeteryMapState.create({
+        data: {
+          cemetery: CEMETERY_KEY,
+          draftData: snapshot,
+          updatedBy: session.adminId,
         },
-        { status: 409 },
-      );
+        select: { id: true, updatedAt: true },
+      });
+    } else {
+      if (
+        !current ||
+        current.updatedAt.getTime() !== Date.parse(body.expectedUpdatedAt)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Shared maps changed in another session. Reload the latest data before saving.',
+            updatedAt: current?.updatedAt.toISOString() ?? null,
+          },
+          { status: 409 },
+        );
+      }
+
+      const nextUpdatedAt = getNextUpdatedAt(current.updatedAt);
+      const updated = await prisma.cemeteryMapState.updateMany({
+        where: {
+          id: current.id,
+          updatedAt: current.updatedAt,
+        },
+        data: {
+          draftData: snapshot,
+          updatedBy: session.adminId,
+          updatedAt: nextUpdatedAt,
+        },
+      });
+      if (updated.count !== 1) {
+        const latest = await prisma.cemeteryMapState.findUnique({
+          where: { cemetery: CEMETERY_KEY },
+          select: { updatedAt: true },
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Shared maps changed in another session. Reload the latest data before saving.',
+            updatedAt: latest?.updatedAt.toISOString() ?? null,
+          },
+          { status: 409 },
+        );
+      }
+
+      savedState = { id: current.id, updatedAt: nextUpdatedAt };
     }
 
-    if (!result.state) {
-      throw new Error('Shared cemetery map update did not return the saved state.');
-    }
-
-    // Save revision history outside the main state transaction so large multi-person/photo
-    // payloads never cause a 5-second interactive transaction timeout (P2028).
+    // Save compact revision history (max 3 copies) outside the main write
     try {
       await prisma.cemeteryMapRevision.create({
         data: {
           cemetery: CEMETERY_KEY,
-          stateId: result.state.id,
+          stateId: savedState.id,
           snapshot,
           changedBy: session.adminId,
         },
@@ -450,7 +452,7 @@ export async function PUT(request: Request) {
     invalidateServerCache('grave-map', 'overview');
     return NextResponse.json({
       success: true,
-      updatedAt: result.state.updatedAt.toISOString(),
+      updatedAt: savedState.updatedAt.toISOString(),
     });
   } catch (error) {
     if (

@@ -399,9 +399,17 @@ export async function sendOutgoingEmail(options: {
   });
   const recipient = options.to.trim();
 
-  // Respect global emailEnabled setting for non-test dispatches
+  // Respect global emailEnabled setting for non-critical automated notifications
+  // (Always allow System Tests, Verification OTPs, and Password Recovery so users/admins are never locked out)
   const emailTypeLower = (options.emailType || '').toLowerCase();
-  if (emailTypeLower !== 'test' && emailTypeLower !== 'system test') {
+  const isCriticalOrTest =
+    emailTypeLower === 'test' ||
+    emailTypeLower === 'system test' ||
+    emailTypeLower.includes('verification') ||
+    emailTypeLower.includes('recovery') ||
+    emailTypeLower.includes('password');
+
+  if (!isCriticalOrTest) {
     try {
       const setting = await prisma.systemSetting.findUnique({
         where: { id: 'default' },
@@ -524,54 +532,41 @@ export async function sendOutgoingEmail(options: {
 
       console.error('[Email Send Error - SMTP]:', smtpErr?.message || smtpErr);
 
-      if (process.env.NODE_ENV !== 'production' && isSmtpAuthError(smtpErr)) {
-        console.warn(`[DEV EMAIL SIMULATOR] Email simulated for ${recipient}. Subject: ${options.subject}`);
-        await recordEmailLog({
-          recipient,
-          emailType: options.emailType || 'General',
-          subject: options.subject,
-          status: 'Sent',
-          errorMessage: '[Dev Mode Simulated] Set Gmail OAuth or Google App Password for real delivery.',
-          inquiryId: options.inquiryId,
-          inquiryAppId: options.inquiryAppId,
-        });
-        return { success: true, messageId: `dev-simulated-${Date.now()}`, method: 'Dev Simulator' };
-      }
+      const friendlySmtpError = isSmtpAuthError(smtpErr)
+        ? 'Gmail SMTP rejected credentials (535 BadCredentials). Connect Gmail API in Admin Settings → SMS, Email & Automated Alerts (recommended) or update EMAIL_APP_PASSWORD with a valid 16-character Google App Password.'
+        : smtpErr?.message || 'SMTP email delivery failed';
 
       await recordEmailLog({
         recipient,
         emailType: options.emailType || 'General',
         subject: options.subject,
         status: 'Failed',
-        errorMessage: smtpErr?.message || 'SMTP dispatch failed',
+        errorMessage: friendlySmtpError,
         inquiryId: options.inquiryId,
         inquiryAppId: options.inquiryAppId,
       });
 
-      return { success: false, error: smtpErr?.message || 'SMTP email delivery failed' };
+      return { success: false, error: friendlySmtpError };
     }
   }
 
-  // Check 3: Dev simulator if in development mode
-  if (process.env.NODE_ENV !== 'production') {
-    console.warn(`[DEV EMAIL SIMULATOR] Email simulated for ${recipient}. No email credentials configured.`);
-    await recordEmailLog({
-      recipient,
-      emailType: options.emailType || 'General',
-      subject: options.subject,
-      status: 'Sent',
-      errorMessage: '[Dev Mode Simulated] Set GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN or EMAIL_USER / EMAIL_APP_PASSWORD in .env',
-      inquiryId: options.inquiryId,
-      inquiryAppId: options.inquiryAppId,
-    });
-    return { success: true, messageId: `dev-simulated-${Date.now()}`, method: 'Dev Simulator' };
-  }
+  // Never pretend an email was delivered when no Gmail API or SMTP credentials are configured
+  const unconfiguredError =
+    'Email service is not connected yet. Open Admin Settings → SMS, Email & Automated Alerts and click "Connect Gmail API" (or set EMAIL_USER & EMAIL_APP_PASSWORD).';
+  await recordEmailLog({
+    recipient,
+    emailType: options.emailType || 'General',
+    subject: options.subject,
+    status: 'Failed',
+    errorMessage: unconfiguredError,
+    inquiryId: options.inquiryId,
+    inquiryAppId: options.inquiryAppId,
+  });
 
-  // In production with no credentials:
   return {
     success: false,
     unconfigured: true,
-    error: 'Email service credentials not configured. Please set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN (or EMAIL_USER and EMAIL_APP_PASSWORD) in Vercel environment variables.',
+    error: unconfiguredError,
   };
 }
 

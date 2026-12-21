@@ -1,12 +1,16 @@
 import crypto from 'crypto';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../../../lib/prisma';
 import {
   consumeGoogleOAuthStateCookie,
   getGoogleOAuthConfig,
+  GOOGLE_OAUTH_STATE_COOKIE,
   resolveRequestOrigin,
   setVerifiedEmailCookie,
 } from '../../../../../lib/email-verification-token';
+import { ADMIN_GMAIL_OAUTH_STATE_COOKIE } from '../../../../../lib/admin-gmail-oauth';
+import { handleAdminGmailOAuthCallback } from '../../../../../lib/admin-gmail-callback-handler';
 import { sendEmailOtp } from '../../../../actions/otp';
 import { getBaseUrl } from '../../../../../lib/email';
 
@@ -20,6 +24,14 @@ export const runtime = 'nodejs';
  * record, and binds the verified Gmail to the user's browser via an HttpOnly signed cookie.
  */
 export async function GET(request: Request) {
+  // If this OAuth return originated from Admin Settings -> Connect Gmail API, handle it securely here
+  const cookieStore = await cookies();
+  const hasAdminGmailState = Boolean(cookieStore.get(ADMIN_GMAIL_OAUTH_STATE_COOKIE)?.value);
+  const hasPublicGoogleState = Boolean(cookieStore.get(GOOGLE_OAUTH_STATE_COOKIE)?.value);
+  if (hasAdminGmailState && !hasPublicGoogleState) {
+    return handleAdminGmailOAuthCallback(request);
+  }
+
   const reqUrl = new URL(request.url);
   const origin = resolveRequestOrigin(request, getBaseUrl());
   const { clientId, clientSecret, redirectUriOverride, isConfigured } = getGoogleOAuthConfig();

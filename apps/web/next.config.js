@@ -46,8 +46,10 @@ const nextConfig = {
   transpilePackages: ['@repo/portal-shared'],
   ...(isDev ? { allowedDevOrigins: uniqueAllowedOrigins } : {}),
   experimental: {
+    // Allow large shared cemetery map JSON payloads (containing base64 grave photos) through proxy.ts without truncation
+    proxyClientMaxBodySize: '100mb',
     serverActions: {
-      bodySizeLimit: '10mb',
+      bodySizeLimit: '25mb',
       allowedOrigins: uniqueAllowedOrigins,
     },
   },

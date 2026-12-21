@@ -1570,8 +1570,8 @@ export default function GraveMappingPage() {
       setPhotoError('Choose an image file.');
       return;
     }
-    if (file.size > 1_000_000) {
-      setPhotoError('Choose an image smaller than 1 MB.');
+    if (file.size > 10_000_000) {
+      setPhotoError('Choose an image smaller than 10 MB.');
       return;
     }
 
@@ -1581,9 +1581,41 @@ export default function GraveMappingPage() {
         setPhotoError('Could not read the selected image.');
         return;
       }
-      const photoDataUrl = reader.result;
-      setPersonDraft(current => current ? { ...current, photoDataUrl } : current);
-      setPhotoError('');
+      const rawDataUrl = reader.result;
+      // Compress uploaded photo cleanly (max 640px JPEG ~30-45KB) so map saves stay fast & under storage limits
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const maxDim = 640;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const targetW = Math.max(1, Math.round((img.width || maxDim) * scale));
+          const targetH = Math.max(1, Math.round((img.height || maxDim) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setPersonDraft(current => current ? { ...current, photoDataUrl: rawDataUrl } : current);
+            setPhotoError('');
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const compressed = canvas.toDataURL('image/jpeg', 0.76);
+          const photoDataUrl = compressed.length < rawDataUrl.length ? compressed : rawDataUrl;
+          setPersonDraft(current => current ? { ...current, photoDataUrl } : current);
+          setPhotoError('');
+        } catch {
+          setPersonDraft(current => current ? { ...current, photoDataUrl: rawDataUrl } : current);
+          setPhotoError('');
+        }
+      };
+      img.onerror = () => {
+        setPersonDraft(current => current ? { ...current, photoDataUrl: rawDataUrl } : current);
+        setPhotoError('');
+      };
+      img.src = rawDataUrl;
     };
     reader.onerror = () => setPhotoError('Could not read the selected image.');
     reader.readAsDataURL(file);
