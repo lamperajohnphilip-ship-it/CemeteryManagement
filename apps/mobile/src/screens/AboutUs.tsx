@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { 
-  ScrollView, 
-  View, 
-  Text, 
-  StyleSheet, 
-  Image as RNImage, 
-  Platform 
+import {
+  Image as RNImage,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { themeColors, Theme } from '../../App';
 
@@ -20,406 +21,515 @@ interface DevCardProps {
   role: string;
   desc: string;
   initials: string;
-  avatarEmoji: string;
-  theme?: Theme;
+  theme: Theme;
+  cardWidth: string;
 }
 
-function DeveloperCard({ imageUri, name, role, desc, initials, avatarEmoji, theme = 'dark' }: DevCardProps) {
+const SYSTEM_FEATURES = [
+  {
+    title: 'Deceased Information',
+    desc: 'Complete digital registry of all burial records with payment tracking and status updates.',
+  },
+  {
+    title: 'Inquiry System',
+    desc: 'Online booking for burial services, plot reservations, and records retrieval.',
+  },
+  {
+    title: 'Payment Records',
+    desc: 'Integrated payment tracking with status indicators (Paid, Partial, Not Yet Paid).',
+  },
+  {
+    title: 'Grave Mapping',
+    desc: 'Visual layout of cemetery plots for easy location and management.',
+  },
+  {
+    title: 'Announcements',
+    desc: 'Push notifications and announcements for families and visitors.',
+  },
+  {
+    title: 'SMS Notifications',
+    desc: 'Real-time SMS updates for inquiry confirmations and reminders.',
+  },
+];
+
+function DeveloperCard({
+  imageUri,
+  name,
+  role,
+  desc,
+  initials,
+  theme,
+  cardWidth,
+}: DevCardProps) {
+  const isDark = theme === 'dark';
   const colors = themeColors[theme];
-  const styles = getStyles(colors);
+  const styles = getStyles(colors, isDark, false);
   const [imgError, setImgError] = useState(false);
 
   return (
-    <View style={[styles.developerCard, { backgroundColor: colors.appBg, borderColor: colors.goldBorder }]}>
-      <View style={[styles.developerImageContainer, { borderColor: colors.gold }]}>
+    <View style={[styles.developerCard, { width: cardWidth as any }]}>
+      <View style={styles.developerImageContainer}>
         {!imgError ? (
-          <RNImage 
-            source={{ uri: imageUri }} 
-            style={styles.developerImage} 
+          <RNImage
+            source={{ uri: imageUri }}
+            style={styles.developerImage}
             onError={() => setImgError(true)}
             resizeMode="cover"
           />
         ) : (
-          <View style={[styles.fallbackAvatar, { backgroundColor: colors.cardBg }]}>
-            <Text style={styles.fallbackEmoji}>{avatarEmoji}</Text>
-            <Text style={[styles.fallbackInitials, { color: colors.gold }]}>{initials}</Text>
+          <View style={styles.fallbackAvatar}>
+            <Text style={styles.fallbackInitials}>{initials}</Text>
           </View>
         )}
       </View>
-      <Text style={[styles.developerName, { color: colors.text }]}>{name}</Text>
-      <Text style={[styles.developerRole, { color: colors.gold }]}>{role}</Text>
-      <Text style={[styles.developerDesc, { color: colors.textMuted }]}>{desc}</Text>
+      <Text style={styles.developerName}>{name}</Text>
+      <Text style={styles.developerRole}>{role}</Text>
+      <Text style={styles.developerDesc}>{desc}</Text>
     </View>
   );
 }
 
-export default function AboutUs({ baseUrl, theme = 'dark' }: ScreenProps) {
+export default function AboutUs({ baseUrl, theme = 'light' }: ScreenProps) {
+  const isDark = theme === 'dark';
   const colors = themeColors[theme];
-  const styles = getStyles(colors);
-  const features = [
-    { icon: '⚰️', title: 'Deceased Inventory', desc: 'Complete digital registry of all burial records with payment tracking and status updates.' },
-    { icon: '📅', title: 'Inquiry System', desc: 'Online booking for burial services, plot reservations, and records retrieval.' },
-    { icon: '💰', title: 'Payment Records', desc: 'Integrated payment tracking with status indicators (Paid, Partial, Not Yet Paid).' },
-    { icon: '🗺️', title: 'Grave Mapping', desc: 'Visual layout of cemetery plots for easy location and management.' },
-    { icon: '📢', title: 'Announcements', desc: 'Push notifications and announcements for families and visitors.' },
-    { icon: '📱', title: 'SMS Notifications', desc: 'Real-time SMS updates for inquiry confirmations and reminders.' }
-  ];
+  const { width: viewportWidth } = useWindowDimensions();
+  const isWide = viewportWidth >= 680;
+  const styles = getStyles(colors, isDark, isWide);
+  const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
 
   const developers = [
     {
-      imageUri: `${baseUrl}/Jp.jpg`,
+      imageUri: `${cleanBaseUrl}/developers/jp.jpg`,
       name: 'John Philip Lampera',
       role: 'System Developer',
       desc: 'Full-stack developer specializing in cemetery management systems.',
       initials: 'JPL',
-      avatarEmoji: '👨‍💻'
     },
     {
-      imageUri: `${baseUrl}/jehsel.jpg`,
+      imageUri: `${cleanBaseUrl}/developers/jehsel.jpg`,
       name: 'Jehsel B. Pasion',
       role: 'UI/UX Designer',
       desc: 'Creating intuitive and dignified user experiences for families.',
       initials: 'JBP',
-      avatarEmoji: '👩‍🎨'
     },
     {
-      imageUri: `${baseUrl}/lydnie.jpg`,
+      imageUri: `${cleanBaseUrl}/developers/lyndie.jpg`,
       name: 'Lyndie U. Valerio',
       role: 'Database Manager',
       desc: 'Ensuring data integrity and system reliability.',
       initials: 'LUV',
-      avatarEmoji: '👩‍💻'
     },
     {
-      imageUri: `${baseUrl}/diane.jpg`,
+      imageUri: `${cleanBaseUrl}/developers/diane.jpg`,
       name: 'Gracel Diane Bioyo',
       role: 'Project Leader',
       desc: 'Coordinating development with community needs.',
       initials: 'GDB',
-      avatarEmoji: '👩‍💼'
-    }
+    },
   ];
 
+  const devCardWidth = isWide ? '48.5%' : '100%';
+
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.appBg }]} contentContainerStyle={styles.contentContainer}>
-      {/* Header */}
-      <View style={styles.aboutHeader}>
-        <Text style={[styles.aboutEyebrow, { color: colors.gold }]}>ETERNAL REST — JASAAN</Text>
-        <Text style={[styles.aboutTitle, { color: colors.text }]}>
-          ABOUT <Text style={[styles.aboutTitleEm, { color: colors.gold }]}>OUR</Text> SYSTEM
-        </Text>
-        <View style={[styles.aboutDivider, { backgroundColor: colors.gold }]} />
-      </View>
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.appBg }]}
+      contentContainerStyle={styles.contentContainer}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.pageShell}>
+        {/* Header */}
+        <View style={styles.aboutHeader}>
+          <Text style={styles.aboutEyebrow}>ETERNAL REST — JASAAN</Text>
+          <Text style={styles.aboutTitle}>
+            ABOUT <Text style={styles.aboutTitleEm}>OUR</Text> SYSTEM
+          </Text>
+          <View style={styles.aboutDivider} />
+        </View>
 
-      {/* Description */}
-      <View style={styles.aboutDescription}>
-        <Text style={[styles.descriptionText, { color: colors.boneMuted }]}>
-          The <Text style={[styles.highlight, { color: colors.gold }]}>Eternal Rest Cemetery Management System</Text> is a comprehensive digital platform designed to streamline and modernize the management of the Jasaan Municipal Cemetery. Operated under the <Text style={[styles.highlight, { color: colors.gold }]}>Municipal Economic Enterprises Development Office (MEEDO)</Text> of the Municipality of Jasaan, Misamis Oriental, our system provides an efficient, transparent, and accessible way for families and administrators to manage burial records, inquiries, payments, and cemetery information.
-        </Text>
-        <Text style={[styles.descriptionText, { color: colors.boneMuted }]}>
-          As the local government office overseeing key municipal economic enterprises—including the Jasaan Municipal Cemetery and the LGU Jasaan Water Supply System—MEEDO is committed to transparent, community-focused public service that preserves the dignity of remembrance while embracing modern technology.
-        </Text>
-      </View>
-
-      {/* Mission / Vision Cards */}
-      <View style={styles.missionVisionContainer}>
-        <View style={[styles.missionCard, { backgroundColor: colors.cardBg, borderColor: colors.goldBorder }]}>
-          <Text style={styles.cardIcon}>🎯</Text>
-          <Text style={[styles.cardTitle, { color: colors.gold }]}>Our Mission</Text>
-          <Text style={[styles.cardText, { color: colors.boneMuted }]}>
-            To provide a seamless, dignified, and efficient cemetery management experience that honors the departed while serving the living with compassion, transparency, and respect.
+        {/* Description (Exact match with web app) */}
+        <View style={styles.aboutDescription}>
+          <Text style={styles.descriptionText}>
+            The <Text style={styles.highlight}>Eternal Rest Cemetery Management System</Text> is a
+            comprehensive digital platform designed to streamline and modernize the management of
+            the Jasaan Municipal Cemetery. Operated under the{' '}
+            <Text style={styles.highlight}>
+              Municipal Economic Enterprises Development Office (MEEDO)
+            </Text>{' '}
+            of the Municipality of Jasaan, Misamis Oriental, our system provides an efficient,
+            transparent, and accessible way for families and administrators to manage burial
+            records, inquiries, payments, and cemetery information.
+          </Text>
+          <Text style={styles.descriptionText}>
+            As the local government office overseeing key municipal economic enterprises—including
+            the <Text style={styles.highlight}>Jasaan Municipal Cemetery</Text> and the{' '}
+            <Text style={styles.highlight}>LGU Jasaan Water Supply System</Text> (the local
+            government-managed water utility serving the municipality of Jasaan, Misamis
+            Oriental)—MEEDO is committed to transparent, community-focused public service that
+            preserves the dignity of remembrance while embracing modern technology.
           </Text>
         </View>
-        
-        <View style={[styles.visionCard, { backgroundColor: colors.cardBg, borderColor: colors.goldBorder }]}>
-          <Text style={styles.cardIcon}>👁️</Text>
-          <Text style={[styles.cardTitle, { color: colors.gold }]}>Our Vision</Text>
-          <Text style={[styles.cardText, { color: colors.boneMuted }]}>
-            To become the model for digital cemetery management in the Philippines, combining traditional values with modern technology to serve communities better.
+
+        {/* Mission / Vision Cards */}
+        <View style={styles.missionVisionContainer}>
+          <View style={styles.missionCard}>
+            <Text style={styles.cardTitle}>Our Mission</Text>
+            <Text style={styles.cardText}>
+              To provide a seamless, dignified, and efficient cemetery management experience that
+              honors the departed while serving the living with compassion, transparency, and
+              respect.
+            </Text>
+          </View>
+
+          <View style={styles.visionCard}>
+            <Text style={styles.cardTitle}>Our Vision</Text>
+            <Text style={styles.cardText}>
+              To become the model for digital cemetery management in the Philippines, combining
+              traditional values with modern technology to serve communities better.
+            </Text>
+          </View>
+        </View>
+
+        {/* System Features (3x2 on wide / 2x3 organized grid on mobile) */}
+        <View style={styles.featuresSection}>
+          <Text style={styles.sectionTitle}>
+            SYSTEM <Text style={styles.sectionTitleSpan}>FEATURES</Text>
+          </Text>
+          <View style={styles.featuresGrid}>
+            {SYSTEM_FEATURES.map((item) => (
+              <View key={item.title} style={styles.featureItem}>
+                <Text style={styles.featureTitle}>{item.title}</Text>
+                <Text style={styles.featureDesc}>{item.desc}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        {/* Meet The Developers */}
+        <View style={styles.developersSection}>
+          <Text style={styles.developersTitle}>MEET THE DEVELOPERS</Text>
+          <View style={styles.developersGrid}>
+            {developers.map((dev) => (
+              <DeveloperCard
+                key={dev.name}
+                {...dev}
+                theme={theme}
+                cardWidth={devCardWidth}
+              />
+            ))}
+          </View>
+        </View>
+
+        {/* Footer */}
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>
+            Eternal Rest · Jasaan  |  Municipality of Jasaan Cemetery Portal  |  About Us
           </Text>
         </View>
-      </View>
-
-      {/* Features Section */}
-      <View style={styles.featuresSection}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>
-          SYSTEM <Text style={[styles.sectionTitleSpan, { color: colors.gold }]}>FEATURES</Text>
-        </Text>
-        <View style={styles.featuresGrid}>
-          {features.map((item, index) => (
-            <View key={index} style={[styles.featureItem, { backgroundColor: colors.sectionBg, borderColor: colors.goldHover }]}>
-              <Text style={styles.featureIcon}>{item.icon}</Text>
-              <Text style={[styles.featureTitle, { color: colors.gold }]}>{item.title}</Text>
-              <Text style={[styles.featureDesc, { color: colors.textMuted }]}>{item.desc}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-
-      {/* Developers Section */}
-      <View style={[styles.developersSection, { backgroundColor: colors.sectionBg, borderColor: colors.goldBorder }]}>
-        <Text style={[styles.developersTitle, { color: colors.gold }]}>MEET THE DEVELOPERS</Text>
-        <View style={styles.developersGrid}>
-          {developers.map((dev, index) => (
-            <DeveloperCard key={index} {...dev} theme={theme} />
-          ))}
-        </View>
-      </View>
-
-      {/* Footer */}
-      <View style={[styles.footer, { borderTopColor: colors.goldHover, backgroundColor: colors.toggleRowBg }]}>
-        <Text style={[styles.footerText, { color: colors.boneDim }]}>
-          Eternal Rest · Jasaan  |  Municipality of Jasaan Cemetery Portal  |  About Us
-        </Text>
       </View>
     </ScrollView>
   );
 }
 
-const getStyles = (colors: any) => StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  contentContainer: {
-    paddingBottom: 40,
-  },
-  aboutHeader: {
-    alignItems: 'center',
-    paddingTop: 40,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-  },
-  aboutEyebrow: {
-    fontSize: 10,
-    letterSpacing: 4,
-    color: colors.gold, // --gold
-    marginBottom: 10,
-    textTransform: 'uppercase',
-    ...Platform.select({
-      ios: { fontFamily: 'DM Mono' },
-      android: { fontFamily: 'monospace' },
-    }),
-  },
-  aboutTitle: {
-    fontSize: 28,
-    color: colors.text, // --cream
-    textAlign: 'center',
-    fontWeight: 'bold',
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
-  },
-  aboutTitleEm: {
-    color: colors.gold, // --gold
-  },
-  aboutDivider: {
-    width: 80,
-    height: 1,
-    marginTop: 15,
-  },
-  aboutDescription: {
-    paddingHorizontal: 24,
-    paddingBottom: 20,
-    alignItems: 'center',
-  },
-  descriptionText: {
-    fontSize: 15,
-    lineHeight: 24,
-    color: colors.boneMuted, // --bone opacity
-    textAlign: 'center',
-    marginBottom: 15,
-  },
-  highlight: {
-    color: colors.gold, // --gold
-    fontWeight: 'bold',
-  },
-  missionVisionContainer: {
-    paddingHorizontal: 20,
-    gap: 20,
-    marginBottom: 30,
-  },
-  missionCard: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 24,
-  },
-  visionCard: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 24,
-  },
-  cardIcon: {
-    fontSize: 32,
-    marginBottom: 12,
-  },
-  cardTitle: {
-    fontSize: 18,
-    color: colors.gold,
-    marginBottom: 10,
-    fontWeight: 'bold',
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
-  },
-  cardText: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: colors.boneDim,
-  },
-  featuresSection: {
-    paddingHorizontal: 20,
-    marginBottom: 30,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    color: colors.text,
-    textAlign: 'center',
-    marginBottom: 20,
-    fontWeight: 'bold',
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
-  },
-  sectionTitleSpan: {
-    color: colors.gold,
-  },
-  featuresGrid: {
-    gap: 16,
-  },
-  featureItem: {
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 20,
-    alignItems: 'center',
-  },
-  featureIcon: {
-    fontSize: 28,
-    marginBottom: 10,
-  },
-  featureTitle: {
-    fontSize: 12,
-    letterSpacing: 1.5,
-    color: colors.gold,
-    marginBottom: 8,
-    fontWeight: 'bold',
-    textTransform: 'uppercase',
-    ...Platform.select({
-      ios: { fontFamily: 'DM Mono' },
-      android: { fontFamily: 'monospace' },
-    }),
-  },
-  featureDesc: {
-    fontSize: 13,
-    color: colors.boneMuted,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-  developersSection: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 20,
-    marginHorizontal: 20,
-    marginBottom: 30,
-  },
-  developersTitle: {
-    fontSize: 18,
-    color: colors.gold,
-    textAlign: 'center',
-    marginBottom: 20,
-    fontWeight: 'bold',
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
-  },
-  developersGrid: {
-    gap: 16,
-  },
-  developerCard: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  developerImageContainer: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    borderWidth: 2,
-    borderColor: colors.gold,
-    padding: 3,
-    marginBottom: 12,
-    overflow: 'hidden',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  developerImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 50,
-  },
-  fallbackAvatar: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 50,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  fallbackEmoji: {
-    fontSize: 24,
-    marginBottom: 2,
-  },
-  fallbackInitials: {
-    fontSize: 12,
-    color: colors.gold,
-    fontWeight: 'bold',
-  },
-  developerName: {
-    fontSize: 15,
-    color: colors.text,
-    marginBottom: 4,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    ...Platform.select({
-      ios: { fontFamily: 'Cinzel' },
-      android: { fontFamily: 'serif' },
-    }),
-  },
-  developerRole: {
-    fontSize: 9,
-    letterSpacing: 1,
-    color: colors.gold,
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    ...Platform.select({
-      ios: { fontFamily: 'DM Mono' },
-      android: { fontFamily: 'monospace' },
-    }),
-  },
-  developerDesc: {
-    fontSize: 12,
-    color: colors.boneMuted,
-    lineHeight: 16,
-    textAlign: 'center',
-  },
-  footer: {
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    borderTopWidth: 1,
-    alignItems: 'center',
-  },
-  footerText: {
-    fontSize: 9,
-    letterSpacing: 1,
-    color: colors.boneDim,
-    textAlign: 'center',
-    ...Platform.select({
-      ios: { fontFamily: 'DM Mono' },
-      android: { fontFamily: 'monospace' },
-    }),
-  },
-});
+const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
+  const emerald = '#14532D';
+  const sage = '#347B58';
+  const brass = isDark ? '#D4AE72' : '#C59B5F';
+  const brassText = isDark ? '#E4C58F' : '#8B652A';
+
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+    },
+    contentContainer: {
+      paddingBottom: 36,
+    },
+    pageShell: {
+      width: '100%',
+      maxWidth: 960,
+      alignSelf: 'center',
+    },
+    aboutHeader: {
+      alignItems: 'center',
+      paddingTop: 32,
+      paddingHorizontal: 20,
+      paddingBottom: 18,
+    },
+    aboutEyebrow: {
+      fontSize: 10,
+      letterSpacing: 3,
+      fontWeight: '700',
+      color: brassText,
+      marginBottom: 8,
+      textTransform: 'uppercase',
+      ...Platform.select({
+        ios: { fontFamily: 'Menlo' },
+        android: { fontFamily: 'monospace' },
+      }),
+    },
+    aboutTitle: {
+      fontSize: isWide ? 32 : 26,
+      color: colors.text,
+      textAlign: 'center',
+      fontWeight: '700',
+      letterSpacing: 0.6,
+      ...Platform.select({
+        ios: { fontFamily: 'Georgia' },
+        android: { fontFamily: 'serif' },
+      }),
+    },
+    aboutTitleEm: {
+      color: isDark ? '#D4AE72' : sage,
+      fontStyle: 'italic',
+    },
+    aboutDivider: {
+      width: 72,
+      height: 2,
+      backgroundColor: brass,
+      marginTop: 14,
+      borderRadius: 1,
+    },
+    aboutDescription: {
+      paddingHorizontal: 20,
+      paddingBottom: 22,
+      gap: 14,
+    },
+    descriptionText: {
+      fontSize: 14,
+      lineHeight: 23,
+      color: colors.textMuted,
+      textAlign: 'center',
+    },
+    highlight: {
+      color: isDark ? '#D4AE72' : emerald,
+      fontWeight: '700',
+    },
+    missionVisionContainer: {
+      paddingHorizontal: 18,
+      flexDirection: isWide ? 'row' : 'column',
+      gap: 14,
+      marginBottom: 28,
+    },
+    missionCard: {
+      flex: isWide ? 1 : undefined,
+      backgroundColor: colors.cardBg,
+      borderWidth: 1,
+      borderColor: colors.divider,
+      borderTopWidth: 2.5,
+      borderTopColor: brass,
+      borderRadius: 14,
+      padding: 20,
+      shadowColor: '#112A1E',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.22 : 0.05,
+      shadowRadius: 12,
+      elevation: 2,
+    },
+    visionCard: {
+      flex: isWide ? 1 : undefined,
+      backgroundColor: colors.cardBg,
+      borderWidth: 1,
+      borderColor: colors.divider,
+      borderTopWidth: 2.5,
+      borderTopColor: isDark ? '#58B484' : emerald,
+      borderRadius: 14,
+      padding: 20,
+      shadowColor: '#112A1E',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.22 : 0.05,
+      shadowRadius: 12,
+      elevation: 2,
+    },
+    cardTitle: {
+      fontSize: 17,
+      color: isDark ? '#D4AE72' : emerald,
+      marginBottom: 8,
+      fontWeight: '700',
+      ...Platform.select({
+        ios: { fontFamily: 'Georgia' },
+        android: { fontFamily: 'serif' },
+      }),
+    },
+    cardText: {
+      fontSize: 13.5,
+      lineHeight: 21,
+      color: colors.textMuted,
+    },
+
+    /* ── System Features (3 up / 3 below on wide, 2x3 on phone) ── */
+    featuresSection: {
+      paddingHorizontal: 18,
+      marginBottom: 28,
+    },
+    sectionTitle: {
+      fontSize: 20,
+      color: colors.text,
+      textAlign: 'center',
+      marginBottom: 16,
+      fontWeight: '700',
+      letterSpacing: 0.6,
+      ...Platform.select({
+        ios: { fontFamily: 'Georgia' },
+        android: { fontFamily: 'serif' },
+      }),
+    },
+    sectionTitleSpan: {
+      color: isDark ? '#D4AE72' : sage,
+    },
+    featuresGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+      justifyContent: 'space-between',
+    },
+    featureItem: {
+      width: isWide ? '32%' : '48.2%',
+      backgroundColor: colors.cardBg,
+      borderWidth: 1,
+      borderColor: colors.divider,
+      borderRadius: 12,
+      paddingVertical: 16,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      justifyContent: 'flex-start',
+      shadowColor: '#112A1E',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.18 : 0.04,
+      shadowRadius: 8,
+      elevation: 1,
+    },
+    featureTitle: {
+      fontSize: 11,
+      letterSpacing: 0.8,
+      color: isDark ? '#D4AE72' : emerald,
+      marginBottom: 6,
+      fontWeight: '700',
+      textAlign: 'center',
+      textTransform: 'uppercase',
+      ...Platform.select({
+        ios: { fontFamily: 'Menlo' },
+        android: { fontFamily: 'monospace' },
+      }),
+    },
+    featureDesc: {
+      fontSize: 12,
+      color: colors.textMuted,
+      lineHeight: 17,
+      textAlign: 'center',
+    },
+
+    /* ── Developers Section ── */
+    developersSection: {
+      backgroundColor: colors.sectionBg,
+      borderWidth: 1,
+      borderColor: colors.goldBorder,
+      borderRadius: 16,
+      padding: 18,
+      marginHorizontal: 18,
+      marginBottom: 26,
+    },
+    developersTitle: {
+      fontSize: 18,
+      color: isDark ? '#D4AE72' : emerald,
+      textAlign: 'center',
+      marginBottom: 16,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+      ...Platform.select({
+        ios: { fontFamily: 'Georgia' },
+        android: { fontFamily: 'serif' },
+      }),
+    },
+    developersGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 12,
+      justifyContent: 'space-between',
+    },
+    developerCard: {
+      backgroundColor: colors.cardBg,
+      borderWidth: 1,
+      borderColor: colors.divider,
+      borderRadius: 12,
+      paddingVertical: 18,
+      paddingHorizontal: 14,
+      alignItems: 'center',
+    },
+    developerImageContainer: {
+      width: 96,
+      height: 96,
+      borderRadius: 48,
+      borderWidth: 2,
+      borderColor: brass,
+      padding: 3,
+      marginBottom: 11,
+      overflow: 'hidden',
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.appBg,
+    },
+    developerImage: {
+      width: '100%',
+      height: '100%',
+      borderRadius: 45,
+    },
+    fallbackAvatar: {
+      width: '100%',
+      height: '100%',
+      borderRadius: 45,
+      backgroundColor: isDark ? 'rgba(20, 83, 45, 0.35)' : '#E8F3ED',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    fallbackInitials: {
+      fontSize: 18,
+      color: isDark ? '#D4AE72' : emerald,
+      fontWeight: '700',
+    },
+    developerName: {
+      fontSize: 15,
+      color: colors.text,
+      marginBottom: 3,
+      fontWeight: '700',
+      textAlign: 'center',
+      ...Platform.select({
+        ios: { fontFamily: 'Georgia' },
+        android: { fontFamily: 'serif' },
+      }),
+    },
+    developerRole: {
+      fontSize: 9.5,
+      letterSpacing: 1.1,
+      color: brassText,
+      marginBottom: 7,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      ...Platform.select({
+        ios: { fontFamily: 'Menlo' },
+        android: { fontFamily: 'monospace' },
+      }),
+    },
+    developerDesc: {
+      fontSize: 12,
+      color: colors.textMuted,
+      lineHeight: 17,
+      textAlign: 'center',
+    },
+    footer: {
+      paddingVertical: 18,
+      paddingHorizontal: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+      alignItems: 'center',
+    },
+    footerText: {
+      fontSize: 10,
+      letterSpacing: 0.7,
+      color: colors.boneDim,
+      textAlign: 'center',
+      ...Platform.select({
+        ios: { fontFamily: 'Menlo' },
+        android: { fontFamily: 'monospace' },
+      }),
+    },
+  });
+};
