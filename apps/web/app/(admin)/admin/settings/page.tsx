@@ -1,14 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import Link from 'next/link';
 import styles from './page.module.css';
 import { EmbeddedThemeCustomizer } from '../../../../components/ThemeCustomizer';
 import { useTheme } from '../../../../components/ThemeProvider';
 import {
   AlertTriangleIcon,
-  BarChartIcon,
-  BrandCrestIcon,
   CameraIcon,
   CheckCircleIcon,
   CoinStackIcon,
@@ -20,18 +17,15 @@ import {
   FolderIcon,
   InfoCircleIcon,
   InquiriesIcon,
-  LandmarkIcon,
   LockIcon,
   PaletteIcon,
   RefreshCwIcon,
-  RotateCcwIcon,
   SignOutIcon,
   SmsIcon,
 } from '../../../../components/AdminIcons';
 import {
   getSettingsData,
   getCemeteryOperationalDiagnostics,
-  standardizeAnnualRentalRate,
   exportDeceasedMasterlistCsv,
   exportPaymentLedgerCsv,
   exportOverdueAccountsCsv,
@@ -46,14 +40,11 @@ import {
   disconnectAdminGmailApi,
   updateSessionTimeout,
   logoutAllDevices,
-  updateSystemSettings,
-  resetSystemSettingsToDefaults,
   updateNotificationSettings,
   updateSmsSettings,
   testSmsConnection,
   updateEmailSettings,
   testEmailConnection,
-  updateUserMobileSettings,
   updateAppearanceSettings,
   triggerManualBackup,
   getAuditLogs,
@@ -63,8 +54,6 @@ import {
 
 type TabKey =
   | 'account'
-  | 'operations'
-  | 'office_portal'
   | 'communications'
   | 'appearance'
   | 'reports_audit';
@@ -141,13 +130,6 @@ function triggerDownload(content: string, filename: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
-function formatPhp(amount: number) {
-  return `₱${Number(amount || 0).toLocaleString('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 function resizeImageToDataUrl(file: File, maxSize = 256): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -189,7 +171,6 @@ export default function AdminSettingsPage() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [stats, setStats] = useState<SystemStats>(DEFAULT_STATS);
   const [diag, setDiag] = useState<OperationalDiagnostics>(DEFAULT_DIAG);
-  const [loadingDiag, setLoadingDiag] = useState(false);
 
   // ── 1. Account & Security State ─────────────────────────
   const [fullName, setFullName] = useState('Super Admin');
@@ -239,29 +220,10 @@ export default function AdminSettingsPage() {
   const [changeBusy, setChangeBusy] = useState(false);
   const [changeCooldown, setChangeCooldown] = useState(0);
 
-  // ── 2. Cemetery Operations & Fees State ─────────────────
-  const [standardRateInput, setStandardRateInput] = useState(500);
-  const [rateScope, setRateScope] = useState<'missing_only' | 'all_active'>('missing_only');
-  const [confirmRateModalOpen, setConfirmRateModalOpen] = useState(false);
-
-  // ── 4. Office & Public Portal State ─────────────────────
-  const [systemName, setSystemName] = useState('Eternal Rest - Cemetery Management System');
-  const [systemDescription, setSystemDescription] = useState('Web and Mobile-based Cemetery Management System for the Municipality of Jasaan');
-  const [systemLogo, setSystemLogo] = useState<string | null>(null);
-  const [sysContactNumber, setSysContactNumber] = useState('+63 88 888 0000');
-  const [officialEmail, setOfficialEmail] = useState('admin@jasaan.gov.ph');
-  const [officeAddress, setOfficeAddress] = useState('MEEDO (Municipal Economic Enterprises Development Office), Municipal Hall, Jasaan, Misamis Oriental');
-  const [userAccessEnabled, setUserAccessEnabled] = useState(true);
-  const [inquiriesEnabled, setInquiriesEnabled] = useState(true);
-  const [announcementsEnabled, setAnnouncementsEnabled] = useState(true);
-  const [graveLocatorEnabled, setGraveLocatorEnabled] = useState(true);
+  // ── 2. Maintenance Indicator State ──────────────────────
   const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [maintenanceMessage, setMaintenanceMessage] = useState(
-    'The cemetery management portal is currently undergoing scheduled maintenance. Please check back shortly.'
-  );
-  const [resetDefaultsModalOpen, setResetDefaultsModalOpen] = useState(false);
 
-  // ── 5. Communications (SMS, Email & Alerts) State ───────
+  // ── 3. Communications (SMS, Email & Alerts) State ───────
   const [smsEnabled, setSmsEnabled] = useState(true);
   const [smsProvider, setSmsProvider] = useState('Semaphore');
   const [smsSenderName, setSmsSenderName] = useState('SEMAPHORE');
@@ -303,7 +265,6 @@ export default function AdminSettingsPage() {
   // ── Confirmation Modals ─────────────────────────────────
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [logoutAllModalOpen, setLogoutAllModalOpen] = useState(false);
-  const [maintenanceModalOpen, setMaintenanceModalOpen] = useState(false);
   const [clearAuditModalOpen, setClearAuditModalOpen] = useState(false);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -315,21 +276,6 @@ export default function AdminSettingsPage() {
   }, []);
 
   const removeToast = (id: number) => setToasts((prev) => prev.filter((t) => t.id !== id));
-
-  const fetchDiagnostics = useCallback(async () => {
-    setLoadingDiag(true);
-    try {
-      const res = await getCemeteryOperationalDiagnostics();
-      if (res.success && res.diagnostics) {
-        setDiag(res.diagnostics);
-        setStandardRateInput(res.diagnostics.commonAnnualRate || 500);
-      }
-    } catch (e) {
-      console.error('Diagnostics error', e);
-    } finally {
-      setLoadingDiag(false);
-    }
-  }, []);
 
   const fetchInitialData = useCallback(async () => {
     setLoading(true);
@@ -350,7 +296,6 @@ export default function AdminSettingsPage() {
 
       if (diagRes.success && diagRes.diagnostics) {
         setDiag(diagRes.diagnostics);
-        setStandardRateInput(diagRes.diagnostics.commonAnnualRate || 500);
       }
 
       if (res.success && res.settings) {
@@ -397,19 +342,7 @@ export default function AdminSettingsPage() {
 
         if (res.stats) setStats(res.stats);
 
-        setSystemName(s.systemName || 'Eternal Rest - Cemetery Management System');
-        setSystemDescription(s.systemDescription || '');
-        setSystemLogo(s.systemLogo || null);
-        setSysContactNumber(s.contactNumber || '');
-        setOfficialEmail(s.officialEmail || '');
-        setOfficeAddress(s.officeAddress || '');
-
-        setUserAccessEnabled(s.userAccessEnabled);
-        setInquiriesEnabled(s.inquiriesEnabled);
-        setAnnouncementsEnabled(s.announcementsEnabled);
-        setGraveLocatorEnabled(s.graveLocatorEnabled);
         setMaintenanceMode(s.maintenanceMode);
-        setMaintenanceMessage(s.maintenanceMessage);
 
         setSmsEnabled(s.smsEnabled);
         setSmsProvider(s.smsProvider || 'Semaphore');
@@ -461,7 +394,7 @@ export default function AdminSettingsPage() {
 
     if (
       tabParam &&
-      ['account', 'operations', 'office_portal', 'communications', 'appearance', 'reports_audit'].includes(tabParam)
+      ['account', 'communications', 'appearance', 'reports_audit'].includes(tabParam)
     ) {
       setActiveTab(tabParam);
     }
@@ -526,9 +459,6 @@ export default function AdminSettingsPage() {
   );
 
   // ── Derived Metrics ─────────────────────────────────────
-  const totalDataIssues =
-    diag.missingContactCount + diag.missingLocationCount + diag.needsReviewCount + diag.unassignedPayorCount;
-
   const passwordChecks = useMemo(
     () => ({
       length: newPassword.length >= 12,
@@ -568,9 +498,6 @@ export default function AdminSettingsPage() {
         role,
       });
       if (res.success) {
-        if (contactNumber.trim()) {
-          setSysContactNumber(contactNumber.trim());
-        }
         window.dispatchEvent(
           new CustomEvent('eternalrest:profile-updated', {
             detail: { name: fullName, role, avatar },
@@ -609,60 +536,6 @@ export default function AdminSettingsPage() {
       showToast('Photo loaded. Click "Save Profile" to apply.', 'info');
     } catch {
       showToast('Could not process selected image.', 'error');
-    }
-  };
-
-  const handleSystemLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('Logo image size must be under 5MB.', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      const optimized = await resizeImageToDataUrl(file, 256);
-      setSystemLogo(optimized);
-      const res = await updateSystemSettings({ systemLogo: optimized }, email);
-      if (res.success) {
-        window.dispatchEvent(
-          new CustomEvent('eternalrest:branding-updated', {
-            detail: { systemLogo: optimized },
-          })
-        );
-        showToast('Municipal seal updated across Admin Sidebar & Public Navbar!', 'success');
-        fetchAuditLogs();
-      } else {
-        showToast(res.error || 'Failed to save uploaded logo.', 'error');
-      }
-    } catch {
-      showToast('Could not upload logo image.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRemoveSystemLogo = async () => {
-    setSaving(true);
-    try {
-      setSystemLogo(null);
-      const res = await updateSystemSettings({ systemLogo: null }, email);
-      if (res.success) {
-        window.dispatchEvent(
-          new CustomEvent('eternalrest:branding-updated', {
-            detail: { systemLogo: null },
-          })
-        );
-        showToast('Municipal seal removed and reset to default icon.', 'info');
-        fetchAuditLogs();
-      } else {
-        showToast(res.error || 'Failed to remove logo.', 'error');
-      }
-    } catch {
-      showToast('Error removing logo.', 'error');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -986,95 +859,6 @@ export default function AdminSettingsPage() {
     }
   };
 
-  const handleApplyRentalRate = async () => {
-    setSaving(true);
-    try {
-      const res = await standardizeAnnualRentalRate(standardRateInput, rateScope);
-      if (res.success) {
-        setConfirmRateModalOpen(false);
-        showToast(`Updated annual grave rental rate to ₱${res.rate} for ${res.updatedCount} record(s).`, 'success');
-        fetchDiagnostics();
-        fetchAuditLogs();
-      } else {
-        showToast(res.error || 'Failed to update annual rental rate.', 'error');
-      }
-    } catch {
-      showToast('Error updating rental rate.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSaveOfficeAndPortal = async (overrideMaintenance?: boolean) => {
-    const isMaint = overrideMaintenance !== undefined ? overrideMaintenance : maintenanceMode;
-    setSaving(true);
-    try {
-      const [sysRes, portalRes] = await Promise.all([
-        updateSystemSettings(
-          {
-            systemName,
-            systemDescription,
-            systemLogo,
-            contactNumber: sysContactNumber,
-            officialEmail,
-            officeAddress,
-          },
-          email
-        ),
-        updateUserMobileSettings(
-          {
-            userAccessEnabled,
-            inquiriesEnabled,
-            announcementsEnabled,
-            graveLocatorEnabled,
-            maintenanceMode: isMaint,
-            maintenanceMessage,
-          },
-          email
-        ),
-      ]);
-
-      if (sysRes.success && portalRes.success) {
-        setMaintenanceMode(isMaint);
-        setMaintenanceModalOpen(false);
-        window.dispatchEvent(
-          new CustomEvent('eternalrest:branding-updated', {
-            detail: { systemLogo },
-          })
-        );
-        showToast(
-          isMaint ? 'Maintenance Mode is now ACTIVE for public visitors.' : 'Office details and Public Portal controls saved!',
-          isMaint ? 'info' : 'success'
-        );
-        fetchAuditLogs();
-      } else {
-        showToast(sysRes.error || portalRes.error || 'Failed to save office & portal settings.', 'error');
-      }
-    } catch {
-      showToast('Error saving office & portal settings.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleConfirmResetDefaults = async () => {
-    setSaving(true);
-    try {
-      const res = await resetSystemSettingsToDefaults();
-      if (res.success) {
-        setResetDefaultsModalOpen(false);
-        showToast('Office settings restored to Municipality of Jasaan defaults.', 'success');
-        fetchInitialData();
-      } else {
-        showToast(res.error || 'Failed to restore defaults.', 'error');
-      }
-    } catch {
-      showToast('Error restoring defaults.', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleSaveCommunications = async () => {
     setSaving(true);
     try {
@@ -1245,8 +1029,6 @@ export default function AdminSettingsPage() {
 
   const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'account', label: 'Account & Security', icon: <LockIcon size={17} /> },
-    { key: 'operations', label: 'Fees & Data Check', icon: <BarChartIcon size={17} />, badge: totalDataIssues > 0 ? totalDataIssues : undefined },
-    { key: 'office_portal', label: 'Office & Public Portal', icon: <LandmarkIcon size={17} /> },
     { key: 'communications', label: 'SMS, Email & Alerts', icon: <SmsIcon size={17} /> },
     { key: 'appearance', label: 'Appearance', icon: <PaletteIcon size={17} /> },
     { key: 'reports_audit', label: 'Exports, Backup & Audit', icon: <FolderIcon size={17} />, badge: auditCount > 0 ? auditCount : undefined },
@@ -1992,321 +1774,7 @@ export default function AdminSettingsPage() {
           )}
 
           {/* =================================================================
-              2. CEMETERY FEES, BILLING & DATA INTEGRITY CHECK
-             ================================================================= */}
-          {activeTab === 'operations' && (
-            <div className={styles.card}>
-              <div className={styles.cardHeader}>
-                <div className={styles.cardHeaderInfo}>
-                  <h4>Cemetery Fees &amp; Data Quality Check</h4>
-                </div>
-                <button
-                  type="button"
-                  className={styles.btnOutline + ' ' + styles.btnSmall}
-                  onClick={fetchDiagnostics}
-                  disabled={loadingDiag}
-                >
-                  <RefreshCwIcon size={14} />
-                  <span>{loadingDiag ? 'Scanning…' : 'Re-Scan Records'}</span>
-                </button>
-              </div>
-              <div className={styles.cardBody}>
-                {/* Standard Annual Rental Fee Control */}
-                <div className={styles.sectionDividerTitle}>Standard Annual Grave Rental Fee</div>
-                <div className={styles.livePreviewCard} style={{ marginTop: 12, marginBottom: 24 }}>
-                  <div style={{ flex: 1, minWidth: 240 }}>
-                    <div className={styles.livePreviewLabel}>Standardize Annual Lease Rate (PHP)</div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '4px 0 12px 0' }}>
-                      Set the official municipal annual grave rent rate for records missing a rate ({diag.unsetRateCount} currently unset) or across all active graves.
-                    </p>
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <input
-                        type="number"
-                        min={1}
-                        step={50}
-                        className={styles.formInput}
-                        value={standardRateInput}
-                        onChange={(e) => setStandardRateInput(Number(e.target.value))}
-                        style={{ width: 140 }}
-                      />
-                      <select
-                        className={styles.formSelect}
-                        value={rateScope}
-                        onChange={(e) => setRateScope(e.target.value as 'missing_only' | 'all_active')}
-                        style={{ minWidth: 220 }}
-                      >
-                        <option value="missing_only">Apply to records missing a rate ({diag.unsetRateCount})</option>
-                        <option value="all_active">Apply to all active graves ({diag.totalActiveGraves})</option>
-                      </select>
-                      <button
-                        type="button"
-                        className={styles.btnGold + ' ' + styles.btnSmall}
-                        onClick={() => setConfirmRateModalOpen(true)}
-                        disabled={saving || standardRateInput <= 0}
-                      >
-                        Apply Rate
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Live Data Quality & Integrity Diagnostics */}
-                <div className={styles.sectionDividerTitle}>Live Data Quality Diagnostics</div>
-                <div className={styles.diagList} style={{ marginTop: 12 }}>
-                  <div className={styles.diagRow}>
-                    <div className={styles.diagInfo}>
-                      <span className={styles.diagTitle}>Payors Missing Mobile Contact Numbers</span>
-                      <span className={styles.diagDesc}>
-                        Records without a phone number cannot receive SMS renewal or overdue notices.
-                      </span>
-                    </div>
-                    <div className={styles.diagActions}>
-                      <span className={`${styles.statusPill} ${diag.missingContactCount > 0 ? styles.statusWarning : styles.statusSuccess}`}>
-                        {diag.missingContactCount === 0 ? 'All Set' : `${diag.missingContactCount} Missing`}
-                      </span>
-                      <Link href="/admin/sms" className={styles.inlineLinkBtn}>
-                        Review in SMS →
-                      </Link>
-                    </div>
-                  </div>
-
-                  <div className={styles.diagRow}>
-                    <div className={styles.diagInfo}>
-                      <span className={styles.diagTitle}>Deceased Records Missing Grave Section / Lot</span>
-                      <span className={styles.diagDesc}>
-                        Assign section and plot coordinates so families can locate graves on the public map.
-                      </span>
-                    </div>
-                    <div className={styles.diagActions}>
-                      <span className={`${styles.statusPill} ${diag.missingLocationCount > 0 ? styles.statusWarning : styles.statusSuccess}`}>
-                        {diag.missingLocationCount === 0 ? 'All Mapped' : `${diag.missingLocationCount} Unassigned`}
-                      </span>
-                      <Link href="/admin/deceased-information" className={styles.inlineLinkBtn}>
-                        Fix Records →
-                      </Link>
-                    </div>
-                  </div>
-
-                  <div className={styles.diagRow}>
-                    <div className={styles.diagInfo}>
-                      <span className={styles.diagTitle}>Unpaid &amp; Partial Lease Accounts</span>
-                      <span className={styles.diagDesc}>
-                        Accounts with outstanding cemetery rent eligible for collection follow-up or SMS reminders.
-                      </span>
-                    </div>
-                    <div className={styles.diagActions}>
-                      <span className={`${styles.statusPill} ${diag.unpaidCount + diag.partialCount > 0 ? styles.statusWarning : styles.statusSuccess}`}>
-                        {diag.unpaidCount + diag.partialCount} Accounts
-                      </span>
-                      <Link href="/admin/payment-records" className={styles.inlineLinkBtn}>
-                        Open Payments →
-                      </Link>
-                    </div>
-                  </div>
-
-                  <div className={styles.diagRow}>
-                    <div className={styles.diagInfo}>
-                      <span className={styles.diagTitle}>Records Flagged for Manual Verification</span>
-                      <span className={styles.diagDesc}>
-                        Imported or incomplete entries marked as needing administrative review.
-                      </span>
-                    </div>
-                    <div className={styles.diagActions}>
-                      <span className={`${styles.statusPill} ${diag.needsReviewCount > 0 ? styles.statusError : styles.statusSuccess}`}>
-                        {diag.needsReviewCount === 0 ? 'Verified' : `${diag.needsReviewCount} Flagged`}
-                      </span>
-                      <Link href="/admin/deceased-information" className={styles.inlineLinkBtn}>
-                        Inspect →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =================================================================
-              4. OFFICE DETAILS & PUBLIC PORTAL
-             ================================================================= */}
-          {activeTab === 'office_portal' && (
-            <div className={styles.card}>
-              <div className={styles.cardHeader}>
-                <div className={styles.cardHeaderInfo}>
-                  <h4>Office Details &amp; Public Portal</h4>
-                </div>
-                <button type="button" className={styles.btnOutline + ' ' + styles.btnSmall} onClick={() => setResetDefaultsModalOpen(true)}>
-                  <RotateCcwIcon size={14} />
-                  <span>Restore Office Defaults</span>
-                </button>
-              </div>
-              <div className={styles.cardBody}>
-                {/* Seal Uploader */}
-                <div className={styles.logoUploadRow}>
-                  <div className={styles.logoPreviewBox}>
-                    {systemLogo ? <img src={systemLogo} alt="Municipal Seal" className={styles.logoPreviewImg} /> : <BrandCrestIcon size={26} />}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.92rem' }}>Official Municipal Seal / Logo</div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                      Used on system identity headers and printed municipal notices (PNG/JPG, max 2MB).
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <label className={styles.btnOutline + ' ' + styles.btnSmall} style={{ cursor: 'pointer' }}>
-                      <span>Upload Seal</span>
-                      <input type="file" accept="image/*" onChange={handleSystemLogoUpload} style={{ display: 'none' }} />
-                    </label>
-                    {systemLogo && (
-                      <button type="button" className={styles.btnDanger + ' ' + styles.btnSmall} onClick={handleRemoveSystemLogo} disabled={saving}>
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Official Office Details */}
-                <div className={styles.formGrid}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Cemetery / System Name</label>
-                    <input type="text" className={styles.formInput} value={systemName} onChange={(e) => setSystemName(e.target.value)} />
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Official Office Email</label>
-                    <input type="email" className={styles.formInput} value={officialEmail} onChange={(e) => setOfficialEmail(e.target.value)} />
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Office Contact Number</label>
-                    <input type="text" className={styles.formInput} value={sysContactNumber} onChange={(e) => setSysContactNumber(e.target.value)} />
-                  </div>
-                  <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Municipal Office Address</label>
-                    <input type="text" className={styles.formInput} value={officeAddress} onChange={(e) => setOfficeAddress(e.target.value)} />
-                  </div>
-                  <div className={styles.formGroup + ' ' + styles.formGridFull}>
-                    <label className={styles.formLabel}>Public Description</label>
-                    <textarea className={styles.formTextarea} value={systemDescription} onChange={(e) => setSystemDescription(e.target.value)} />
-                  </div>
-                </div>
-
-                {/* Maintenance Mode */}
-                <div className={styles.subSectionCard}>
-                  <div
-                    style={{
-                      background: maintenanceMode ? 'var(--status-err-bg)' : 'var(--bg-subtle)',
-                      border: maintenanceMode ? '1px solid var(--status-err-border)' : '1px solid var(--border-color)',
-                      borderRadius: 12,
-                      padding: 18,
-                      marginBottom: 20,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-                      <div>
-                        <h5 style={{ color: maintenanceMode ? 'var(--status-err-text)' : 'var(--text-primary)', fontSize: '0.98rem', marginBottom: 3, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                          {maintenanceMode ? (
-                            <>
-                              <AlertTriangleIcon size={16} />
-                              <span>Maintenance Banner is ACTIVE</span>
-                            </>
-                          ) : (
-                            'Public Maintenance Banner'
-                          )}
-                        </h5>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>
-                          Display an advisory banner across the Public Portal during cemetery office maintenance or updates.
-                        </p>
-                      </div>
-                      <label className={styles.switch}>
-                        <input
-                          type="checkbox"
-                          checked={maintenanceMode}
-                          onChange={(e) => {
-                            if (e.target.checked) setMaintenanceModalOpen(true);
-                            else handleSaveOfficeAndPortal(false);
-                          }}
-                        />
-                        <span className={styles.slider}></span>
-                      </label>
-                    </div>
-
-                    <div style={{ marginTop: 14 }}>
-                      <label className={styles.formLabel}>Public Advisory Message</label>
-                      <textarea
-                        className={styles.formTextarea}
-                        value={maintenanceMessage}
-                        onChange={(e) => setMaintenanceMessage(e.target.value)}
-                      />
-                    </div>
-                    <div className={styles.maintenancePreviewBox}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', marginTop: 2, flexShrink: 0 }}>
-                        <AlertTriangleIcon size={15} />
-                      </span>
-                      <div>
-                        <strong>Live Public Banner Preview:</strong> {maintenanceMessage || 'System maintenance in progress.'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Real Public Feature Switches */}
-                  <h5 style={{ fontSize: '0.95rem', color: 'var(--text-primary)', marginBottom: 8 }}>Public Portal Modules</h5>
-                  <div className={styles.toggleRow}>
-                    <div className={styles.toggleInfo}>
-                      <h5>Public Portal Access</h5>
-                      <p>Allow families and citizens to access the online cemetery portal.</p>
-                    </div>
-                    <label className={styles.switch}>
-                      <input type="checkbox" checked={userAccessEnabled} onChange={(e) => setUserAccessEnabled(e.target.checked)} />
-                      <span className={styles.slider}></span>
-                    </label>
-                  </div>
-
-                  <div className={styles.toggleRow}>
-                    <div className={styles.toggleInfo}>
-                      <h5>Online Burial &amp; Service Inquiries</h5>
-                      <p>Allow citizens to submit online burial, lot reservation, and death certificate inquiries.</p>
-                    </div>
-                    <label className={styles.switch}>
-                      <input type="checkbox" checked={inquiriesEnabled} onChange={(e) => setInquiriesEnabled(e.target.checked)} />
-                      <span className={styles.slider}></span>
-                    </label>
-                  </div>
-
-                  <div className={styles.toggleRow}>
-                    <div className={styles.toggleInfo}>
-                      <h5>Public Announcements</h5>
-                      <p>Display visiting hours, All Saints&apos; Day advisories, and municipal notices publicly.</p>
-                    </div>
-                    <label className={styles.switch}>
-                      <input type="checkbox" checked={announcementsEnabled} onChange={(e) => setAnnouncementsEnabled(e.target.checked)} />
-                      <span className={styles.slider}></span>
-                    </label>
-                  </div>
-
-                  <div className={styles.toggleRow}>
-                    <div className={styles.toggleInfo}>
-                      <h5>Interactive Grave Locator Map</h5>
-                      <p>Allow visitors to search deceased loved ones and view grave locations on the map.</p>
-                    </div>
-                    <label className={styles.switch}>
-                      <input type="checkbox" checked={graveLocatorEnabled} onChange={(e) => setGraveLocatorEnabled(e.target.checked)} />
-                      <span className={styles.slider}></span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-              <div className={styles.cardFooter}>
-                <button type="button" className={styles.btnOutline} onClick={fetchInitialData} disabled={saving}>
-                  Cancel
-                </button>
-                <button type="button" className={styles.btnGold} onClick={() => handleSaveOfficeAndPortal()} disabled={saving}>
-                  {saving && <span className={styles.spinner}></span>}
-                  Save Office &amp; Portal Settings
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* =================================================================
-              5. SMS, EMAIL & ALERTS
+              2. SMS, EMAIL & ALERTS
              ================================================================= */}
           {activeTab === 'communications' && (
             <div className={styles.card}>
@@ -2851,69 +2319,6 @@ export default function AdminSettingsPage() {
           MODALS
          ===================================================================== */}
 
-      {/* Confirm Standardize Annual Rental Rate Modal */}
-      {confirmRateModalOpen && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h4>Confirm Annual Rental Rate Update</h4>
-              <button type="button" className={styles.modalCloseBtn} onClick={() => setConfirmRateModalOpen(false)}>
-                ✕
-              </button>
-            </div>
-            <div className={styles.modalBody}>
-              <p>
-                Update the annual grave rental rate to <strong>{formatPhp(standardRateInput)} / year</strong> for{' '}
-                <strong>
-                  {rateScope === 'missing_only'
-                    ? `${diag.unsetRateCount} record(s) missing a rate`
-                    : `all ${diag.totalActiveGraves} active grave record(s)`}
-                </strong>
-                ?
-              </p>
-              <p style={{ marginTop: 10, color: 'var(--text-secondary)' }}>
-                Existing payment receipts and historical payments will not be altered.
-              </p>
-            </div>
-            <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnOutline} onClick={() => setConfirmRateModalOpen(false)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" className={styles.btnGold} onClick={handleApplyRentalRate} disabled={saving}>
-                {saving && <span className={styles.spinner}></span>}
-                Confirm Update
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reset Office Defaults Modal */}
-      {resetDefaultsModalOpen && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h4>Restore Municipal Office Defaults?</h4>
-              <button type="button" className={styles.modalCloseBtn} onClick={() => setResetDefaultsModalOpen(false)}>
-                ✕
-              </button>
-            </div>
-            <div className={styles.modalBody}>
-              <p>Restore the cemetery name, office email, phone number, and municipal address back to Jasaan MEEDO defaults?</p>
-            </div>
-            <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnOutline} onClick={() => setResetDefaultsModalOpen(false)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" className={styles.btnGold} onClick={handleConfirmResetDefaults} disabled={saving}>
-                {saving && <span className={styles.spinner}></span>}
-                Restore Defaults
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Test SMS Modal */}
       {testSmsModalOpen && (
         <div className={styles.modalBackdrop}>
@@ -3022,32 +2427,6 @@ export default function AdminSettingsPage() {
               <button type="button" className={styles.btnDanger} onClick={handleConfirmLogoutAll} disabled={saving}>
                 {saving && <span className={styles.spinner}></span>}
                 Sign Out All Devices
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Maintenance Mode Modal */}
-      {maintenanceModalOpen && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h4 style={{ color: 'var(--status-err-text)' }}>Activate Maintenance Banner?</h4>
-              <button type="button" className={styles.modalCloseBtn} onClick={() => setMaintenanceModalOpen(false)}>
-                ✕
-              </button>
-            </div>
-            <div className={styles.modalBody}>
-              <p>This will immediately display the maintenance advisory across the Public Portal. Administrators retain full portal access.</p>
-            </div>
-            <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnOutline} onClick={() => setMaintenanceModalOpen(false)} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" className={styles.btnDanger} onClick={() => handleSaveOfficeAndPortal(true)} disabled={saving}>
-                {saving && <span className={styles.spinner}></span>}
-                Activate Maintenance
               </button>
             </div>
           </div>
