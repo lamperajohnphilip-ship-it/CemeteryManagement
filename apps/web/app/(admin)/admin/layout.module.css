@@ -225,65 +225,9 @@
 
 .sbFooter {
   border-top: 1px solid rgba(212, 174, 114, 0.34);
-  padding: 0 0 16px;
+  padding: 14px 0 16px;
   display: flex;
   flex-direction: column;
-}
-
-.sbAppearance {
-  padding-bottom: 12px;
-}
-
-.sbFooterLabel {
-  font-size: 0.6rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #D4AE72;
-  margin: 16px 20px 8px;
-}
-
-.sbThemeRow {
-  display: flex;
-  gap: 8px;
-  margin: 0 16px;
-}
-
-.sbThemeBtn {
-  flex: 1;
-  min-height: 36px;
-  border-radius: 6px;
-  border: 1px solid rgba(230, 239, 234, 0.2);
-  background: transparent;
-  color: #E6EFEA;
-  font-family: 'Jost', sans-serif;
-  font-size: 0.64rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
-}
-
-.sbThemeBtn:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.sbThemeBtnActive {
-  background: #FFFFFF;
-  border-color: #FFFFFF;
-  color: #14532D;
-}
-
-.sbThemeBtnActive:hover {
-  background: #FFFFFF;
-}
-
-.sidebarCollapsed .sbAppearance {
-  display: none;
 }
 
 .sbBottom {
