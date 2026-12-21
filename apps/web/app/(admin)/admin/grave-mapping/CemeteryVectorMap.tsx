@@ -1942,8 +1942,8 @@ function CemeteryVectorMapComponent({
                 preserveAspectRatio="none"
               >
                 <g className={styles.sectionMarkings}>
-                  <path d="M30 112 V730 M884 112 V730" />
-                  <path d="M46 96 H868 M46 748 H868" />
+                  <path d={`M30 112 V${mapHeight - 114} M${mapWidth - 30} 112 V${mapHeight - 114}`} />
+                  <path d={`M46 96 H${mapWidth - 46} M46 ${mapHeight - 96} H${mapWidth - 46}`} />
                 </g>
               </svg>
             </div>

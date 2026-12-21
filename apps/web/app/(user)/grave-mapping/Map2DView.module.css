@@ -4,7 +4,7 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-page);
+  background: #41583e;
 }
 
 .viewport {
@@ -14,7 +14,7 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg-page);
+  background: #41583e;
   cursor: grab;
   overscroll-behavior: contain;
   touch-action: none;

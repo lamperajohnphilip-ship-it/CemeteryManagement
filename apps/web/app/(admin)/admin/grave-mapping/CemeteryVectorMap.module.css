@@ -9,7 +9,7 @@
   height: clamp(620px, calc(100dvh - 300px), 1000px);
   place-items: center;
   overflow: hidden;
-  background: var(--bg-page);
+  background: #41583e;
   cursor: grab;
   overscroll-behavior: contain;
   touch-action: none;
@@ -20,7 +20,7 @@
   display: grid;
   min-height: 100vh;
   place-items: center;
-  background: #455843;
+  background: #41583e;
 }
 
 .viewport:fullscreen .map {
@@ -38,7 +38,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--bg-page);
+  background-color: #41583e;
   touch-action: none;
 }
 
