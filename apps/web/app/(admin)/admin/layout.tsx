@@ -286,9 +286,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => clearTimeout(timer);
   }, [pendingPath]);
 
-  // Pre-warm all admin sidebar route bundles during idle time right after auth completes
+  // Pre-warm all admin sidebar route bundles during idle time right after auth completes (production only — avoids compiling all dev routes at once on localhost)
   useEffect(() => {
-    if (!authChecked) return;
+    if (!authChecked || process.env.NODE_ENV !== 'production') return;
     const pathsToWarm = menuItems.map((m) => m.path).filter((p) => p !== pathname);
     let cancelled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];

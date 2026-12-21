@@ -7,6 +7,14 @@ import { THEME_BOOT_SCRIPT } from '../lib/theme-config';
 export const metadata: Metadata = {
   title: 'Eternal Rest — Jasaan Cemetery',
   description: 'Municipality of Jasaan Cemetery Portal. Preserving memory. Honoring lives. Guiding families.',
+  icons: {
+    icon: [
+      { url: '/jasaan-logo.png', type: 'image/png' },
+      { url: '/favicon.ico', sizes: 'any' },
+    ],
+    shortcut: '/jasaan-logo.png',
+    apple: '/jasaan-logo.png',
+  },
 };
 
 export const viewport: Viewport = {
