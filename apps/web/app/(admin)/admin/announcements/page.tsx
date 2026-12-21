@@ -30,7 +30,7 @@ interface Announcement {
 }
 
 export default function AnnouncementsPage() {
-  const cachedAnnouncements = getAdminClientCache<Announcement[]>('announcements:list', 45_000);
+  const cachedAnnouncements = getAdminClientCache<Announcement[]>('announcements:list', 120_000);
   const [announcements, setAnnouncements] = useState<Announcement[]>(cachedAnnouncements?.data ?? []);
 
   // States for filter
@@ -54,7 +54,7 @@ export default function AnnouncementsPage() {
   const [saving, setSaving] = useState(false);
 
   const fetchAnnouncements = async (force = false) => {
-    const cached = !force ? getAdminClientCache<Announcement[]>('announcements:list', 45_000) : null;
+    const cached = !force ? getAdminClientCache<Announcement[]>('announcements:list', 120_000) : null;
     if (cached) {
       setAnnouncements(cached.data);
       if (!cached.isStale) return;

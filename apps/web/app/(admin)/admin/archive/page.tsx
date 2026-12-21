@@ -65,11 +65,12 @@ function fmtDate(d: string | null) {
 }
 
 export default function ArchivePage() {
-  const cachedArchive = getAdminClientCache<ArchivedRecord[]>('archive:list', 45_000);
+  const cachedArchive = getAdminClientCache<ArchivedRecord[]>('archive:list', 120_000);
+  const cachedArchivePayments = getAdminClientCache<ArchivedPaymentItem[]>('archive:payments', 120_000);
   const [activeTab, setActiveTab] = useState<ArchiveTab>('deceased');
   const [records, setRecords] = useState<ArchivedRecord[]>(cachedArchive?.data ?? []);
-  const [paymentRecords, setPaymentRecords] = useState<ArchivedPaymentItem[]>([]);
-  const [loading, setLoading] = useState(!cachedArchive);
+  const [paymentRecords, setPaymentRecords] = useState<ArchivedPaymentItem[]>(cachedArchivePayments?.data ?? []);
+  const [loading, setLoading] = useState(!cachedArchive && !cachedArchivePayments);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 180);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -117,15 +118,24 @@ export default function ArchivePage() {
   }, [debouncedSearch, paymentRecords]);
 
   const loadArchived = async (force = false) => {
-    const cached = !force ? getAdminClientCache<ArchivedRecord[]>('archive:list', 45_000) : null;
+    const cached = !force ? getAdminClientCache<ArchivedRecord[]>('archive:list', 120_000) : null;
+    const cachedPay = !force ? getAdminClientCache<ArchivedPaymentItem[]>('archive:payments', 120_000) : null;
     if (cached) {
       setRecords(cached.data);
       setLoading(false);
-    } else if (records.length === 0) {
+    }
+    if (cachedPay) {
+      setPaymentRecords(cachedPay.data);
+      setLoading(false);
+    }
+    if (cached && cachedPay && !cached.isStale && !cachedPay.isStale) {
+      return;
+    }
+    if (!cached && !cachedPay && records.length === 0) {
       setLoading(true);
     }
     if (force) {
-      invalidateAdminClientCache('archive:list', 'deceased:list', 'overview:*', 'payments:*', 'sms:*');
+      invalidateAdminClientCache('archive:list', 'archive:payments', 'deceased:list', 'overview:*', 'payments:*', 'sms:*');
     }
     try {
       const [decRes, payHttpRes] = await Promise.all([
@@ -175,6 +185,7 @@ export default function ArchivePage() {
           };
         });
         setPaymentRecords(mappedPay);
+        setAdminClientCache('archive:payments', mappedPay);
       }
     } catch (e) {
       console.error(e);

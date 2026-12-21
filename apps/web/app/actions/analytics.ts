@@ -228,17 +228,99 @@ export async function getCemeteryOverviewAnalytics(params?: {
       invalidateServerCache('overview');
     }
 
-    // Cache the heavy PostgreSQL base snapshot so year/section filter switches & repeat visits are instant
+    // Cache the heavy 5.4MB grave-map occupancy summary separately for 5 minutes (invalidated only when grave-map is edited)
+    const mapOccupancy = await getOrSetServerCache<CemeteryOccupancyAnalytics | null>(
+      'overview:map-occupancy',
+      300_000,
+      ['grave-map'],
+      async () => {
+        const mapState = await prisma.cemeteryMapState.findUnique({
+          where: { cemetery: CEMETERY_MAP_KEY },
+          select: { draftData: true, updatedAt: true },
+        });
+        const normalizedMaps = mapState ? normalizeLegacyCemeteryLandmarks(mapState.draftData) : null;
+        if (!normalizedMaps || !isCemeteryMaps(normalizedMaps) || normalizedMaps.length === 0) {
+          return null;
+        }
+        let totalPlots = 0;
+        let occupied = 0;
+        let available = 0;
+        let reserved = 0;
+        let maintenance = 0;
+        const seenPlotKeys = new Set<string>();
+        const breakdown: MapOccupancyBreakdown[] = [];
+
+        for (const map of normalizedMaps) {
+          let mapTotal = 0;
+          let mapOcc = 0;
+          let mapAvail = 0;
+          let mapRes = 0;
+          let mapMaint = 0;
+
+          for (const plot of map.plots || []) {
+            const uniqueKey = `${map.id}::${plot.id}`;
+            if (seenPlotKeys.has(uniqueKey)) continue;
+            seenPlotKeys.add(uniqueKey);
+
+            mapTotal++;
+            totalPlots++;
+
+            const hasPeople = (plot.people?.length ?? 0) > 0;
+            if (hasPeople || plot.status === 'occupied') {
+              mapOcc++;
+              occupied++;
+            } else if (plot.status === 'reserved') {
+              mapRes++;
+              reserved++;
+            } else if (plot.status === 'maintenance') {
+              mapMaint++;
+              maintenance++;
+            } else {
+              mapAvail++;
+              available++;
+            }
+          }
+
+          if (mapTotal > 0) {
+            breakdown.push({
+              id: map.id,
+              name: map.name || 'Unnamed Cemetery Map',
+              total: mapTotal,
+              occupied: mapOcc,
+              available: mapAvail,
+              reserved: mapRes,
+              maintenance: mapMaint,
+              occupancyPct: round1((mapOcc / mapTotal) * 100),
+            });
+          }
+        }
+
+        if (totalPlots <= 0) return null;
+        return {
+          source: 'map',
+          hasTotalCapacity: true,
+          totalCapacity: totalPlots,
+          occupiedLots: occupied,
+          availableLots: available,
+          reservedLots: reserved,
+          maintenanceLots: maintenance,
+          occupancyPct: round1((occupied / totalPlots) * 100),
+          mapUpdatedAt: mapState?.updatedAt ? mapState.updatedAt.toISOString() : null,
+          breakdown: breakdown.sort((a, b) => b.total - a.total),
+        };
+      }
+    );
+
+    // Cache the PostgreSQL base snapshot so year/section filter switches & repeat visits are instant
     const baseSnapshot = await getOrSetServerCache(
       `overview:base:${includeArchived ? 'with-arch' : 'active'}`,
-      30_000,
+      60_000,
       ['overview', 'deceased', 'payments', 'payors', 'inquiries', 'grave-map'],
       async () => {
         const [
           activeDeceased,
           archivedDeceasedForAnalytics,
           countsRow,
-          mapState,
           recentAuditLogs,
           recentInquiries,
         ] = await Promise.all([
@@ -330,10 +412,6 @@ export async function getCemeteryOverviewAnalytics(params?: {
               ) AS "recordedPaymentsCount",
               (SELECT COUNT(*) FROM "inquiries" WHERE "STATUS" IN ('Pending', 'PENDING', 'pending')) AS "pendingInquiriesCount"
           `,
-          prisma.cemeteryMapState.findUnique({
-            where: { cemetery: CEMETERY_MAP_KEY },
-            select: { draftData: true, updatedAt: true },
-          }),
           prisma.adminAuditLog
             .findMany({
               take: 6,
@@ -451,8 +529,8 @@ export async function getCemeteryOverviewAnalytics(params?: {
         totalOutstandingBalance = Math.round(totalOutstandingBalance * 100) / 100;
         const overdueRecordsCount = partialRecordsCount + unpaidRecordsCount;
 
-        // 3. Cemetery Occupancy Analytics (prefer live CemeteryMapState plots; fallback to unique active grave records)
-        let occupancy: CemeteryOccupancyAnalytics = {
+        // 3. Cemetery Occupancy Analytics (prefer cached CemeteryMapState summary; fallback to unique active grave records)
+        let occupancy: CemeteryOccupancyAnalytics = mapOccupancy ?? {
           source: 'records',
           hasTotalCapacity: false,
           totalCapacity: 0,
@@ -461,80 +539,9 @@ export async function getCemeteryOverviewAnalytics(params?: {
           reservedLots: 0,
           maintenanceLots: 0,
           occupancyPct: 0,
-          mapUpdatedAt: mapState?.updatedAt ? mapState.updatedAt.toISOString() : null,
+          mapUpdatedAt: null,
           breakdown: [],
         };
-
-        const normalizedMaps = mapState ? normalizeLegacyCemeteryLandmarks(mapState.draftData) : null;
-        if (normalizedMaps && isCemeteryMaps(normalizedMaps) && normalizedMaps.length > 0) {
-          let totalPlots = 0;
-          let occupied = 0;
-          let available = 0;
-          let reserved = 0;
-          let maintenance = 0;
-          const seenPlotKeys = new Set<string>();
-          const breakdown: MapOccupancyBreakdown[] = [];
-
-          for (const map of normalizedMaps) {
-            let mapTotal = 0;
-            let mapOcc = 0;
-            let mapAvail = 0;
-            let mapRes = 0;
-            let mapMaint = 0;
-
-            for (const plot of map.plots || []) {
-              const uniqueKey = `${map.id}::${plot.id}`;
-              if (seenPlotKeys.has(uniqueKey)) continue;
-              seenPlotKeys.add(uniqueKey);
-
-              mapTotal++;
-              totalPlots++;
-
-              const hasPeople = (plot.people?.length ?? 0) > 0;
-              if (hasPeople || plot.status === 'occupied') {
-                mapOcc++;
-                occupied++;
-              } else if (plot.status === 'reserved') {
-                mapRes++;
-                reserved++;
-              } else if (plot.status === 'maintenance') {
-                mapMaint++;
-                maintenance++;
-              } else {
-                mapAvail++;
-                available++;
-              }
-            }
-
-            if (mapTotal > 0) {
-              breakdown.push({
-                id: map.id,
-                name: map.name || 'Unnamed Cemetery Map',
-                total: mapTotal,
-                occupied: mapOcc,
-                available: mapAvail,
-                reserved: mapRes,
-                maintenance: mapMaint,
-                occupancyPct: round1((mapOcc / mapTotal) * 100),
-              });
-            }
-          }
-
-          if (totalPlots > 0) {
-            occupancy = {
-              source: 'map',
-              hasTotalCapacity: true,
-              totalCapacity: totalPlots,
-              occupiedLots: occupied,
-              availableLots: available,
-              reservedLots: reserved,
-              maintenanceLots: maintenance,
-              occupancyPct: round1((occupied / totalPlots) * 100),
-              mapUpdatedAt: mapState?.updatedAt ? mapState.updatedAt.toISOString() : null,
-              breakdown: breakdown.sort((a, b) => b.total - a.total),
-            };
-          }
-        }
 
         // Fallback if no map plots exist yet: derive deduplicated lot occupancy from active deceased records
         if (!occupancy.hasTotalCapacity) {

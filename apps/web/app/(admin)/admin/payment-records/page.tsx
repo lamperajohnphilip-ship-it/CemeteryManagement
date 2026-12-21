@@ -10,7 +10,11 @@ import {
   type StandalonePaymentItem,
   type PaymentImportRowInput,
 } from '../../../actions/payments';
-import { invalidateAdminClientCache } from '../../../../lib/admin-client-cache';
+import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
 import {
   buildDeceasedRentalTimeline,
   calculateProgressiveAnnualFee,
@@ -190,11 +194,27 @@ function parseNumericCell(raw: unknown): number | undefined {
   return Number.isFinite(num) ? num : undefined;
 }
 
+type CachedStandalonePayments = {
+  records: StandalonePaymentItem[];
+  currentCalendarYear: number;
+  todayIso: string;
+};
+
 export default function PaymentRecordsPage() {
-  const [records, setRecords] = useState<StandalonePaymentItem[]>([]);
-  const [currentCalendarYear, setCurrentCalendarYear] = useState<number>(new Date().getFullYear());
-  const [todayIso, setTodayIso] = useState<string>(new Date().toISOString().split('T')[0] || '');
-  const [loading, setLoading] = useState(true);
+  const initialCachedPayments = getAdminClientCache<CachedStandalonePayments>(
+    'payments:standalone',
+    120_000
+  );
+  const [records, setRecords] = useState<StandalonePaymentItem[]>(
+    initialCachedPayments?.data.records ?? []
+  );
+  const [currentCalendarYear, setCurrentCalendarYear] = useState<number>(
+    initialCachedPayments?.data.currentCalendarYear ?? new Date().getFullYear()
+  );
+  const [todayIso, setTodayIso] = useState<string>(
+    initialCachedPayments?.data.todayIso ?? (new Date().toISOString().split('T')[0] || '')
+  );
+  const [loading, setLoading] = useState(!initialCachedPayments);
   const [refreshing, setRefreshing] = useState(false);
 
   // Filters & Pagination
@@ -282,14 +302,38 @@ export default function PaymentRecordsPage() {
 
   const loadRecords = useCallback(
     async (bypassCache = false) => {
-      if (bypassCache) setRefreshing(true);
-      else setLoading(true);
+      if (bypassCache) {
+        invalidateAdminClientCache('payments:standalone');
+        setRefreshing(true);
+      } else {
+        const cached = getAdminClientCache<CachedStandalonePayments>(
+          'payments:standalone',
+          120_000
+        );
+        if (cached) {
+          setRecords(cached.data.records);
+          setCurrentCalendarYear(cached.data.currentCalendarYear);
+          setTodayIso(cached.data.todayIso);
+          setLoading(false);
+          if (!cached.isStale) return;
+        } else {
+          setLoading(true);
+        }
+      }
       try {
         const res = await getStandalonePaymentRecords({ bypassCache });
         if (res.success && 'records' in res) {
-          setRecords(res.records || []);
-          if (res.currentCalendarYear) setCurrentCalendarYear(res.currentCalendarYear);
-          if (res.todayIso) setTodayIso(res.todayIso);
+          const nextRecords = res.records || [];
+          const nextYear = res.currentCalendarYear || new Date().getFullYear();
+          const nextToday = res.todayIso || new Date().toISOString().split('T')[0] || '';
+          setRecords(nextRecords);
+          setCurrentCalendarYear(nextYear);
+          setTodayIso(nextToday);
+          setAdminClientCache<CachedStandalonePayments>('payments:standalone', {
+            records: nextRecords,
+            currentCalendarYear: nextYear,
+            todayIso: nextToday,
+          });
         } else {
           showToast(('error' in res && res.error) || 'Failed to load payment records.', true);
         }

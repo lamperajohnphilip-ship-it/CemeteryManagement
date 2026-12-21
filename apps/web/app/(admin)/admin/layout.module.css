@@ -459,6 +459,37 @@
   flex: 1;
   padding: 24px 26px 32px;
   background: var(--bg-page);
+  animation: adminContentFade 140ms ease-out;
+}
+
+@keyframes adminContentFade {
+  from {
+    opacity: 0.92;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.navProgressBar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 300;
+  background: linear-gradient(90deg, #14532D 0%, #C59B5F 50%, #347B58 100%);
+  background-size: 200% 100%;
+  animation: adminNavProgress 1.1s linear infinite;
+}
+
+@keyframes adminNavProgress {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 @media (max-width: 768px) {

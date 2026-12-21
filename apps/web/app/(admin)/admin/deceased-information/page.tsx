@@ -245,7 +245,7 @@ function mapRawDeceasedRecord(r: any): DeceasedInventoryItem {
 }
 
 export default function DeceasedInformationPage() {
-  const cachedDeceased = getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 45_000);
+  const cachedDeceased = getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 120_000);
   const [inventory, setInventory] = useState<DeceasedInventoryItem[]>(cachedDeceased?.data ?? []);
   const [loading, setLoading] = useState(!cachedDeceased);
 
@@ -411,7 +411,7 @@ export default function DeceasedInformationPage() {
   };
 
   const loadInventory = async (force = false) => {
-    const cached = !force ? getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 45_000) : null;
+    const cached = !force ? getAdminClientCache<DeceasedInventoryItem[]>('deceased:list', 120_000) : null;
     if (cached) {
       setInventory(cached.data);
       setLoading(false);

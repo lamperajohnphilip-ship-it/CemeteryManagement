@@ -153,7 +153,7 @@ function isImageDoc(url?: string, mime?: string): boolean {
 }
 
 export default function InquiriesPage() {
-  const cachedInquiries = getAdminClientCache<Inquiry[]>('inquiries:list', 45_000);
+  const cachedInquiries = getAdminClientCache<Inquiry[]>('inquiries:list', 120_000);
   const [inquiries, setInquiries] = useState<Inquiry[]>(cachedInquiries?.data ?? []);
   const [deceasedOptions, setDeceasedOptions] = useState<Array<{ id: string; name: string; plot: string }>>([]);
   const [isLoading, setIsLoading] = useState(!cachedInquiries);
@@ -290,7 +290,7 @@ export default function InquiriesPage() {
   };
 
   const loadInquiries = async (force = false) => {
-    const cached = !force ? getAdminClientCache<Inquiry[]>('inquiries:list', 45_000) : null;
+    const cached = !force ? getAdminClientCache<Inquiry[]>('inquiries:list', 120_000) : null;
     if (cached) {
       setInquiries(cached.data);
       setIsLoading(false);

@@ -24,6 +24,11 @@ import {
   SmsIcon,
 } from '../../../../components/AdminIcons';
 import {
+  getAdminClientCache,
+  setAdminClientCache,
+  invalidateAdminClientCache,
+} from '../../../../lib/admin-client-cache';
+import {
   getSettingsData,
   getCemeteryOperationalDiagnostics,
   exportDeceasedMasterlistCsv,
@@ -166,7 +171,9 @@ function resizeImageToDataUrl(file: File, maxSize = 256): Promise<string> {
 export default function AdminSettingsPage() {
   const { mode: activeThemeMode } = useTheme();
   const [activeTab, setActiveTab] = useState<TabKey>('account');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !getAdminClientCache<{ res: any; diagRes: any }>('settings:page-data', 120_000)
+  );
   const [saving, setSaving] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [stats, setStats] = useState<SystemStats>(DEFAULT_STATS);
@@ -277,98 +284,119 @@ export default function AdminSettingsPage() {
 
   const removeToast = (id: number) => setToasts((prev) => prev.filter((t) => t.id !== id));
 
-  const fetchInitialData = useCallback(async () => {
-    setLoading(true);
-    try {
-      let currentAdminEmail = '';
-      try {
-        const stored = localStorage.getItem('adminProfile');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          currentAdminEmail = parsed.emailAddress || parsed.email || '';
-        }
-      } catch { }
+  const applyLoadedPayload = useCallback((res: any, diagRes: any, fallbackEmail: string) => {
+    if (diagRes?.success && diagRes.diagnostics) {
+      setDiag(diagRes.diagnostics);
+    }
 
+    if (res?.success && res.settings) {
+      const s = res.settings;
+      const a = res.admin;
+
+      if (a) {
+        setFullName(a.name || 'Super Admin');
+        setUsername(a.username || 'superadmin');
+        setEmail(a.email || fallbackEmail);
+        setGmailDraft(a.email || fallbackEmail);
+        setContactNumber(a.contactNumber || '+63 88 888 0000');
+        setRole(a.role || 'Super Administrator');
+        setDepartment(a.department || 'MEEDO - Municipal Economic Enterprises Development Office');
+        setAvatar(a.avatar || null);
+        setSessionTimeout(a.sessionTimeout || s.sessionTimeout || 60);
+        setAdminCreatedAt(
+          a.createdAt
+            ? new Date(a.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+            : null
+        );
+      }
+
+      if (res.adminEmailVerification) {
+        setAdminEmailVerified(Boolean(res.adminEmailVerification.verified));
+        setAdminEmailVerifiedAt(res.adminEmailVerification.verifiedAt || null);
+        if (res.adminEmailVerification.oldEmailChangeAuthorized) {
+          setChangePhase('verify_new');
+        }
+        if (res.adminEmailVerification.pendingEmail && !res.adminEmailVerification.verified) {
+          setGmailDraft(res.adminEmailVerification.pendingEmail);
+          setGmailOtpSent(true);
+          setGmailOtpTarget(res.adminEmailVerification.pendingEmail);
+          if (res.adminEmailVerification.pendingCooldownSeconds > 0) {
+            setGmailCooldown(res.adminEmailVerification.pendingCooldownSeconds);
+          }
+        }
+      }
+      if (res.gmailApi) {
+        setGmailApiConnected(Boolean(res.gmailApi.connected));
+        setGmailApiClientConfigured(Boolean(res.gmailApi.clientConfigured));
+        setGmailApiSenderEmail(res.gmailApi.senderEmail || null);
+      }
+
+      if (res.stats) setStats(res.stats);
+
+      setMaintenanceMode(s.maintenanceMode);
+
+      setSmsEnabled(s.smsEnabled);
+      setSmsProvider(s.smsProvider || 'Semaphore');
+      setSmsSenderName(s.smsSenderName || 'SEMAPHORE');
+      setSmsConfigured(res.gateways?.smsConfigured ?? false);
+
+      setEmailEnabled(s.emailEnabled);
+      setEmailSenderName(s.emailSenderName || 'Municipality of Jasaan Cemetery Management System');
+      setEmailSenderAddress(s.emailSenderAddress || 'admin@jasaan.gov.ph');
+      setEmailConfigured(res.gateways?.emailConfigured ?? false);
+
+      setNotifNewInquiry(s.notifNewInquiry);
+      setNotifInquiryAccepted(s.notifInquiryAccepted);
+      setNotifInquiryRejected(s.notifInquiryRejected);
+      setNotifPayment(s.notifPayment);
+      setNotifOverduePayment(s.notifOverduePayment);
+      setNotifAnnouncement(s.notifAnnouncement);
+
+      setLastBackupAt(
+        s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString('en-US', { timeZone: 'Asia/Manila' }) : null
+      );
+      setLastBackupFile(s.lastBackupFile || null);
+
+      setAuditLogs(res.auditLogs || []);
+      setAuditCount(res.auditCount || 0);
+      setAuditTotalPages(Math.ceil((res.auditCount || 0) / 15) || 1);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const fetchInitialData = useCallback(async (force = false) => {
+    let currentAdminEmail = '';
+    try {
+      const stored = localStorage.getItem('adminProfile');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        currentAdminEmail = parsed.emailAddress || parsed.email || '';
+      }
+    } catch { }
+
+    if (force) {
+      invalidateAdminClientCache('settings:page-data');
+    } else {
+      const cached = getAdminClientCache<{ res: any; diagRes: any }>('settings:page-data', 120_000);
+      if (cached) {
+        applyLoadedPayload(cached.data.res, cached.data.diagRes, currentAdminEmail);
+        setLoading(false);
+        if (!cached.isStale) return;
+      } else {
+        setLoading(true);
+      }
+    }
+
+    try {
       const [res, diagRes] = await Promise.all([
         getSettingsData(currentAdminEmail || undefined),
         getCemeteryOperationalDiagnostics(),
       ]);
 
-      if (diagRes.success && diagRes.diagnostics) {
-        setDiag(diagRes.diagnostics);
-      }
-
-      if (res.success && res.settings) {
-        const s = res.settings;
-        const a = res.admin;
-
-        if (a) {
-          setFullName(a.name || 'Super Admin');
-          setUsername(a.username || 'superadmin');
-          setEmail(a.email || currentAdminEmail);
-          setGmailDraft(a.email || currentAdminEmail);
-          setContactNumber(a.contactNumber || '+63 88 888 0000');
-          setRole(a.role || 'Super Administrator');
-          setDepartment(a.department || 'MEEDO - Municipal Economic Enterprises Development Office');
-          setAvatar(a.avatar || null);
-          setSessionTimeout(a.sessionTimeout || s.sessionTimeout || 60);
-          setAdminCreatedAt(
-            a.createdAt
-              ? new Date(a.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-              : null
-          );
-        }
-
-        if (res.adminEmailVerification) {
-          setAdminEmailVerified(Boolean(res.adminEmailVerification.verified));
-          setAdminEmailVerifiedAt(res.adminEmailVerification.verifiedAt || null);
-          if (res.adminEmailVerification.oldEmailChangeAuthorized) {
-            setChangePhase('verify_new');
-          }
-          if (res.adminEmailVerification.pendingEmail && !res.adminEmailVerification.verified) {
-            setGmailDraft(res.adminEmailVerification.pendingEmail);
-            setGmailOtpSent(true);
-            setGmailOtpTarget(res.adminEmailVerification.pendingEmail);
-            if (res.adminEmailVerification.pendingCooldownSeconds > 0) {
-              setGmailCooldown(res.adminEmailVerification.pendingCooldownSeconds);
-            }
-          }
-        }
-        if (res.gmailApi) {
-          setGmailApiConnected(Boolean(res.gmailApi.connected));
-          setGmailApiClientConfigured(Boolean(res.gmailApi.clientConfigured));
-          setGmailApiSenderEmail(res.gmailApi.senderEmail || null);
-        }
-
-        if (res.stats) setStats(res.stats);
-
-        setMaintenanceMode(s.maintenanceMode);
-
-        setSmsEnabled(s.smsEnabled);
-        setSmsProvider(s.smsProvider || 'Semaphore');
-        setSmsSenderName(s.smsSenderName || 'SEMAPHORE');
-        setSmsConfigured(res.gateways?.smsConfigured ?? false);
-
-        setEmailEnabled(s.emailEnabled);
-        setEmailSenderName(s.emailSenderName || 'Municipality of Jasaan Cemetery Management System');
-        setEmailSenderAddress(s.emailSenderAddress || 'admin@jasaan.gov.ph');
-        setEmailConfigured(res.gateways?.emailConfigured ?? false);
-
-        setNotifNewInquiry(s.notifNewInquiry);
-        setNotifInquiryAccepted(s.notifInquiryAccepted);
-        setNotifInquiryRejected(s.notifInquiryRejected);
-        setNotifPayment(s.notifPayment);
-        setNotifOverduePayment(s.notifOverduePayment);
-        setNotifAnnouncement(s.notifAnnouncement);
-
-        setLastBackupAt(
-          s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString('en-US', { timeZone: 'Asia/Manila' }) : null
-        );
-        setLastBackupFile(s.lastBackupFile || null);
-
-        setAuditLogs(res.auditLogs || []);
-        setAuditCount(res.auditCount || 0);
-        setAuditTotalPages(Math.ceil((res.auditCount || 0) / 15) || 1);
+      const applied = applyLoadedPayload(res, diagRes, currentAdminEmail);
+      if (applied) {
+        setAdminClientCache('settings:page-data', { res, diagRes });
       } else {
         showToast(res.error || 'Could not load settings from server.', 'error');
       }
@@ -377,7 +405,7 @@ export default function AdminSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [applyLoadedPayload, showToast]);
 
   useEffect(() => {
     fetchInitialData();
@@ -406,10 +434,10 @@ export default function AdminSettingsPage() {
           : 'Gmail API connected successfully! OTP codes & approval emails are now active.',
         'success'
       );
-      fetchInitialData();
+      fetchInitialData(true);
     } else if (gmailApiParam === 'api_only') {
       showToast(gmailErrParam || 'Gmail API sender connected.', 'info');
-      fetchInitialData();
+      fetchInitialData(true);
     } else if (gmailApiParam === 'error') {
       showToast(gmailErrParam || 'Could not connect Gmail API. Please try again.', 'error');
     }
@@ -427,7 +455,7 @@ export default function AdminSettingsPage() {
         setGmailApiConnected(false);
         setGmailApiSenderEmail(null);
         showToast(res.message || 'Gmail API disconnected.', 'info');
-        fetchInitialData();
+        fetchInitialData(true);
       } else {
         showToast(res.error || 'Failed to disconnect Gmail API.', 'error');
       }
@@ -510,6 +538,7 @@ export default function AdminSettingsPage() {
             })
           );
         }
+        invalidateAdminClientCache('settings:page-data');
         showToast('Admin profile & Contact Us number updated successfully!', 'success');
         fetchAuditLogs();
       } else {
@@ -878,6 +907,7 @@ export default function AdminSettingsPage() {
         ),
       ]);
       if (smsRes.success && emailRes.success && notifRes.success) {
+        invalidateAdminClientCache('settings:page-data');
         showToast('SMS, Email, and alert preferences saved successfully!', 'success');
         fetchAuditLogs();
       } else {
@@ -1999,7 +2029,7 @@ export default function AdminSettingsPage() {
                 </div>
               </div>
               <div className={styles.cardFooter}>
-                <button type="button" className={styles.btnOutline} onClick={fetchInitialData} disabled={saving}>
+                <button type="button" className={styles.btnOutline} onClick={() => fetchInitialData(true)} disabled={saving}>
                   Cancel
                 </button>
                 <button type="button" className={styles.btnGold} onClick={handleSaveCommunications} disabled={saving}>

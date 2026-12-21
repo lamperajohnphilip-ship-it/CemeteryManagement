@@ -72,7 +72,7 @@ const ACTIVITY_META: Record<
 
 export default function AdminDashboardPage() {
   const initialCacheKey = 'overview:all:ALL';
-  const initialCached = getAdminClientCache<CemeteryOverviewAnalyticsResult>(initialCacheKey, 45_000);
+  const initialCached = getAdminClientCache<CemeteryOverviewAnalyticsResult>(initialCacheKey, 120_000);
   const [data, setData] = useState<CemeteryOverviewAnalyticsResult | null>(
     initialCached?.data ?? null
   );
@@ -118,7 +118,7 @@ export default function AdminDashboardPage() {
     }
 
     const cached = !opts?.force
-      ? getAdminClientCache<CemeteryOverviewAnalyticsResult>(cacheKey, 45_000)
+      ? getAdminClientCache<CemeteryOverviewAnalyticsResult>(cacheKey, 120_000)
       : null;
 
     if (cached) {

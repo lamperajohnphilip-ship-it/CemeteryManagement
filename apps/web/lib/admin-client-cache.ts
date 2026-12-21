@@ -15,7 +15,7 @@ const cacheMap = new Map<string, ClientCacheEntry<unknown>>();
 
 export function getAdminClientCache<T>(
   key: string,
-  maxAgeMs: number = 60_000
+  maxAgeMs: number = 120_000
 ): { data: T; isStale: boolean } | null {
   const entry = cacheMap.get(key) as ClientCacheEntry<T> | undefined;
   if (!entry) return null;
@@ -24,6 +24,15 @@ export function getAdminClientCache<T>(
     data: entry.data,
     isStale: age > maxAgeMs,
   };
+}
+
+export function hasFreshAdminClientCache(
+  key: string,
+  maxAgeMs: number = 120_000
+): boolean {
+  const entry = cacheMap.get(key);
+  if (!entry) return false;
+  return Date.now() - entry.updatedAt <= maxAgeMs;
 }
 
 export function setAdminClientCache<T>(key: string, data: T): void {

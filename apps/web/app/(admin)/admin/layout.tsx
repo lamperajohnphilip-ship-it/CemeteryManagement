@@ -7,6 +7,7 @@ import styles from './layout.module.css';
 import { ThemeHeaderControls } from '../../../components/ThemeCustomizer';
 import { useTheme } from '../../../components/ThemeProvider';
 import AdminNotificationBell from '../../../components/AdminNotificationBell';
+import { prefetchAdminModuleData } from '../../../lib/admin-prefetch';
 import {
   AnnouncementsIcon,
   ArchiveIcon,
@@ -30,6 +31,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showLogout, setShowLogout] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
   const pathname = usePathname();
   const router = useRouter();
   const { setAdminAccountKey } = useTheme();
@@ -69,18 +71,37 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     [router]
   );
 
-  // Load municipal logo from public settings & react immediately to Settings updates
+  // Load municipal logo from public settings (instant sessionStorage hydration + background refresh)
   useEffect(() => {
+    try {
+      const cachedBrand = sessionStorage.getItem('eternalrest_admin_brand_v1');
+      if (cachedBrand) {
+        const parsed = JSON.parse(cachedBrand) as { systemLogo?: string | null; systemName?: string };
+        if ('systemLogo' in parsed) setSystemLogo(parsed.systemLogo ?? null);
+        if (parsed.systemName) setSystemName(parsed.systemName);
+      }
+    } catch {}
+
     const loadBranding = () => {
       fetch('/api/settings/public', { cache: 'no-store' })
         .then((res) => res.json())
         .then((data) => {
-          if (data && 'systemLogo' in data) {
-            setSystemLogo(data.systemLogo || null);
-          }
-          if (data && typeof data.systemName === 'string' && data.systemName.trim()) {
-            setSystemName(data.systemName.trim());
-          }
+          const nextLogo = data && 'systemLogo' in data ? data.systemLogo || null : undefined;
+          const nextName =
+            data && typeof data.systemName === 'string' && data.systemName.trim()
+              ? data.systemName.trim()
+              : undefined;
+          if (nextLogo !== undefined) setSystemLogo(nextLogo);
+          if (nextName !== undefined) setSystemName(nextName);
+          try {
+            sessionStorage.setItem(
+              'eternalrest_admin_brand_v1',
+              JSON.stringify({
+                systemLogo: nextLogo !== undefined ? nextLogo : null,
+                systemName: nextName || 'Jasaan Public Cemetery',
+              })
+            );
+          } catch {}
         })
         .catch(() => { });
     };
@@ -253,6 +274,72 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     [isSuperAdmin]
   );
 
+  // Clear optimistic navigation highlight as soon as the route finishes switching
+  useEffect(() => {
+    setPendingPath(null);
+  }, [pathname]);
+
+  // Safety clear in case a navigation is cancelled or identical
+  useEffect(() => {
+    if (!pendingPath) return;
+    const timer = setTimeout(() => setPendingPath(null), 8000);
+    return () => clearTimeout(timer);
+  }, [pendingPath]);
+
+  // Pre-warm all admin sidebar route bundles during idle time right after auth completes
+  useEffect(() => {
+    if (!authChecked) return;
+    const pathsToWarm = menuItems.map((m) => m.path).filter((p) => p !== pathname);
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    const startPrefetch = () => {
+      pathsToWarm.forEach((p, idx) => {
+        const t = setTimeout(() => {
+          if (!cancelled) {
+            try {
+              router.prefetch(p);
+            } catch {}
+          }
+        }, idx * 140);
+        timers.push(t);
+      });
+    };
+
+    const idleApi = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    let idleId: number | null = null;
+    if (typeof idleApi.requestIdleCallback === 'function') {
+      idleId = idleApi.requestIdleCallback(startPrefetch, { timeout: 1500 });
+    } else {
+      timers.push(setTimeout(startPrefetch, 400));
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof idleApi.cancelIdleCallback === 'function') {
+        idleApi.cancelIdleCallback(idleId);
+      }
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [authChecked, menuItems, router]);
+
+  const handleNavHover = useCallback(
+    (path: string) => {
+      if (path === pathname) return;
+      try {
+        router.prefetch(path);
+      } catch {}
+      prefetchAdminModuleData(path);
+    },
+    [pathname, router]
+  );
+
+  const activeNavPath = pendingPath ?? pathname;
+
   // Don't render children until server auth is confirmed
   if (!authChecked) {
     return (
@@ -292,8 +379,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Link
               key={item.path}
               href={item.path}
-              onClick={() => setMobileOpen(false)}
-              className={`${styles.navItem} ${pathname === item.path ? styles.navItemActive : ''}`}
+              prefetch={true}
+              onMouseEnter={() => handleNavHover(item.path)}
+              onFocus={() => handleNavHover(item.path)}
+              onClick={() => {
+                setMobileOpen(false);
+                if (item.path !== pathname) {
+                  setPendingPath(item.path);
+                  prefetchAdminModuleData(item.path);
+                }
+              }}
+              className={`${styles.navItem} ${activeNavPath === item.path ? styles.navItemActive : ''}`}
             >
               <span className={styles.navIcon}>{item.icon}</span>
               <span>{item.name}</span>
@@ -331,6 +427,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </div>
 
       <div className={`${styles.mainContent} ${collapsed ? styles.mainExpanded : ''}`}>
+        {pendingPath && <div className={styles.navProgressBar} aria-hidden="true" />}
         <div className={styles.topbar}>
           <div className={styles.mobileMenuBtn} onClick={toggleMobile} aria-label="Toggle navigation menu">
             <MenuHamburgerIcon size={18} />

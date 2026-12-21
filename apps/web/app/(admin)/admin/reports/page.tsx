@@ -78,7 +78,7 @@ function formatFullDate(dateStr: string): string {
 }
 
 export default function FeedbackPage() {
-  const cachedFeedback = getAdminClientCache<Feedback[]>('feedback:list', 30_000);
+  const cachedFeedback = getAdminClientCache<Feedback[]>('feedback:list', 120_000);
   const [feedbackList, setFeedbackList] = useState<Feedback[]>(cachedFeedback?.data ?? []);
   const [loading, setLoading] = useState(!cachedFeedback);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
@@ -89,7 +89,7 @@ export default function FeedbackPage() {
   const [selectedFeedback, setSelectedFeedback] = useState<Feedback | null>(null);
 
   const loadFeedback = async (force = false) => {
-    const cached = !force ? getAdminClientCache<Feedback[]>('feedback:list', 30_000) : null;
+    const cached = !force ? getAdminClientCache<Feedback[]>('feedback:list', 120_000) : null;
     if (cached && !cached.isStale) {
       setFeedbackList(cached.data);
       setLoading(false);
