@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
 import { getOrSetServerCache } from '../../../../lib/server-cache';
+import {
+  DEFAULT_CEMETERY_SHOWCASE_CONFIG,
+  normalizeShowcaseConfig,
+} from '../../../../lib/cemetery-showcase';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +34,7 @@ export async function GET() {
             graveLocatorEnabled: true,
             maintenanceMode: true,
             maintenanceMessage: true,
+            showcaseConfig: true,
           },
         })
     );
@@ -43,14 +48,21 @@ export async function GET() {
         inquiriesEnabled: true,
         announcementsEnabled: true,
         graveLocatorEnabled: true,
+        showcaseConfig: DEFAULT_CEMETERY_SHOWCASE_CONFIG,
       });
     }
 
-    return NextResponse.json(settings, {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    return NextResponse.json(
+      {
+        ...settings,
+        showcaseConfig: normalizeShowcaseConfig(settings.showcaseConfig),
       },
-    });
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
+      }
+    );
   } catch (error: any) {
     console.error('[Public Settings Error]:', error);
     return NextResponse.json(

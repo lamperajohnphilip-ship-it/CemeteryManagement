@@ -34,7 +34,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [pendingPath, setPendingPath] = useState<string | null>(null);
   const pathname = usePathname();
   const router = useRouter();
-  const { setAdminAccountKey } = useTheme();
+  const { mode: activeThemeMode, setMode: setThemeMode, setAdminAccountKey } = useTheme();
 
   const [adminProfile, setAdminProfile] = useState<{
     name?: string;
@@ -355,26 +355,52 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className={styles.adminLayout}>
-      <div className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${mobileOpen ? styles.mobileOpen : ''}`}>
+      {/* Mobile Drawer Backdrop */}
+      <div
+        className={`${styles.mobileBackdrop} ${mobileOpen ? styles.mobileBackdropOpen : ''}`}
+        onClick={() => setMobileOpen(false)}
+        aria-hidden={!mobileOpen}
+      />
+
+      <aside className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${mobileOpen ? styles.mobileOpen : ''}`}>
         <div className={styles.sbLogo}>
-          <div className={styles.sbSeal} style={{ overflow: 'hidden' }}>
-            {systemLogo ? (
-              <img src={systemLogo} alt="System Logo" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-            ) : (
-              <BrandCrestIcon size={20} />
-            )}
+          <div className={styles.sbBrandGroup}>
+            <div className={styles.sbSeal} style={{ overflow: 'hidden' }}>
+              {systemLogo ? (
+                <img src={systemLogo} alt="System Logo" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              ) : (
+                <BrandCrestIcon size={18} />
+              )}
+            </div>
+            <div className={styles.sbTitle}>
+              <h3>ETERNAL REST</h3>
+              <p>Jasaan Admin Portal</p>
+            </div>
           </div>
-          <div className={styles.sbTitle}>
-            <h3>CemeteryMS</h3>
-            <p>Jasaan Admin Portal</p>
-          </div>
-          <div className={styles.sidebarToggle} onClick={toggleSidebar} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+          <button
+            type="button"
+            className={styles.sidebarToggle}
+            onClick={toggleSidebar}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
             {collapsed ? <ChevronRightIcon size={13} /> : <ChevronLeftIcon size={13} />}
-          </div>
+          </button>
+          <button
+            type="button"
+            className={styles.mobileCloseBtn}
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" width="20" height="20" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
 
         <nav className={styles.sbNav}>
-          <div className={styles.navLabel}>MANAGEMENT</div>
+          <div className={styles.navLabel}>MENU</div>
           {menuItems.map((item) => (
             <Link
               key={item.path}
@@ -390,41 +416,83 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 }
               }}
               className={`${styles.navItem} ${activeNavPath === item.path ? styles.navItemActive : ''}`}
+              title={collapsed ? item.name : undefined}
             >
               <span className={styles.navIcon}>{item.icon}</span>
-              <span>{item.name}</span>
+              <span className={styles.navItemText}>{item.name}</span>
             </Link>
           ))}
         </nav>
 
-        <div className={styles.sbBottom} ref={logoutContainerRef}>
-          {showLogout && (
-            <div className={styles.logoutMenu}>
-              <div className={styles.logoutItem} onClick={() => handleLogout('manual')}>
-                <SignOutIcon size={16} /> Sign out
-              </div>
-            </div>
-          )}
-          <div className={styles.sbProfile} onClick={() => setShowLogout(!showLogout)}>
-            <div className={styles.sbAvatar} style={{ overflow: 'hidden' }}>
-              {adminProfile?.avatar ? (
-                <img src={adminProfile.avatar} alt="Admin Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-              ) : adminProfile?.name
-                ? adminProfile.name
-                  .split(' ')
-                  .map((n) => n[0])
-                  .slice(0, 2)
-                  .join('')
-                  .toUpperCase()
-                : 'AD'}
-            </div>
-            <div className={styles.sbPinfo}>
-              <p>{adminProfile?.name || 'Admin Jasaan'}</p>
-              <span>{adminProfile?.role || 'Super Administrator'}</span>
+        <div className={styles.sbFooter}>
+          <div className={styles.sbAppearance}>
+            <div className={styles.sbFooterLabel}>APPEARANCE</div>
+            <div className={styles.sbThemeRow} role="group" aria-label="Appearance theme">
+              {(['light', 'dark'] as const).map((value) => {
+                const isSelected = activeThemeMode === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`${styles.sbThemeBtn} ${isSelected ? styles.sbThemeBtnActive : ''}`}
+                    onClick={() => setThemeMode(value, 'admin')}
+                    aria-pressed={isSelected}
+                  >
+                    {value === 'light' ? (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13" aria-hidden="true">
+                        <circle cx="12" cy="12" r="5" />
+                        <line x1="12" y1="1" x2="12" y2="3" />
+                        <line x1="12" y1="21" x2="12" y2="23" />
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                        <line x1="1" y1="12" x2="3" y2="12" />
+                        <line x1="21" y1="12" x2="23" y2="12" />
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13" aria-hidden="true">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                      </svg>
+                    )}
+                    <span>{value.toUpperCase()}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
+
+          <div className={styles.sbBottom} ref={logoutContainerRef}>
+            {showLogout && (
+              <div className={styles.logoutMenu}>
+                <div className={styles.logoutItem} onClick={() => handleLogout('manual')}>
+                  <SignOutIcon size={16} /> Sign out
+                </div>
+              </div>
+            )}
+            <div className={styles.sbProfile} onClick={() => setShowLogout(!showLogout)}>
+              <div className={styles.sbAvatar} style={{ overflow: 'hidden' }}>
+                {adminProfile?.avatar ? (
+                  <img src={adminProfile.avatar} alt="Admin Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                ) : adminProfile?.name
+                  ? adminProfile.name
+                    .split(' ')
+                    .map((n) => n[0])
+                    .slice(0, 2)
+                    .join('')
+                    .toUpperCase()
+                  : 'AD'}
+              </div>
+              <div className={styles.sbPinfo}>
+                <p>{adminProfile?.name || 'Admin Jasaan'}</p>
+                <span>{adminProfile?.role || 'Super Administrator'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.sbFooterNote}>Municipality of Jasaan · MEEDO</div>
         </div>
-      </div>
+      </aside>
 
       <div className={`${styles.mainContent} ${collapsed ? styles.mainExpanded : ''}`}>
         {pendingPath && <div className={styles.navProgressBar} aria-hidden="true" />}

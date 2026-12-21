@@ -46,11 +46,23 @@ interface ShowcaseSlide {
   tag: string;
   title: string;
   subtitle: string;
-  path: string;
+  src: string;
   alt: string;
-  isGif?: boolean;
+  mediaType?: 'image' | 'gif' | 'video';
   fit: 'cover' | 'contain';
   highlight: string;
+  enabled?: boolean;
+}
+
+interface ShowcaseConfigState {
+  enabled: boolean;
+  eyebrow: string;
+  sectionTitle: string;
+  sectionDescription: string;
+  autoPlay: boolean;
+  autoAdvanceSeconds: number;
+  showExploreMapCta: boolean;
+  slides: ShowcaseSlide[];
 }
 
 const QUICK_ACTIONS: QuickActionItem[] = [
@@ -81,41 +93,63 @@ const PORTAL_HIGHLIGHTS = [
   { value: 'Jasaan', label: 'Municipal Cemetery' },
 ];
 
-const SHOWCASE_SLIDES: ShowcaseSlide[] = [
+const DEFAULT_SHOWCASE_SLIDES: ShowcaseSlide[] = [
   {
     id: 'drone',
     tag: 'Aerial Drone Shot',
     title: 'Jasaan Municipal Cemetery',
     subtitle: 'Continuous aerial overview of the peaceful memorial grounds',
-    path: 'cemetery-drone-showcase.gif',
+    src: '/cemetery-drone-showcase.gif',
     alt: 'Aerial drone view of Jasaan Municipal Cemetery grounds',
-    isGif: true,
+    mediaType: 'gif',
     fit: 'cover',
     highlight: 'Live Drone Flyover',
+    enabled: true,
   },
   {
     id: 'grounds',
     tag: 'Grounds Overview',
     title: 'Lower & Upper Cemetery Sections',
     subtitle: 'Mapped pathways, landmarks, and memorial zones for easy navigation',
-    path: 'public-cemetery-layout-cropped.png',
+    src: '/public-cemetery-layout-cropped.png',
     alt: 'Overview of the public cemetery grounds layout',
+    mediaType: 'image',
     fit: 'contain',
     highlight: 'Mapped Grounds',
+    enabled: true,
   },
   {
     id: 'layout',
     tag: 'Plot Reference',
     title: 'Digitized Grave Plot Grid',
     subtitle: 'Organized block and lot references connected to the interactive locator',
-    path: 'cemetery-layout-reference.png',
+    src: '/cemetery-layout-reference.png',
     alt: 'Reference layout of the cemetery grave plots',
+    mediaType: 'image',
     fit: 'contain',
     highlight: 'Plot Directory',
+    enabled: true,
   },
 ];
 
-const AUTO_ADVANCE_MS = 7500;
+const DEFAULT_SHOWCASE_CONFIG: ShowcaseConfigState = {
+  enabled: true,
+  eyebrow: 'A PLACE OF REMEMBRANCE',
+  sectionTitle: 'Cemetery Showcase',
+  sectionDescription:
+    'Experience an aerial tour of Jasaan Municipal Cemetery and explore its digitized grounds.',
+  autoPlay: true,
+  autoAdvanceSeconds: 7.5,
+  showExploreMapCta: true,
+  slides: DEFAULT_SHOWCASE_SLIDES,
+};
+
+function resolveShowcaseMediaUri(src: string, cleanBaseUrl: string): string {
+  const trimmed = src.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${cleanBaseUrl}${normalizedPath}`;
+}
 const HERO_FLORAL_ASPECT_RATIO = 1376 / 768;
 const HERO_FLORAL_IVORY = require('../../assets/memorial-hero-ivory.jpg');
 const HERO_FLORAL_DARK = require('../../assets/memorial-hero-floral.jpg');
@@ -192,8 +226,9 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
   const isWide = viewportWidth >= 720;
   const styles = getStyles(colors, isDark, isWide);
 
+  const [showcaseConfig, setShowcaseConfig] = useState<ShowcaseConfigState>(DEFAULT_SHOWCASE_CONFIG);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [autoPlay, setAutoPlay] = useState(true);
+  const [autoPlay, setAutoPlay] = useState(DEFAULT_SHOWCASE_CONFIG.autoPlay);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [heroLayoutHeight, setHeroLayoutHeight] = useState(isWide ? 480 : 620);
 
@@ -202,16 +237,75 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
   const pulseDotAnim = useRef(new Animated.Value(1)).current;
   const floralSwayAnim = useRef(new Animated.Value(0)).current;
 
-  const activeSlide = SHOWCASE_SLIDES[activeIndex] ?? SHOWCASE_SLIDES[0]!;
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
 
+  // Hydrate live admin-managed Cemetery Showcase configuration from /api/settings/public
+  useEffect(() => {
+    let active = true;
+    fetch(`${cleanBaseUrl}/api/settings/public`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.showcaseConfig || typeof data.showcaseConfig !== 'object') return;
+        const incoming = data.showcaseConfig as Partial<ShowcaseConfigState>;
+        const incomingSlides = Array.isArray(incoming.slides)
+          ? incoming.slides.filter(
+            (s): s is ShowcaseSlide =>
+              Boolean(s && typeof s.src === 'string' && s.src.trim() && s.enabled !== false)
+          )
+          : DEFAULT_SHOWCASE_SLIDES;
+        const nextConfig: ShowcaseConfigState = {
+          enabled: typeof incoming.enabled === 'boolean' ? incoming.enabled : true,
+          eyebrow:
+            typeof incoming.eyebrow === 'string' && incoming.eyebrow.trim()
+              ? incoming.eyebrow.trim()
+              : DEFAULT_SHOWCASE_CONFIG.eyebrow,
+          sectionTitle:
+            typeof incoming.sectionTitle === 'string' && incoming.sectionTitle.trim()
+              ? incoming.sectionTitle.trim()
+              : DEFAULT_SHOWCASE_CONFIG.sectionTitle,
+          sectionDescription:
+            typeof incoming.sectionDescription === 'string'
+              ? incoming.sectionDescription.trim()
+              : DEFAULT_SHOWCASE_CONFIG.sectionDescription,
+          autoPlay: typeof incoming.autoPlay === 'boolean' ? incoming.autoPlay : true,
+          autoAdvanceSeconds:
+            typeof incoming.autoAdvanceSeconds === 'number' &&
+              incoming.autoAdvanceSeconds >= 3 &&
+              incoming.autoAdvanceSeconds <= 30
+              ? incoming.autoAdvanceSeconds
+              : DEFAULT_SHOWCASE_CONFIG.autoAdvanceSeconds,
+          showExploreMapCta:
+            typeof incoming.showExploreMapCta === 'boolean'
+              ? incoming.showExploreMapCta
+              : true,
+          slides: incomingSlides,
+        };
+        setShowcaseConfig(nextConfig);
+        setAutoPlay(nextConfig.autoPlay);
+        setActiveIndex(0);
+      })
+      .catch(() => {
+        // Keep defaults gracefully if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [cleanBaseUrl]);
+
+  const visibleSlides = showcaseConfig.slides.filter((s) => s.enabled !== false);
+  const safeIndex = visibleSlides.length > 0 ? activeIndex % visibleSlides.length : 0;
+  const activeSlide = visibleSlides[safeIndex] ?? visibleSlides[0] ?? DEFAULT_SHOWCASE_SLIDES[0]!;
+  const autoAdvanceMs = Math.max(3000, Math.round(showcaseConfig.autoAdvanceSeconds * 1000));
+
   const goPrev = useCallback(() => {
-    setActiveIndex((prev) => (prev - 1 + SHOWCASE_SLIDES.length) % SHOWCASE_SLIDES.length);
-  }, []);
+    if (visibleSlides.length <= 1) return;
+    setActiveIndex((prev) => (prev - 1 + visibleSlides.length) % visibleSlides.length);
+  }, [visibleSlides.length]);
 
   const goNext = useCallback(() => {
-    setActiveIndex((prev) => (prev + 1) % SHOWCASE_SLIDES.length);
-  }, []);
+    if (visibleSlides.length <= 1) return;
+    setActiveIndex((prev) => (prev + 1) % visibleSlides.length);
+  }, [visibleSlides.length]);
 
   // Subtle fade transition when changing slides
   useEffect(() => {
@@ -271,24 +365,32 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
     progressAnim.stopAnimation();
     progressAnim.setValue(0);
 
-    if (!autoPlay || lightboxOpen) {
+    if (!showcaseConfig.enabled || !autoPlay || lightboxOpen || visibleSlides.length <= 1) {
       return;
     }
 
     const anim = Animated.timing(progressAnim, {
       toValue: 1,
-      duration: AUTO_ADVANCE_MS,
+      duration: autoAdvanceMs,
       easing: Easing.linear,
       useNativeDriver: false,
     });
     anim.start(({ finished }) => {
       if (finished) {
-        setActiveIndex((prev) => (prev + 1) % SHOWCASE_SLIDES.length);
+        setActiveIndex((prev) => (prev + 1) % visibleSlides.length);
       }
     });
 
     return () => anim.stop();
-  }, [activeIndex, autoPlay, lightboxOpen, progressAnim]);
+  }, [
+    safeIndex,
+    autoPlay,
+    lightboxOpen,
+    progressAnim,
+    showcaseConfig.enabled,
+    visibleSlides.length,
+    autoAdvanceMs,
+  ]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -418,10 +520,11 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
                   <Stop offset="100%" stopColor={colors.appBg} stopOpacity="0" />
                 </LinearGradient>
                 <LinearGradient id="mobHeroVerticalFeather" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <Stop offset="0%" stopColor={colors.appBg} stopOpacity="0.16" />
-                  <Stop offset="10%" stopColor={colors.appBg} stopOpacity="0" />
-                  <Stop offset="76%" stopColor={colors.appBg} stopOpacity="0" />
-                  <Stop offset="92%" stopColor={colors.appBg} stopOpacity="0.78" />
+                  <Stop offset="0%" stopColor={colors.appBg} stopOpacity="0.14" />
+                  <Stop offset="8%" stopColor={colors.appBg} stopOpacity="0" />
+                  <Stop offset="66%" stopColor={colors.appBg} stopOpacity="0" />
+                  <Stop offset="84%" stopColor={colors.appBg} stopOpacity="0.62" />
+                  <Stop offset="95%" stopColor={colors.appBg} stopOpacity="0.92" />
                   <Stop offset="100%" stopColor={colors.appBg} stopOpacity="1" />
                 </LinearGradient>
                 <RadialGradient id="mobHeroEmeraldGlow" cx="50%" cy="24%" rx="48%" ry="34%">
@@ -441,34 +544,206 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
           </View>
 
           <View style={styles.heroSection}>
-          {/* Eyebrow Branding Pill */}
-          <View style={styles.heroEyebrowPill}>
-            <Text style={styles.heroEyebrowText}>
-              MUNICIPALITY OF JASAAN{' '}
-              <Text style={styles.eyebrowSeparator}>·</Text>{' '}
-              ETERNAL REST CEMETERY PORTAL
+            {/* Eyebrow Branding Pill */}
+            <View style={styles.heroEyebrowPill}>
+              <Text style={styles.heroEyebrowText}>
+                MUNICIPALITY OF JASAAN{' '}
+                <Text style={styles.eyebrowSeparator}>·</Text>{' '}
+                ETERNAL REST CEMETERY PORTAL
+              </Text>
+            </View>
+
+            {/* Main Heading */}
+            <Text style={styles.heroTitle}>
+              Eternal <Text style={styles.heroTitleAccent}>Rest</Text>
+            </Text>
+
+            {/* Botanical Floral Divider */}
+            <View style={styles.floralDividerWrap}>
+              <BotanicalFloralDivider isDark={isDark} width={dividerWidth} />
+            </View>
+
+            {/* Subtitle & Tagline */}
+            <Text style={styles.heroSubtitle}>
+              Preserving memory. Honoring lives. Guiding families.
+            </Text>
+            <Text style={styles.heroTagline}>
+              Proudly Serving Families with Dignity &amp; Respect
             </Text>
           </View>
 
-          {/* Main Heading */}
-          <Text style={styles.heroTitle}>
-            Eternal <Text style={styles.heroTitleAccent}>Rest</Text>
-          </Text>
+          {/* Cemetery Showcase inside heroBackdropWrapper so floral framing extends seamlessly behind it */}
+          {showcaseConfig.enabled && visibleSlides.length > 0 && (
+            <View style={styles.showcaseSection}>
+            {/* Cinema Showcase Card */}
+            <View style={styles.cinemaCard}>
+              {/* Main Media Viewer */}
+              <View style={styles.viewer}>
+                <Animated.View style={[styles.mediaStage, { opacity: slideFade }]}>
+                  <Image
+                    source={{ uri: resolveShowcaseMediaUri(activeSlide.src, cleanBaseUrl) }}
+                    style={[
+                      styles.viewerImage,
+                      activeSlide.fit === 'contain' && styles.viewerImageContain,
+                    ]}
+                    resizeMode={activeSlide.fit}
+                    accessibilityLabel={activeSlide.alt || activeSlide.title}
+                  />
+                </Animated.View>
 
-          {/* Botanical Floral Divider */}
-          <View style={styles.floralDividerWrap}>
-            <BotanicalFloralDivider isDark={isDark} width={dividerWidth} />
+                {/* Top Glass HUD */}
+                <View style={styles.topOverlay}>
+                  <View style={styles.liveBadge}>
+                    <Animated.View style={[styles.liveBadgeDot, { opacity: pulseDotAnim }]} />
+                    <Text style={styles.liveBadgeText}>{activeSlide.tag}</Text>
+                  </View>
+
+                  <View style={styles.topTools}>
+                    {visibleSlides.length > 1 && (
+                      <TouchableOpacity
+                        style={styles.toolBtn}
+                        onPress={() => setAutoPlay((v) => !v)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={autoPlay ? 'Pause auto tour' : 'Play auto tour'}
+                      >
+                        <Feather name={autoPlay ? 'pause' : 'play'} size={12} color="#F8FAF8" />
+                        {isWide && (
+                          <Text style={styles.toolBtnText}>
+                            {autoPlay ? 'Auto Tour' : 'Paused'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    )}
+
+                    <TouchableOpacity
+                      style={styles.toolBtn}
+                      onPress={() => setLightboxOpen(true)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Expand showcase fullscreen"
+                    >
+                      <Feather name="maximize-2" size={12} color="#F8FAF8" />
+                      {isWide && <Text style={styles.toolBtnText}>Expand</Text>}
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Prev / Next Floating Glass Arrows */}
+                {visibleSlides.length > 1 && (
+                  <>
+                    <TouchableOpacity
+                      style={[styles.navArrow, styles.navPrev]}
+                      onPress={goPrev}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Previous showcase view"
+                    >
+                      <Feather name="chevron-left" size={20} color="#FFFFFF" />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.navArrow, styles.navNext]}
+                      onPress={goNext}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Next showcase view"
+                    >
+                      <Feather name="chevron-right" size={20} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  </>
+                )}
+
+                {/* Bottom Caption Overlay + Map CTA */}
+                <View style={styles.captionBar}>
+                  <View style={styles.captionCopy}>
+                    <Text style={styles.captionIndex}>
+                      {String(safeIndex + 1).padStart(2, '0')} / {String(visibleSlides.length).padStart(2, '0')}
+                    </Text>
+                    <Text style={styles.captionTitle} numberOfLines={1}>
+                      {activeSlide.title}
+                    </Text>
+                    {activeSlide.subtitle ? (
+                      <Text style={styles.captionSub} numberOfLines={2}>
+                        {activeSlide.subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  {showcaseConfig.showExploreMapCta && (
+                    <TouchableOpacity
+                      style={styles.mapCtaBtn}
+                      onPress={() => onNavigate?.('mapping')}
+                      activeOpacity={0.85}
+                      accessibilityRole="button"
+                      accessibilityLabel="Explore Interactive Map"
+                    >
+                      <Text style={styles.mapCtaText}>Explore Interactive Map</Text>
+                      <Feather name="arrow-right" size={13} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {/* Animated Tour Progress Bar */}
+                {visibleSlides.length > 1 && (
+                  <View style={styles.progressTrack}>
+                    <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
+                  </View>
+                )}
+              </View>
+
+              {/* Interactive Filmstrip Selector Cards */}
+              {visibleSlides.length > 1 && (
+                <View style={styles.filmstrip}>
+                  {visibleSlides.map((slide, index) => {
+                    const isActive = index === safeIndex;
+                    return (
+                      <TouchableOpacity
+                        key={slide.id}
+                        style={[styles.thumbCard, isActive && styles.thumbCardActive]}
+                        onPress={() => setActiveIndex(index)}
+                        activeOpacity={0.82}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: isActive }}
+                      >
+                        <View style={styles.thumbPreview}>
+                          <Image
+                            source={{ uri: resolveShowcaseMediaUri(slide.src, cleanBaseUrl) }}
+                            style={styles.thumbImg}
+                            resizeMode="cover"
+                            accessibilityLabel={slide.alt || slide.title}
+                          />
+                          {slide.mediaType === 'gif' && (
+                            <View style={styles.gifChip}>
+                              <Text style={styles.gifChipText}>GIF</Text>
+                            </View>
+                          )}
+                        </View>
+                        <View style={styles.thumbInfo}>
+                          <Text style={styles.thumbNum} numberOfLines={1}>
+                            {String(index + 1).padStart(2, '0')} · {slide.highlight}
+                          </Text>
+                          <Text style={styles.thumbTitle} numberOfLines={1}>
+                            {slide.title}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
           </View>
+        )}
+        </View>
 
-          {/* Subtitle & Tagline */}
-          <Text style={styles.heroSubtitle}>
-            Preserving memory. Honoring lives. Guiding families.
-          </Text>
-          <Text style={styles.heroTagline}>
-            Proudly Serving Families with Dignity &amp; Respect
-          </Text>
+        {/* Serene Botanical Transition Divider */}
+        <View style={styles.sectionFloralBridge}>
+          <BotanicalFloralDivider isDark={isDark} width={Math.min(260, dividerWidth)} />
+        </View>
 
-          {/* Quick Action Navigation Cards */}
+        {/* Quick Action Navigation Cards & 4 Portal Highlight Stat Cards */}
+        <View style={styles.portalActionsSection}>
           <View style={styles.quickActionCards}>
             {QUICK_ACTIONS.map((action) => (
               <TouchableOpacity
@@ -512,170 +787,6 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
               </View>
             ))}
           </View>
-          </View>
-        </View>
-
-        {/* Serene Botanical Transition Divider */}
-        <View style={styles.sectionFloralBridge}>
-          <BotanicalFloralDivider isDark={isDark} width={Math.min(260, dividerWidth)} />
-        </View>
-
-        {/* ============================================================
-            CEMETERY AERIAL DRONE SHOWCASE (Matches Web VideoSlideshow)
-           ============================================================ */}
-        <View style={styles.showcaseSection}>
-          <View style={styles.showcaseHeader}>
-            <Text style={styles.showcaseEyebrow}>A PLACE OF REMEMBRANCE</Text>
-            <Text style={styles.showcaseTitle}>Cemetery Showcase</Text>
-            <Text style={styles.showcaseDescription}>
-              Experience an aerial tour of Jasaan Municipal Cemetery and explore its digitized grounds.
-            </Text>
-          </View>
-
-          {/* Cinema Showcase Card */}
-          <View style={styles.cinemaCard}>
-            {/* Main Media Viewer */}
-            <View style={styles.viewer}>
-              <Animated.View style={[styles.mediaStage, { opacity: slideFade }]}>
-                <Image
-                  source={{ uri: `${cleanBaseUrl}/${activeSlide.path}` }}
-                  style={[
-                    styles.viewerImage,
-                    activeSlide.fit === 'contain' && styles.viewerImageContain,
-                  ]}
-                  resizeMode={activeSlide.fit}
-                  accessibilityLabel={activeSlide.alt}
-                />
-              </Animated.View>
-
-              {/* Top Glass HUD */}
-              <View style={styles.topOverlay}>
-                <View style={styles.liveBadge}>
-                  <Animated.View style={[styles.liveBadgeDot, { opacity: pulseDotAnim }]} />
-                  <Text style={styles.liveBadgeText}>{activeSlide.tag}</Text>
-                </View>
-
-                <View style={styles.topTools}>
-                  <TouchableOpacity
-                    style={styles.toolBtn}
-                    onPress={() => setAutoPlay((v) => !v)}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={autoPlay ? 'Pause auto tour' : 'Play auto tour'}
-                  >
-                    <Feather name={autoPlay ? 'pause' : 'play'} size={12} color="#F8FAF8" />
-                    {isWide && (
-                      <Text style={styles.toolBtnText}>
-                        {autoPlay ? 'Auto Tour' : 'Paused'}
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.toolBtn}
-                    onPress={() => setLightboxOpen(true)}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel="Expand showcase fullscreen"
-                  >
-                    <Feather name="maximize-2" size={12} color="#F8FAF8" />
-                    {isWide && <Text style={styles.toolBtnText}>Expand</Text>}
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Prev / Next Floating Glass Arrows */}
-              <TouchableOpacity
-                style={[styles.navArrow, styles.navPrev]}
-                onPress={goPrev}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Previous showcase view"
-              >
-                <Feather name="chevron-left" size={20} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.navArrow, styles.navNext]}
-                onPress={goNext}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Next showcase view"
-              >
-                <Feather name="chevron-right" size={20} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              {/* Bottom Caption Overlay + Map CTA */}
-              <View style={styles.captionBar}>
-                <View style={styles.captionCopy}>
-                  <Text style={styles.captionIndex}>
-                    0{activeIndex + 1} / 0{SHOWCASE_SLIDES.length}
-                  </Text>
-                  <Text style={styles.captionTitle} numberOfLines={1}>
-                    {activeSlide.title}
-                  </Text>
-                  <Text style={styles.captionSub} numberOfLines={2}>
-                    {activeSlide.subtitle}
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.mapCtaBtn}
-                  onPress={() => onNavigate?.('mapping')}
-                  activeOpacity={0.85}
-                  accessibilityRole="button"
-                  accessibilityLabel="Explore Interactive Map"
-                >
-                  <Text style={styles.mapCtaText}>Explore Interactive Map</Text>
-                  <Feather name="arrow-right" size={13} color="#FFFFFF" />
-                </TouchableOpacity>
-              </View>
-
-              {/* Animated Tour Progress Bar */}
-              <View style={styles.progressTrack}>
-                <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
-              </View>
-            </View>
-
-            {/* Interactive Filmstrip Selector Cards */}
-            <View style={styles.filmstrip}>
-              {SHOWCASE_SLIDES.map((slide, index) => {
-                const isActive = index === activeIndex;
-                return (
-                  <TouchableOpacity
-                    key={slide.id}
-                    style={[styles.thumbCard, isActive && styles.thumbCardActive]}
-                    onPress={() => setActiveIndex(index)}
-                    activeOpacity={0.82}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isActive }}
-                  >
-                    <View style={styles.thumbPreview}>
-                      <Image
-                        source={{ uri: `${cleanBaseUrl}/${slide.path}` }}
-                        style={styles.thumbImg}
-                        resizeMode="cover"
-                        accessibilityLabel={slide.alt}
-                      />
-                      {slide.isGif && (
-                        <View style={styles.gifChip}>
-                          <Text style={styles.gifChipText}>GIF</Text>
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.thumbInfo}>
-                      <Text style={styles.thumbNum} numberOfLines={1}>
-                        0{index + 1} · {slide.highlight}
-                      </Text>
-                      <Text style={styles.thumbTitle} numberOfLines={1}>
-                        {slide.title}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
         </View>
       </ScrollView>
 
@@ -707,27 +818,31 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
 
             <View style={styles.lightboxStage}>
               <Image
-                source={{ uri: `${cleanBaseUrl}/${activeSlide.path}` }}
+                source={{ uri: resolveShowcaseMediaUri(activeSlide.src, cleanBaseUrl) }}
                 style={styles.lightboxImg}
                 resizeMode="contain"
-                accessibilityLabel={activeSlide.alt}
+                accessibilityLabel={activeSlide.alt || activeSlide.title}
               />
-              <TouchableOpacity
-                style={[styles.navArrow, styles.navPrev]}
-                onPress={goPrev}
-                accessibilityRole="button"
-                accessibilityLabel="Previous view"
-              >
-                <Feather name="chevron-left" size={20} color="#FFFFFF" />
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.navArrow, styles.navNext]}
-                onPress={goNext}
-                accessibilityRole="button"
-                accessibilityLabel="Next view"
-              >
-                <Feather name="chevron-right" size={20} color="#FFFFFF" />
-              </TouchableOpacity>
+              {visibleSlides.length > 1 && (
+                <>
+                  <TouchableOpacity
+                    style={[styles.navArrow, styles.navPrev]}
+                    onPress={goPrev}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous view"
+                  >
+                    <Feather name="chevron-left" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.navArrow, styles.navNext]}
+                    onPress={goNext}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next view"
+                  >
+                    <Feather name="chevron-right" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
 
             <View style={styles.lightboxFooter}>
@@ -735,7 +850,7 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
                 {activeSlide.subtitle}
               </Text>
               <Text style={styles.lightboxCounter}>
-                0{activeIndex + 1} / 0{SHOWCASE_SLIDES.length}
+                {String(safeIndex + 1).padStart(2, '0')} / {String(visibleSlides.length).padStart(2, '0')}
               </Text>
             </View>
           </View>
@@ -873,11 +988,21 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
       textTransform: 'uppercase',
       color: colors.textMuted,
       textAlign: 'center',
-      marginBottom: 20,
+      marginBottom: 4,
       ...Platform.select({
         ios: { fontFamily: 'Menlo' },
         android: { fontFamily: 'monospace' },
       }),
+    },
+
+    portalActionsSection: {
+      paddingHorizontal: 18,
+      paddingTop: 6,
+      paddingBottom: 12,
+      alignItems: 'center',
+      maxWidth: 960,
+      width: '100%',
+      alignSelf: 'center',
     },
 
     /* ── Quick Action Navigation Cards ── */
@@ -994,8 +1119,11 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
 
     /* ── Cemetery Showcase Section ── */
     showcaseSection: {
+      position: 'relative',
+      zIndex: 2,
       paddingHorizontal: 16,
       paddingTop: 6,
+      paddingBottom: 22,
       maxWidth: 960,
       width: '100%',
       alignSelf: 'center',

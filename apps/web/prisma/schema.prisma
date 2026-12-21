@@ -392,6 +392,9 @@ model SystemSetting {
   sidebarBehavior           String    @default("expanded")
   layoutDensity             String    @default("normal")
 
+  // 8b. Cemetery Showcase (Public Web & Mobile Home Slideshow)
+  showcaseConfig            Json?
+
   // 9. System Preferences
   itemsPerPage              Int       @default(25)
   defaultDashboardPage      String    @default("/admin/dashboard")

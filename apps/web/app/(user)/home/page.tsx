@@ -46,8 +46,25 @@ export default function Home() {
           <p className={styles.heroTagline}>
             Proudly Serving Families with Dignity &amp; Respect
           </p>
+        </div>
 
-          {/* Quick Action Navigation Cards */}
+        {/* Cemetery Aerial Drone Showcase inside hero so floral framing extends seamlessly behind it */}
+        <div className={styles.heroShowcaseWrap}>
+          <VideoSlideshow embedded />
+        </div>
+
+        {/* Seamless bottom fade into page ivory so no horizontal cut is ever visible */}
+        <div className={styles.heroBottomFade} aria-hidden="true" />
+      </section>
+
+      {/* Serene Botanical Transition Divider */}
+      <div className={styles.sectionFloralBridge} aria-hidden="true">
+        <HeroFloralDivider className={styles.sectionFloralBridgeSvg} />
+      </div>
+
+      {/* Quick Action Navigation Cards & Portal Highlights */}
+      <section className={styles.portalActionsSection} aria-label="Quick navigation and portal highlights">
+        <div className={styles.heroContainer}>
           <div className={styles.quickActionCards}>
             <button
               className={styles.actionCard}
@@ -120,14 +137,6 @@ export default function Home() {
           </div>
         </div>
       </section>
-
-      {/* Serene Botanical Transition Divider */}
-      <div className={styles.sectionFloralBridge} aria-hidden="true">
-        <HeroFloralDivider className={styles.sectionFloralBridgeSvg} />
-      </div>
-
-      {/* Cemetery Aerial Drone Showcase */}
-      <VideoSlideshow />
     </main>
   );
 }

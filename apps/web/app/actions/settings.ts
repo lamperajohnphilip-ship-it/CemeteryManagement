@@ -29,6 +29,13 @@ import {
 } from '../../lib/login-security';
 import { invalidateServerCache } from '../../lib/server-cache';
 import { invalidateSmsRuntimeConfigCache } from '../../lib/sms-control';
+import {
+  DEFAULT_CEMETERY_SHOWCASE_CONFIG,
+  MAX_SHOWCASE_SLIDES,
+  isValidShowcaseMediaUrl,
+  normalizeShowcaseConfig,
+  type CemeteryShowcaseConfig,
+} from '../../lib/cemetery-showcase';
 import crypto from 'crypto';
 
 /**
@@ -295,6 +302,7 @@ export async function getSettingsData(_adminEmail?: string) {
     return {
       success: true,
       settings,
+      showcaseConfig: normalizeShowcaseConfig(settings.showcaseConfig),
       admin: admin || {
         id: session.adminId,
         email: targetEmail,
@@ -2889,5 +2897,130 @@ export async function exportOverdueAccountsCsv() {
   } catch (error: any) {
     console.error('exportOverdueAccountsCsv error:', error);
     return { success: false, error: error?.message || 'Failed to export overdue accounts.' };
+  }
+}
+
+/**
+ * Cemetery Showcase: Save public Web & Mobile Home showcase configuration and slides.
+ */
+export async function updateCemeteryShowcaseSettings(input: CemeteryShowcaseConfig) {
+  try {
+    const session = await requireAdmin();
+
+    if (!input || typeof input !== 'object') {
+      return { success: false, error: 'Invalid showcase configuration payload.' };
+    }
+
+    if (!Array.isArray(input.slides)) {
+      return { success: false, error: 'Showcase slides must be a valid list.' };
+    }
+
+    if (input.slides.length > MAX_SHOWCASE_SLIDES) {
+      return {
+        success: false,
+        error: `You can configure up to ${MAX_SHOWCASE_SLIDES} showcase slides.`,
+      };
+    }
+
+    for (let i = 0; i < input.slides.length; i += 1) {
+      const slide = input.slides[i];
+      if (!slide || !isValidShowcaseMediaUrl(slide.src)) {
+        return {
+          success: false,
+          error: `Slide #${i + 1} needs a valid uploaded media file or HTTPS URL (or /public path).`,
+        };
+      }
+      if (!slide.title || !slide.title.trim()) {
+        return {
+          success: false,
+          error: `Slide #${i + 1} requires a title.`,
+        };
+      }
+    }
+
+    const normalized = normalizeShowcaseConfig(input);
+    const activeSlides = normalized.slides.filter((s) => s.enabled);
+    if (normalized.enabled && activeSlides.length === 0) {
+      return {
+        success: false,
+        error:
+          'Enable at least one showcase slide, or turn off "Show Cemetery Showcase on Home Page".',
+      };
+    }
+
+    await ensureSystemSettingsRow();
+    await prisma.systemSetting.update({
+      where: { id: 'default' },
+      data: {
+        showcaseConfig: normalized as any,
+      },
+    });
+
+    invalidateServerCache('settings');
+    revalidatePath('/home');
+    revalidatePath('/admin/settings');
+    revalidatePath('/api/settings/public');
+
+    await writeAuditLogInternal(
+      `Updated Cemetery Showcase (${activeSlides.length}/${normalized.slides.length} active slides, ${normalized.enabled ? 'Visible' : 'Hidden'})`,
+      'SETTINGS_CHANGED',
+      'Success',
+      session.name || session.email,
+      `Title: "${normalized.sectionTitle}", Auto-play: ${normalized.autoPlay ? `${normalized.autoAdvanceSeconds}s` : 'Off'}`
+    );
+
+    return {
+      success: true,
+      showcaseConfig: normalized,
+      message: 'Cemetery Showcase settings saved and synced to Web & Mobile.',
+    };
+  } catch (error: any) {
+    console.error('updateCemeteryShowcaseSettings error:', error);
+    return {
+      success: false,
+      error: error?.message || 'Failed to save Cemetery Showcase settings.',
+    };
+  }
+}
+
+/**
+ * Cemetery Showcase: Restore the official default Cemetery Showcase slides and settings.
+ */
+export async function resetCemeteryShowcaseSettings() {
+  try {
+    const session = await requireAdmin();
+    await ensureSystemSettingsRow();
+
+    const defaults = normalizeShowcaseConfig(DEFAULT_CEMETERY_SHOWCASE_CONFIG);
+    await prisma.systemSetting.update({
+      where: { id: 'default' },
+      data: {
+        showcaseConfig: defaults as any,
+      },
+    });
+
+    invalidateServerCache('settings');
+    revalidatePath('/home');
+    revalidatePath('/admin/settings');
+    revalidatePath('/api/settings/public');
+
+    await writeAuditLogInternal(
+      'Restored Default Cemetery Showcase Slides',
+      'SETTINGS_CHANGED',
+      'Success',
+      session.name || session.email
+    );
+
+    return {
+      success: true,
+      showcaseConfig: defaults,
+      message: 'Cemetery Showcase restored to default slides.',
+    };
+  } catch (error: any) {
+    console.error('resetCemeteryShowcaseSettings error:', error);
+    return {
+      success: false,
+      error: error?.message || 'Failed to restore default Cemetery Showcase.',
+    };
   }
 }

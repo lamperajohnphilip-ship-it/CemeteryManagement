@@ -3,6 +3,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './page.module.css';
 import { EmbeddedThemeCustomizer } from '../../../../components/ThemeCustomizer';
+import AdminShowcaseManager from '../../../../components/AdminShowcaseManager';
+import {
+  DEFAULT_CEMETERY_SHOWCASE_CONFIG,
+  normalizeShowcaseConfig,
+  type CemeteryShowcaseConfig,
+} from '../../../../lib/cemetery-showcase';
 import { useTheme } from '../../../../components/ThemeProvider';
 import {
   AlertTriangleIcon,
@@ -60,6 +66,7 @@ import {
 type TabKey =
   | 'account'
   | 'communications'
+  | 'showcase'
   | 'appearance'
   | 'reports_audit';
 
@@ -254,6 +261,11 @@ export default function AdminSettingsPage() {
   const [notifOverduePayment, setNotifOverduePayment] = useState(true);
   const [notifAnnouncement, setNotifAnnouncement] = useState(true);
 
+  // ── 6b. Cemetery Showcase State ─────────────────────────
+  const [showcaseConfig, setShowcaseConfig] = useState<CemeteryShowcaseConfig>(
+    DEFAULT_CEMETERY_SHOWCASE_CONFIG
+  );
+
   // ── 7. Reports, Backups & Audit State ───────────────────
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [lastBackupFile, setLastBackupFile] = useState<string | null>(null);
@@ -351,6 +363,12 @@ export default function AdminSettingsPage() {
       setNotifPayment(s.notifPayment);
       setNotifOverduePayment(s.notifOverduePayment);
       setNotifAnnouncement(s.notifAnnouncement);
+
+      if (res.showcaseConfig) {
+        setShowcaseConfig(normalizeShowcaseConfig(res.showcaseConfig));
+      } else if (s.showcaseConfig) {
+        setShowcaseConfig(normalizeShowcaseConfig(s.showcaseConfig));
+      }
 
       setLastBackupAt(
         s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString('en-US', { timeZone: 'Asia/Manila' }) : null
@@ -1057,9 +1075,17 @@ export default function AdminSettingsPage() {
     }
   };
 
+  const activeShowcaseCount = showcaseConfig.slides.filter((s) => s.enabled).length;
+
   const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'account', label: 'Account & Security', icon: <LockIcon size={17} /> },
     { key: 'communications', label: 'SMS, Email & Alerts', icon: <SmsIcon size={17} /> },
+    {
+      key: 'showcase',
+      label: 'Cemetery Showcase',
+      icon: <CameraIcon size={17} />,
+      badge: activeShowcaseCount > 0 ? activeShowcaseCount : undefined,
+    },
     { key: 'appearance', label: 'Appearance', icon: <PaletteIcon size={17} /> },
     { key: 'reports_audit', label: 'Exports, Backup & Audit', icon: <FolderIcon size={17} />, badge: auditCount > 0 ? auditCount : undefined },
   ];
@@ -2038,6 +2064,21 @@ export default function AdminSettingsPage() {
                 </button>
               </div>
             </div>
+          )}
+
+          {/* =================================================================
+              5b. CEMETERY SHOWCASE MANAGER (PUBLIC WEB & MOBILE HOME)
+             ================================================================= */}
+          {activeTab === 'showcase' && (
+            <AdminShowcaseManager
+              initialConfig={showcaseConfig}
+              onConfigSaved={(nextConfig) => {
+                setShowcaseConfig(nextConfig);
+                invalidateAdminClientCache('settings:page-data');
+              }}
+              onShowToast={showToast}
+              onRefreshAudit={() => fetchAuditLogs()}
+            />
           )}
 
           {/* =================================================================
