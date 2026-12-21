@@ -73,7 +73,30 @@ export default function App() {
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
   const drawerAnimation = useRef(new Animated.Value(0)).current;
   const screenEnterAnimation = useRef(new Animated.Value(1)).current;
+  const launchAnimation = useRef(new Animated.Value(0)).current;
+  const launchFade = useRef(new Animated.Value(1)).current;
+  const [launchVisible, setLaunchVisible] = useState(true);
   const colors: ThemeColors = themeColors[theme];
+
+  useEffect(() => {
+    const animation = Animated.sequence([
+      Animated.timing(launchAnimation, {
+        toValue: 1,
+        duration: 650,
+        useNativeDriver: true,
+      }),
+      Animated.delay(450),
+      Animated.timing(launchFade, {
+        toValue: 0,
+        duration: 350,
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (finished) setLaunchVisible(false);
+    });
+    return () => animation.stop();
+  }, [launchAnimation, launchFade]);
 
   useEffect(() => {
     let active = true;
@@ -367,6 +390,47 @@ export default function App() {
           </>
         )}
       </SafeAreaView>
+
+      {launchVisible ? (
+        <Animated.View style={[styles.launchOverlay, { opacity: launchFade }]}>
+          <Animated.View
+            style={[
+              styles.launchLogoFrame,
+              {
+                opacity: launchAnimation,
+                transform: [
+                  {
+                    scale: launchAnimation.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.78, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <Image
+              source={require('./assets/splash-icon.png')}
+              style={styles.launchLogo}
+              resizeMode="contain"
+            />
+          </Animated.View>
+          <Animated.View
+            style={{
+              opacity: launchAnimation,
+              transform: [{
+                translateY: launchAnimation.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [12, 0],
+                }),
+              }],
+            }}
+          >
+            <Text style={styles.launchTitle}>Cemetery Management</Text>
+            <Text style={styles.launchSubtitle}>Jasaan Cemetery Portal</Text>
+          </Animated.View>
+        </Animated.View>
+      ) : null}
     </SafeAreaProvider>
   );
 }
@@ -429,6 +493,45 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+  },
+  launchOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 200,
+    elevation: 200,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    backgroundColor: '#123B2B',
+  },
+  launchLogoFrame: {
+    width: 154,
+    height: 154,
+    marginBottom: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 77,
+    borderWidth: 3,
+    borderColor: '#D4AE72',
+    backgroundColor: '#FFFFFF',
+  },
+  launchLogo: {
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+  },
+  launchTitle: {
+    color: '#FFFFFF',
+    fontSize: 23,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textAlign: 'center',
+  },
+  launchSubtitle: {
+    marginTop: 8,
+    color: '#E6EFEA',
+    fontSize: 12,
+    letterSpacing: 1.2,
+    textAlign: 'center',
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,

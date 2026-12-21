@@ -1070,8 +1070,8 @@ export default function GraveMapping({
       const mapY = (
         (screenY - viewport.height / 2 - transform.y) / transform.zoom + viewport.height / 2
       ) / viewport.height * mapSize.height;
-      const hitToleranceX = MAP_TAP_HIT_SLOP * mapSize.width / viewport.width / transform.zoom;
-      const hitToleranceY = MAP_TAP_HIT_SLOP * mapSize.height / viewport.height / transform.zoom;
+      let nearestHit: Plot | null = null;
+      let nearestDistanceSquared = MAP_TAP_HIT_SLOP * MAP_TAP_HIT_SLOP;
 
       for (let index = selectedMap.plots.length - 1; index >= 0; index -= 1) {
         const plot = selectedMap.plots[index];
@@ -1084,26 +1084,33 @@ export default function GraveMapping({
         const dy = mapY - centerY;
         const plotX = centerX + dx * Math.cos(radians) + dy * Math.sin(radians);
         const plotY = centerY - dx * Math.sin(radians) + dy * Math.cos(radians);
+        const left = position.x;
+        const right = position.x + position.width;
+        const top = position.y;
+        const bottom = position.y + position.height;
         if (
-          plotX >= position.x - hitToleranceX &&
-          plotX <= position.x + position.width + hitToleranceX &&
-          plotY >= position.y - hitToleranceY &&
-          plotY <= position.y + position.height + hitToleranceY
+          plotX >= left &&
+          plotX <= right &&
+          plotY >= top &&
+          plotY <= bottom
         ) {
           return plot;
         }
+        const distanceX = Math.max(left - plotX, 0, plotX - right) *
+          viewport.width / mapSize.width * transform.zoom;
+        const distanceY = Math.max(top - plotY, 0, plotY - bottom) *
+          viewport.height / mapSize.height * transform.zoom;
+        const distanceSquared = distanceX * distanceX + distanceY * distanceY;
+        if (distanceSquared < nearestDistanceSquared) {
+          nearestDistanceSquared = distanceSquared;
+          nearestHit = plot;
+        }
       }
-      return null;
+      return nearestHit;
     };
 
     return PanResponder.create({
       onStartShouldSetPanResponder: (event) => {
-        const touch = event.nativeEvent.touches[0];
-        return routePickMode === 'start' ||
-          event.nativeEvent.touches.length > 1 ||
-          Boolean(touch && (isRouteStartTouch(touch) || findPlotAtTouch(touch)));
-      },
-      onStartShouldSetPanResponderCapture: (event) => {
         const touch = event.nativeEvent.touches[0];
         return routePickMode === 'start' ||
           event.nativeEvent.touches.length > 1 ||
