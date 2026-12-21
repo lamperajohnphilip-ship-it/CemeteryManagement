@@ -44,6 +44,14 @@ const uniqueAllowedOrigins = Array.from(new Set(configuredAllowedOrigins));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   transpilePackages: ['@repo/portal-shared'],
+  images: {
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: '**.public.blob.vercel-storage.com',
+      },
+    ],
+  },
   ...(isDev ? { allowedDevOrigins: uniqueAllowedOrigins } : {}),
   experimental: {
     // Allow large shared cemetery map JSON payloads (containing base64 grave photos) through proxy.ts without truncation

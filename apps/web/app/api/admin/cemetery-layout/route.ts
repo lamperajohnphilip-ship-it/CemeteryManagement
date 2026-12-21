@@ -6,6 +6,7 @@ import {
   isCemeteryMaps,
   getDefaultCemeteryRoads,
   normalizeLegacyCemeteryLandmarks,
+  KEEP_EXISTING_PHOTO_SENTINEL,
   type CemeteryMap,
 } from '../../../../lib/cemetery-map';
 import { prisma } from '../../../../lib/prisma';
@@ -146,6 +147,108 @@ function unauthorizedResponse(error: unknown) {
     );
   }
   return null;
+}
+
+function hasKeepPhotoSentinel(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  for (const map of value) {
+    if (!map || typeof map !== 'object') continue;
+    const plots = (map as { plots?: unknown }).plots;
+    if (!Array.isArray(plots)) continue;
+    for (const plot of plots) {
+      if (!plot || typeof plot !== 'object') continue;
+      const people = (plot as { people?: unknown }).people;
+      if (!Array.isArray(people)) continue;
+      for (const person of people) {
+        if (
+          person &&
+          typeof person === 'object' &&
+          (person as { photoDataUrl?: unknown }).photoDataUrl === KEEP_EXISTING_PHOTO_SENTINEL
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function mergePreservedPhotos(incomingMaps: unknown, existingDraft: unknown): unknown {
+  if (!Array.isArray(incomingMaps) || !Array.isArray(existingDraft)) {
+    return incomingMaps;
+  }
+  const byComposite = new Map<string, string>();
+  const byPersonId = new Map<string, string>();
+  for (const map of existingDraft) {
+    if (!map || typeof map !== 'object') continue;
+    const m = map as { id?: unknown; plots?: unknown };
+    if (typeof m.id !== 'string' || !Array.isArray(m.plots)) continue;
+    for (const plot of m.plots) {
+      if (!plot || typeof plot !== 'object') continue;
+      const pl = plot as { id?: unknown; people?: unknown };
+      if (typeof pl.id !== 'string' || !Array.isArray(pl.people)) continue;
+      for (const person of pl.people) {
+        if (!person || typeof person !== 'object') continue;
+        const p = person as { id?: unknown; photoDataUrl?: unknown };
+        if (typeof p.id === 'string' && typeof p.photoDataUrl === 'string' && p.photoDataUrl) {
+          byComposite.set(`${m.id}::${pl.id}::${p.id}`, p.photoDataUrl);
+          if (!byPersonId.has(p.id)) byPersonId.set(p.id, p.photoDataUrl);
+        }
+      }
+    }
+  }
+
+  return incomingMaps.map(map => {
+    if (!map || typeof map !== 'object') return map;
+    const m = map as Record<string, unknown>;
+    if (typeof m.id !== 'string' || !Array.isArray(m.plots)) return map;
+    return {
+      ...m,
+      plots: m.plots.map(plot => {
+        if (!plot || typeof plot !== 'object') return plot;
+        const pl = plot as Record<string, unknown>;
+        if (typeof pl.id !== 'string' || !Array.isArray(pl.people)) return plot;
+        return {
+          ...pl,
+          people: pl.people.map(person => {
+            if (!person || typeof person !== 'object') return person;
+            const p = person as Record<string, unknown>;
+            if (p.photoDataUrl !== KEEP_EXISTING_PHOTO_SENTINEL) return person;
+            const restored =
+              (typeof p.id === 'string'
+                ? byComposite.get(`${m.id}::${pl.id}::${p.id}`) ?? byPersonId.get(p.id)
+                : '') ?? '';
+            return { ...p, photoDataUrl: restored };
+          }),
+        };
+      }),
+    };
+  });
+}
+
+async function readRecentHistory() {
+  const revisions = await prisma.cemeteryMapRevision.findMany({
+    where: { cemetery: CEMETERY_KEY },
+    orderBy: { createdAt: 'desc' },
+    take: MAX_HISTORY_ITEMS,
+    select: { id: true, changedBy: true, createdAt: true },
+  });
+  const adminIds = [...new Set(revisions.map(revision => revision.changedBy))];
+  const admins = adminIds.length
+    ? await prisma.admin.findMany({
+        where: { id: { in: adminIds } },
+        select: { id: true, name: true, email: true },
+      })
+    : [];
+  const adminById = new Map(admins.map(admin => [admin.id, admin]));
+  return revisions.map(revision => ({
+    id: revision.id,
+    changedAt: revision.createdAt.toISOString(),
+    changedBy:
+      adminById.get(revision.changedBy)?.name ||
+      adminById.get(revision.changedBy)?.email ||
+      'Administrator',
+  }));
 }
 
 async function trimRevisionHistory(client: Prisma.TransactionClient | typeof prisma) {
@@ -351,23 +454,27 @@ export async function PUT(request: Request) {
     );
   }
 
-  const maps = normalizeLegacyCemeteryLandmarks(body.maps);
-  if (!isCemeteryMapPayload(maps)) {
-    return NextResponse.json(
-      { success: false, error: 'Cemetery map data has an invalid format.' },
-      { status: 400 },
-    );
-  }
-
-  const snapshot = toMapSnapshot(maps);
+  const needsPhotoMerge = hasKeepPhotoSentinel(body.maps);
   try {
     // Use direct atomic optimistic-concurrency queries (no long interactive transaction)
     // so large map payloads with photos never hit Prisma transaction timeouts over Supabase pooler.
     const current = await prisma.cemeteryMapState.findUnique({
       where: { cemetery: CEMETERY_KEY },
-      select: { id: true, updatedAt: true },
+      select: { id: true, updatedAt: true, ...(needsPhotoMerge ? { draftData: true } : {}) },
     });
 
+    const rawMaps = needsPhotoMerge
+      ? mergePreservedPhotos(body.maps, (current as { draftData?: unknown } | null)?.draftData)
+      : body.maps;
+    const maps = normalizeLegacyCemeteryLandmarks(rawMaps);
+    if (!isCemeteryMapPayload(maps)) {
+      return NextResponse.json(
+        { success: false, error: 'Cemetery map data has an invalid format.' },
+        { status: 400 },
+      );
+    }
+
+    const snapshot = toMapSnapshot(maps);
     let savedState: { id: string; updatedAt: Date };
 
     if (body.expectedUpdatedAt === null) {
@@ -435,6 +542,7 @@ export async function PUT(request: Request) {
     }
 
     // Save compact revision history (max 3 copies) outside the main write
+    let history: Array<{ id: string; changedAt: string; changedBy: string }> = [];
     try {
       await prisma.cemeteryMapRevision.create({
         data: {
@@ -445,6 +553,7 @@ export async function PUT(request: Request) {
         },
       });
       await trimRevisionHistory(prisma);
+      history = await readRecentHistory();
     } catch (revErr) {
       console.warn('Non-fatal warning saving cemetery revision history:', revErr);
     }
@@ -453,6 +562,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({
       success: true,
       updatedAt: savedState.updatedAt.toISOString(),
+      history,
     });
   } catch (error) {
     if (

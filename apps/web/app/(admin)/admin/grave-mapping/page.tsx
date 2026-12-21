@@ -37,6 +37,7 @@ import {
   getGraveLayerPerson,
   getGraveLayerStatus,
   isCemeteryMaps,
+  KEEP_EXISTING_PHOTO_SENTINEL,
   normalizeLegacyCemeteryLandmarks,
   type CemeteryLandmark,
   type CemeteryLandmarkType,
@@ -225,7 +226,14 @@ async function readSharedMapResponse(response: Response): Promise<SharedMapRespo
   try {
     payload = await response.json();
   } catch {
-    throw new Error('The shared map service returned an invalid response.');
+    if (response.status === 413) {
+      throw new Error('Map data exceeded the server upload size limit (HTTP 413).');
+    }
+    throw new Error(
+      response.status
+        ? `The shared map service returned an invalid response (HTTP ${response.status}).`
+        : 'The shared map service returned an invalid response.',
+    );
   }
   if (!payload || typeof payload !== 'object') {
     throw new Error('The shared map service returned an invalid response.');
@@ -374,6 +382,7 @@ export default function GraveMappingPage() {
   const [historyPage, setHistoryPage] = useState(1);
   const historyPageSize = 6;
   const updatedAtRef = useRef<string | null>(null);
+  const savedPhotosRef = useRef<Map<string, string>>(new Map());
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const editSnapshotRef = useRef<CemeteryMap[] | null>(null);
   const undoStackRef = useRef<MapLayoutSnapshot[]>([]);
@@ -710,6 +719,17 @@ export default function GraveMappingPage() {
         const restoredMaps = restoreMapsWithLowerCemeteryPlots(sharedMaps);
         const restoredHistory = readSharedMapHistory(shared.history);
         if (cancelled) return;
+        const photoSnapshot = new Map<string, string>();
+        for (const m of restoredMaps) {
+          for (const pl of m.plots) {
+            for (const p of pl.people) {
+              if (p.photoDataUrl) {
+                photoSnapshot.set(`${m.id}::${pl.id}::${p.id}`, p.photoDataUrl);
+              }
+            }
+          }
+        }
+        savedPhotosRef.current = photoSnapshot;
         updatedAtRef.current = shared.updatedAt;
         skipFirstSaveRef.current =
           JSON.stringify(restoredMaps) === JSON.stringify(sharedMaps);
@@ -750,6 +770,23 @@ export default function GraveMappingPage() {
     }
 
     const mapsSnapshot = maps;
+    // Strip unchanged base64 photos so PUT payload stays compact (~120 KB) under Vercel's 4.5 MB limit
+    const compactMapsPayload = mapsSnapshot.map(m => ({
+      ...m,
+      plots: m.plots.map(pl => ({
+        ...pl,
+        people: pl.people.map(p => {
+          if (
+            p.photoDataUrl &&
+            p.photoDataUrl.startsWith('data:') &&
+            savedPhotosRef.current.get(`${m.id}::${pl.id}::${p.id}`) === p.photoDataUrl
+          ) {
+            return { ...p, photoDataUrl: KEEP_EXISTING_PHOTO_SENTINEL };
+          }
+          return p;
+        }),
+      })),
+    }));
     setSaveStatus('saving');
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       if (saveBlockedRef.current) return;
@@ -758,7 +795,7 @@ export default function GraveMappingPage() {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            maps: mapsSnapshot,
+            maps: compactMapsPayload,
             expectedUpdatedAt: updatedAtRef.current,
           }),
         });
@@ -767,19 +804,35 @@ export default function GraveMappingPage() {
           throw new Error('The shared map service did not return a version.');
         }
         updatedAtRef.current = result.updatedAt;
+        const nextSavedPhotos = new Map<string, string>();
+        for (const m of mapsSnapshot) {
+          for (const pl of m.plots) {
+            for (const p of pl.people) {
+              if (p.photoDataUrl) {
+                nextSavedPhotos.set(`${m.id}::${pl.id}::${p.id}`, p.photoDataUrl);
+              }
+            }
+          }
+        }
+        savedPhotosRef.current = nextSavedPhotos;
         setStorageError('');
         setSaveStatus('saved');
-        try {
-          const historyResponse = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
-          const historyResult = await readSharedMapResponse(historyResponse);
-          setHistory(readSharedMapHistory(historyResult.history));
+        if (Array.isArray(result.history)) {
+          setHistory(readSharedMapHistory(result.history));
           setHistoryError('');
-        } catch (error) {
-          setHistoryError(
-            error instanceof Error
-              ? `Could not refresh map history: ${error.message}`
-              : 'Could not refresh map history.',
-          );
+        } else {
+          try {
+            const historyResponse = await fetch('/api/admin/cemetery-layout', { cache: 'no-store' });
+            const historyResult = await readSharedMapResponse(historyResponse);
+            setHistory(readSharedMapHistory(historyResult.history));
+            setHistoryError('');
+          } catch (error) {
+            setHistoryError(
+              error instanceof Error
+                ? `Could not refresh map history: ${error.message}`
+                : 'Could not refresh map history.',
+            );
+          }
         }
       } catch (error) {
         saveBlockedRef.current = true;
@@ -1603,9 +1656,28 @@ export default function GraveMappingPage() {
           ctx.fillRect(0, 0, targetW, targetH);
           ctx.drawImage(img, 0, 0, targetW, targetH);
           const compressed = canvas.toDataURL('image/jpeg', 0.76);
-          const photoDataUrl = compressed.length < rawDataUrl.length ? compressed : rawDataUrl;
-          setPersonDraft(current => current ? { ...current, photoDataUrl } : current);
+          const candidateDataUrl = compressed.length < rawDataUrl.length ? compressed : rawDataUrl;
+          // Show instant preview, then upload to Vercel Blob so map JSON stays tiny (~120 KB)
+          setPersonDraft(current => current ? { ...current, photoDataUrl: candidateDataUrl } : current);
           setPhotoError('');
+          void fetch('/api/admin/grave-photos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dataUrl: candidateDataUrl }),
+          })
+            .then(async res => {
+              const data = await res.json().catch(() => null);
+              if (res.ok && data?.success && typeof data.url === 'string') {
+                setPersonDraft(current =>
+                  current && current.photoDataUrl === candidateDataUrl
+                    ? { ...current, photoDataUrl: data.url }
+                    : current,
+                );
+              }
+            })
+            .catch(() => {
+              // Keep compressed base64 fallback seamlessly
+            });
         } catch {
           setPersonDraft(current => current ? { ...current, photoDataUrl: rawDataUrl } : current);
           setPhotoError('');

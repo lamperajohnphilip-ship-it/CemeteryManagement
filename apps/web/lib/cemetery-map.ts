@@ -295,6 +295,20 @@ function isValidGridCellSize(value: unknown): boolean {
   );
 }
 
+export const KEEP_EXISTING_PHOTO_SENTINEL = '__KEEP_EXISTING_PHOTO__';
+
+export function isValidGravePhotoUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value === '') return true;
+  if (value.length <= 2048 && /^https:\/\/[^\s"'<>]+$/i.test(value)) {
+    return true;
+  }
+  return (
+    value.length <= 1_400_000 &&
+    /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(value)
+  );
+}
+
 function isGravePerson(value: unknown): value is GravePerson {
   if (!value || typeof value !== 'object') return false;
   const person = value as Record<string, unknown>;
@@ -303,13 +317,11 @@ function isGravePerson(value: unknown): value is GravePerson {
     typeof person.name === 'string' &&
     typeof person.birthDate === 'string' &&
     typeof person.deathDate === 'string' &&
-    typeof person.photoDataUrl === 'string' &&
+    isValidGravePhotoUrl(person.photoDataUrl) &&
     (person.layerIndex === undefined ||
       (Number.isInteger(person.layerIndex) && (person.layerIndex as number) >= 0 && (person.layerIndex as number) < 100)) &&
     (person.memorialText === undefined ||
-      (typeof person.memorialText === 'string' && person.memorialText.length <= 240)) &&
-    (person.photoDataUrl === '' ||
-      /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl))
+      (typeof person.memorialText === 'string' && person.memorialText.length <= 240))
   );
 }
 
@@ -615,10 +627,7 @@ export function isPublicCemeteryMaps(value: unknown): value is PublicCemeteryMap
                   (Number.isInteger(person.layerIndex) && person.layerIndex >= 0 && person.layerIndex < 100)) &&
                 typeof person.deathDate === 'string' &&
                 person.deathDate.length <= 32 &&
-                typeof person.photoDataUrl === 'string' &&
-                person.photoDataUrl.length <= 1_400_000 &&
-                (person.photoDataUrl === '' ||
-                  /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(person.photoDataUrl)) &&
+                isValidGravePhotoUrl(person.photoDataUrl) &&
                 (person.memorialText === undefined ||
                   (typeof person.memorialText === 'string' && person.memorialText.length <= 240)),
             ),
