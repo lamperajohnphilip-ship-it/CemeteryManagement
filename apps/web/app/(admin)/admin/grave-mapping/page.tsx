@@ -204,6 +204,8 @@ interface SharedMapRevision {
   changedBy: string;
 }
 
+class SharedMapConflictError extends Error {}
+
 function isSharedMapRevision(value: unknown): value is SharedMapRevision {
   if (!value || typeof value !== 'object') return false;
   const revision = value as Record<string, unknown>;
@@ -241,6 +243,9 @@ async function readSharedMapResponse(response: Response): Promise<SharedMapRespo
 
   const result = payload as SharedMapResponse;
   if (!response.ok) {
+    if (response.status === 409) {
+      throw new SharedMapConflictError(result.error || 'The shared map was updated elsewhere.');
+    }
     throw new Error(result.error || 'Could not access shared cemetery maps.');
   }
   return result;
@@ -375,6 +380,7 @@ export default function GraveMappingPage() {
   const [renamedPublicationStatus, setRenamedPublicationStatus] = useState<'published' | 'creating'>('published');
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState('');
+  const [isSharedMapConflictOpen, setIsSharedMapConflictOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'loading' | 'saved' | 'saving' | 'error'>('loading');
   const [history, setHistory] = useState<SharedMapRevision[]>([]);
   const [historyError, setHistoryError] = useState('');
@@ -970,13 +976,17 @@ export default function GraveMappingPage() {
         }
       } catch (error) {
         saveBlockedRef.current = true;
-        setStorageReady(false);
         setSaveStatus('error');
-        setStorageError(
-          error instanceof Error
-            ? `Could not save shared map data: ${error.message}`
-            : 'Could not save shared map data.',
-        );
+        if (error instanceof SharedMapConflictError) {
+          setIsSharedMapConflictOpen(true);
+        } else {
+          setStorageReady(false);
+          setStorageError(
+            error instanceof Error
+              ? `Could not save shared map data: ${error.message}`
+              : 'Could not save shared map data.',
+          );
+        }
       }
     });
   }, [isMapEditing, maps, storageReady]);
@@ -3361,6 +3371,36 @@ export default function GraveMappingPage() {
               <span>Preparing the selected layout…</span>
             </div>
           </div>
+        </div>
+      )}
+      {isSharedMapConflictOpen && (
+        <div className={styles.modalBackdrop} role="presentation">
+          <section
+            className={`${styles.modal} ${styles.mapConflictModal}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-conflict-title"
+            aria-describedby="map-conflict-message"
+          >
+            <span className={styles.mapConflictIcon} aria-hidden="true">i</span>
+            <h2 id="map-conflict-title" className={styles.mapConflictTitle}>
+              Map updated elsewhere
+            </h2>
+            <p id="map-conflict-message" className={styles.mapConflictMessage}>
+              A newer version of this map was saved while you were editing. Your changes were not
+              saved. Reload the latest map to continue, then reapply your edits if needed.
+            </p>
+            <div className={`${styles.modalActions} ${styles.mapConflictActions}`}>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={() => window.location.reload()}
+                autoFocus
+              >
+                Reload latest map
+              </button>
+            </div>
+          </section>
         </div>
       )}
       {photoPreview && (

@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Cemetery Management",
+    "name": "Eternal Rest",
     "slug": "mobile",
-    "version": "1.0.3",
+    "version": "1.0.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "com.cemeterymanagement.mobile",
-      "versionCode": 4,
+      "versionCode": 9,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",

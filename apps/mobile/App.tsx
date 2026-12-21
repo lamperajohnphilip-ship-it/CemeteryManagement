@@ -410,7 +410,7 @@ export default function App() {
             ]}
           >
             <Image
-              source={require('./assets/splash-icon.png')}
+              source={require('./assets/icon.png')}
               style={styles.launchLogo}
               resizeMode="contain"
             />
@@ -426,7 +426,7 @@ export default function App() {
               }],
             }}
           >
-            <Text style={styles.launchTitle}>Cemetery Management</Text>
+            <Text style={styles.launchTitle}>Eternal Rest</Text>
             <Text style={styles.launchSubtitle}>Jasaan Cemetery Portal</Text>
           </Animated.View>
         </Animated.View>

@@ -2470,6 +2470,43 @@
   animation: mappingDialogIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+.mapConflictModal {
+  width: min(100%, 460px);
+  text-align: center;
+}
+
+.mapConflictIcon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  margin: 0 auto 14px;
+  border: 1px solid var(--status-warn-border);
+  border-radius: 50%;
+  background: var(--status-warn-bg);
+  color: var(--brass-text);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.mapConflictTitle {
+  margin: 0;
+  color: var(--admin-text-main);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.mapConflictMessage {
+  margin: 10px 0 0;
+  color: var(--admin-text-muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.mapConflictActions {
+  justify-content: center;
+}
+
 .residentModal {
   width: min(100%, 560px);
   max-height: min(92vh, 820px);

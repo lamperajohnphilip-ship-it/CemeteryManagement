@@ -426,6 +426,13 @@ export default function GraveMapping({
   const [mapViewportSize, setMapViewportSize] = useState({ width: 0, height: 0 });
   const [mapViewportOrigin, setMapViewportOrigin] = useState({ x: 0, y: 0 });
   const mapViewportRef = useRef<View>(null);
+  const measureMapViewportOrigin = useCallback(() => {
+    mapViewportRef.current?.measureInWindow((x, y) => {
+      setMapViewportOrigin((current) => (
+        current.x === x && current.y === y ? current : { x, y }
+      ));
+    });
+  }, []);
   const overviewEnter = useRef(new Animated.Value(0)).current;
   const mapCardEntrance = useRef(new Map<string, Animated.Value>()).current;
   const mapSwitchEnter = useRef(new Animated.Value(0)).current;
@@ -612,8 +619,21 @@ export default function GraveMapping({
       duration: 520,
       delay: 100,
       useNativeDriver: true,
-    }).start();
-  }, [selectedMapId]);
+    }).start(({ finished }) => {
+      if (finished) requestAnimationFrame(measureMapViewportOrigin);
+    });
+  }, [measureMapViewportOrigin, selectedMapId]);
+
+  useEffect(() => {
+    if (!selectedMapId) return;
+    const frame = requestAnimationFrame(measureMapViewportOrigin);
+    return () => cancelAnimationFrame(frame);
+  }, [
+    measureMapViewportOrigin,
+    selectedMap?.ground?.height,
+    selectedMap?.ground?.width,
+    selectedMapId,
+  ]);
 
   useEffect(() => {
     if (!selectedMap || !locateGraveData) return;
@@ -1072,6 +1092,12 @@ export default function GraveMapping({
       ) / viewport.height * mapSize.height;
       let nearestHit: Plot | null = null;
       let nearestDistanceSquared = MAP_TAP_HIT_SLOP * MAP_TAP_HIT_SLOP;
+      const mapPointToScreen = (x: number, y: number) => ({
+        x: (x / mapSize.width * viewport.width - viewport.width / 2) * transform.zoom +
+          viewport.width / 2 + transform.x,
+        y: (y / mapSize.height * viewport.height - viewport.height / 2) * transform.zoom +
+          viewport.height / 2 + transform.y,
+      });
 
       for (let index = selectedMap.plots.length - 1; index >= 0; index -= 1) {
         const plot = selectedMap.plots[index];
@@ -1096,11 +1122,41 @@ export default function GraveMapping({
         ) {
           return plot;
         }
-        const distanceX = Math.max(left - plotX, 0, plotX - right) *
-          viewport.width / mapSize.width * transform.zoom;
-        const distanceY = Math.max(top - plotY, 0, plotY - bottom) *
-          viewport.height / mapSize.height * transform.zoom;
-        const distanceSquared = distanceX * distanceX + distanceY * distanceY;
+        const corners = [
+          { x: left, y: top },
+          { x: right, y: top },
+          { x: right, y: bottom },
+          { x: left, y: bottom },
+        ].map((point) => {
+          const offsetX = point.x - centerX;
+          const offsetY = point.y - centerY;
+          return mapPointToScreen(
+            centerX + offsetX * Math.cos(radians) - offsetY * Math.sin(radians),
+            centerY + offsetX * Math.sin(radians) + offsetY * Math.cos(radians),
+          );
+        });
+        let distanceSquared = Number.POSITIVE_INFINITY;
+        for (let edgeIndex = 0; edgeIndex < corners.length; edgeIndex += 1) {
+          const start = corners[edgeIndex];
+          const end = corners[(edgeIndex + 1) % corners.length];
+          if (!start || !end) continue;
+          const edgeX = end.x - start.x;
+          const edgeY = end.y - start.y;
+          const edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
+          const projection = edgeLengthSquared === 0
+            ? 0
+            : Math.max(0, Math.min(1, (
+              (screenX - start.x) * edgeX + (screenY - start.y) * edgeY
+            ) / edgeLengthSquared));
+          const nearestX = start.x + projection * edgeX;
+          const nearestY = start.y + projection * edgeY;
+          const distanceX = screenX - nearestX;
+          const distanceY = screenY - nearestY;
+          distanceSquared = Math.min(
+            distanceSquared,
+            distanceX * distanceX + distanceY * distanceY,
+          );
+        }
         if (distanceSquared < nearestDistanceSquared) {
           nearestDistanceSquared = distanceSquared;
           nearestHit = plot;
@@ -1812,11 +1868,7 @@ export default function GraveMapping({
           setMapViewportSize((current) => (
             current.width === width && current.height === height ? current : { width, height }
           ));
-          mapViewportRef.current?.measureInWindow((x, y) => {
-            setMapViewportOrigin((current) => (
-              current.x === x && current.y === y ? current : { x, y }
-            ));
-          });
+          measureMapViewportOrigin();
         }}
       >
         <Animated.View
