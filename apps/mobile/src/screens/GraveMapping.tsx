@@ -110,10 +110,16 @@ const STATUS_FILTERS: { value: 'all' | PlotStatus; label: string }[] = [
 ];
 
 const STATUS_COLORS: Record<PlotStatus, string> = {
-  available: '#6E9A72',
-  occupied: '#A6B99A',
-  reserved: '#6B9DA1',
-  maintenance: '#C59B5F',
+  available: '#16A34A',
+  occupied: '#64748B',
+  reserved: '#2563EB',
+  maintenance: '#D97706',
+};
+const PLOT_STATUS_STROKES: Record<PlotStatus, string> = {
+  available: '#15803D',
+  occupied: '#57534E',
+  reserved: '#1D4ED8',
+  maintenance: '#B45309',
 };
 const MAP_TAP_HIT_SLOP = 8;
 const MAP_TAP_MOVE_THRESHOLD = 10;
@@ -1260,10 +1266,33 @@ export default function GraveMapping({
             <Stop offset="0.5" stopColor="#99A974" />
             <Stop offset="1" stopColor="#AAB78A" />
           </LinearGradient>
-          <LinearGradient id="cemetery-plot" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#E7E8DF" />
-            <Stop offset="0.62" stopColor="#CFD1C7" />
-            <Stop offset="1" stopColor="#A7AA9D" />
+          <LinearGradient id="plot-available" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#16A34A" />
+            <Stop offset="0.22" stopColor="#16A34A" />
+            <Stop offset="0.221" stopColor="#ECFDF3" />
+            <Stop offset="0.68" stopColor="#D1FAE5" />
+            <Stop offset="1" stopColor="#A7F3D0" />
+          </LinearGradient>
+          <LinearGradient id="plot-occupied" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#64748B" />
+            <Stop offset="0.22" stopColor="#64748B" />
+            <Stop offset="0.221" stopColor="#ECE9E2" />
+            <Stop offset="0.68" stopColor="#D6D1C7" />
+            <Stop offset="1" stopColor="#B8B1A4" />
+          </LinearGradient>
+          <LinearGradient id="plot-reserved" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#2563EB" />
+            <Stop offset="0.22" stopColor="#2563EB" />
+            <Stop offset="0.221" stopColor="#EFF6FF" />
+            <Stop offset="0.68" stopColor="#DBEAFE" />
+            <Stop offset="1" stopColor="#BFDBFE" />
+          </LinearGradient>
+          <LinearGradient id="plot-maintenance" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#D97706" />
+            <Stop offset="0.22" stopColor="#D97706" />
+            <Stop offset="0.221" stopColor="#FFFBEB" />
+            <Stop offset="0.68" stopColor="#FEF3C7" />
+            <Stop offset="1" stopColor="#FDE68A" />
           </LinearGradient>
         </Defs>
         <Rect width={mapSize.width} height={mapSize.height} fill="url(#cemetery-ground)" />
@@ -1329,9 +1358,9 @@ export default function GraveMapping({
                 width={position.width}
                 height={position.height}
                 rx={1.5}
-                fill={plot.referenceBlue ? '#C6D9D9' : 'url(#cemetery-plot)'}
+                fill={`url(#plot-${plot.status})`}
                 opacity={visible ? 1 : 0.2}
-                stroke={selected ? '#14532D' : '#777A72'}
+                stroke={selected ? '#F3CA57' : PLOT_STATUS_STROKES[plot.status]}
                 strokeWidth={selected ? 4 : 1}
                 onPress={() => selectSearchResult(plot)}
               />
@@ -2139,7 +2168,16 @@ export default function GraveMapping({
                 ]}
               >
                 {filter.value !== 'all' && (
-                  <View style={[styles.statusDot, { backgroundColor: active ? colors.stone : STATUS_COLORS[filter.value] }]} />
+                  <View
+                    style={[
+                      styles.statusDot,
+                      {
+                        backgroundColor: STATUS_COLORS[filter.value],
+                        borderWidth: active ? 1.5 : 0,
+                        borderColor: '#FFFFFF',
+                      },
+                    ]}
+                  />
                 )}
                 <NativeText style={{ color: active ? colors.stone : colors.textMuted }}>
                   {filter.label}

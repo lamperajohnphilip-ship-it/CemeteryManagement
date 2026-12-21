@@ -22,6 +22,7 @@ import Svg, {
   LinearGradient,
   Path,
   RadialGradient,
+  Rect,
   Stop,
 } from 'react-native-svg';
 import { themeColors, Theme } from '../../App';
@@ -115,6 +116,9 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
 ];
 
 const AUTO_ADVANCE_MS = 7500;
+const HERO_FLORAL_ASPECT_RATIO = 1376 / 768;
+const HERO_FLORAL_IVORY = require('../../assets/memorial-hero-ivory.jpg');
+const HERO_FLORAL_DARK = require('../../assets/memorial-hero-floral.jpg');
 
 function BotanicalFloralDivider({
   isDark,
@@ -191,10 +195,12 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
   const [activeIndex, setActiveIndex] = useState(0);
   const [autoPlay, setAutoPlay] = useState(true);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [heroLayoutHeight, setHeroLayoutHeight] = useState(isWide ? 480 : 620);
 
   const slideFade = useRef(new Animated.Value(1)).current;
   const progressAnim = useRef(new Animated.Value(0)).current;
   const pulseDotAnim = useRef(new Animated.Value(1)).current;
+  const floralSwayAnim = useRef(new Animated.Value(0)).current;
 
   const activeSlide = SHOWCASE_SLIDES[activeIndex] ?? SHOWCASE_SLIDES[0]!;
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
@@ -238,6 +244,28 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
     return () => loop.stop();
   }, [pulseDotAnim]);
 
+  // Gentle botanical framing sway matching web heroFloralLeft / heroFloralRight
+  useEffect(() => {
+    const swayLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floralSwayAnim, {
+          toValue: 1,
+          duration: 6500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(floralSwayAnim, {
+          toValue: 0,
+          duration: 6500,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    swayLoop.start();
+    return () => swayLoop.stop();
+  }, [floralSwayAnim]);
+
   // Animated progress bar + auto-advance tour
   useEffect(() => {
     progressAnim.stopAnimation();
@@ -268,6 +296,33 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
   });
 
   const dividerWidth = Math.min(300, Math.max(220, viewportWidth - 64));
+  const heroFloralSource = isDark ? HERO_FLORAL_DARK : HERO_FLORAL_IVORY;
+  const heroFloralImageWidth = Math.max(
+    Math.ceil(heroLayoutHeight * HERO_FLORAL_ASPECT_RATIO),
+    viewportWidth
+  );
+  const leftFloralWidth = isWide
+    ? Math.min(380, Math.max(220, Math.round(viewportWidth * 0.29)))
+    : Math.min(148, Math.max(112, Math.round(viewportWidth * 0.34)));
+  const rightFloralWidth = isWide
+    ? Math.min(350, Math.max(200, Math.round(viewportWidth * 0.27)))
+    : Math.min(138, Math.max(104, Math.round(viewportWidth * 0.32)));
+  const leftFloralTranslateX = floralSwayAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 3],
+  });
+  const leftFloralTranslateY = floralSwayAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -4],
+  });
+  const rightFloralTranslateX = floralSwayAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -3],
+  });
+  const rightFloralTranslateY = floralSwayAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 4],
+  });
 
   return (
     <View style={[styles.container, { backgroundColor: colors.appBg }]}>
@@ -279,9 +334,113 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
         <View style={styles.topLine} />
 
         {/* ============================================================
-            HERO SECTION (Matches Web Home Layout)
+            HERO SECTION (Matches Web Home Layout & Botanical Background)
            ============================================================ */}
-        <View style={styles.heroSection}>
+        <View
+          style={styles.heroBackdropWrapper}
+          onLayout={(event) => {
+            const measuredHeight = Math.round(event.nativeEvent.layout.height);
+            if (measuredHeight > 0 && Math.abs(measuredHeight - heroLayoutHeight) > 4) {
+              setHeroLayoutHeight(measuredHeight);
+            }
+          }}
+        >
+          {/* Edge-Pinned Photorealistic Floral Framing (Matches Web /memorial-hero-ivory.jpg) */}
+          <View style={styles.heroFloralLayer} pointerEvents="none">
+            <Animated.View
+              style={[
+                styles.heroFloralLeft,
+                {
+                  width: leftFloralWidth,
+                  opacity: isDark ? 0.34 : isWide ? 0.72 : 0.62,
+                  transform: [
+                    { translateX: leftFloralTranslateX },
+                    { translateY: leftFloralTranslateY },
+                  ],
+                },
+              ]}
+            >
+              <Image
+                source={heroFloralSource}
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  width: heroFloralImageWidth,
+                  height: heroLayoutHeight,
+                }}
+                resizeMode="cover"
+              />
+            </Animated.View>
+
+            <Animated.View
+              style={[
+                styles.heroFloralRight,
+                {
+                  width: rightFloralWidth,
+                  opacity: isDark ? 0.3 : isWide ? 0.68 : 0.58,
+                  transform: [
+                    { translateX: rightFloralTranslateX },
+                    { translateY: rightFloralTranslateY },
+                  ],
+                },
+              ]}
+            >
+              <Image
+                source={heroFloralSource}
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 0,
+                  width: heroFloralImageWidth,
+                  height: heroLayoutHeight,
+                }}
+                resizeMode="cover"
+              />
+            </Animated.View>
+
+            {/* Soft Edge-to-Center Ivory/Dark Feather + Subtle Emerald & Brass Glow */}
+            <Svg
+              width="100%"
+              height="100%"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              style={StyleSheet.absoluteFill}
+            >
+              <Defs>
+                <LinearGradient id="mobHeroHorizontalFeather" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <Stop offset="0%" stopColor={colors.appBg} stopOpacity="0" />
+                  <Stop offset={isWide ? '17%' : '14%'} stopColor={colors.appBg} stopOpacity="0.14" />
+                  <Stop offset={isWide ? '31%' : '32%'} stopColor={colors.appBg} stopOpacity="0.88" />
+                  <Stop offset="50%" stopColor={colors.appBg} stopOpacity="0.96" />
+                  <Stop offset={isWide ? '69%' : '68%'} stopColor={colors.appBg} stopOpacity="0.88" />
+                  <Stop offset={isWide ? '83%' : '86%'} stopColor={colors.appBg} stopOpacity="0.14" />
+                  <Stop offset="100%" stopColor={colors.appBg} stopOpacity="0" />
+                </LinearGradient>
+                <LinearGradient id="mobHeroVerticalFeather" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <Stop offset="0%" stopColor={colors.appBg} stopOpacity="0.16" />
+                  <Stop offset="10%" stopColor={colors.appBg} stopOpacity="0" />
+                  <Stop offset="76%" stopColor={colors.appBg} stopOpacity="0" />
+                  <Stop offset="92%" stopColor={colors.appBg} stopOpacity="0.78" />
+                  <Stop offset="100%" stopColor={colors.appBg} stopOpacity="1" />
+                </LinearGradient>
+                <RadialGradient id="mobHeroEmeraldGlow" cx="50%" cy="24%" rx="48%" ry="34%">
+                  <Stop offset="0%" stopColor="#347B58" stopOpacity={isDark ? '0.14' : '0.07'} />
+                  <Stop offset="100%" stopColor="#347B58" stopOpacity="0" />
+                </RadialGradient>
+                <RadialGradient id="mobHeroBrassGlow" cx="50%" cy="78%" rx="44%" ry="30%">
+                  <Stop offset="0%" stopColor="#C59B5F" stopOpacity={isDark ? '0.1' : '0.06'} />
+                  <Stop offset="100%" stopColor="#C59B5F" stopOpacity="0" />
+                </RadialGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100" height="100" fill="url(#mobHeroHorizontalFeather)" />
+              <Rect x="0" y="0" width="100" height="100" fill="url(#mobHeroVerticalFeather)" />
+              <Rect x="0" y="0" width="100" height="100" fill="url(#mobHeroEmeraldGlow)" />
+              <Rect x="0" y="0" width="100" height="100" fill="url(#mobHeroBrassGlow)" />
+            </Svg>
+          </View>
+
+          <View style={styles.heroSection}>
           {/* Eyebrow Branding Pill */}
           <View style={styles.heroEyebrowPill}>
             <Text style={styles.heroEyebrowText}>
@@ -352,6 +511,7 @@ export default function Dashboard({ baseUrl, onNavigate, theme = 'light' }: Scre
                 <Text style={styles.statLabel}>{stat.label}</Text>
               </View>
             ))}
+          </View>
           </View>
         </View>
 
@@ -606,9 +766,36 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
     },
 
     /* ── Hero Section ── */
+    heroBackdropWrapper: {
+      position: 'relative',
+      width: '100%',
+      overflow: 'hidden',
+      backgroundColor: colors.appBg,
+    },
+    heroFloralLayer: {
+      ...StyleSheet.absoluteFillObject,
+      overflow: 'hidden',
+      zIndex: 0,
+    },
+    heroFloralLeft: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      bottom: 0,
+      overflow: 'hidden',
+    },
+    heroFloralRight: {
+      position: 'absolute',
+      right: 0,
+      top: 10,
+      bottom: 0,
+      overflow: 'hidden',
+    },
     heroSection: {
+      position: 'relative',
+      zIndex: 2,
       paddingTop: 26,
-      paddingBottom: 12,
+      paddingBottom: 18,
       paddingHorizontal: 18,
       alignItems: 'center',
       maxWidth: 960,
@@ -619,7 +806,7 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
       paddingVertical: 7,
       paddingHorizontal: 14,
       borderRadius: 999,
-      backgroundColor: colors.cardBg,
+      backgroundColor: isDark ? 'rgba(17, 30, 23, 0.92)' : 'rgba(255, 255, 255, 0.94)',
       borderWidth: 1,
       borderColor: colors.divider,
       marginBottom: 14,
@@ -706,7 +893,7 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      backgroundColor: colors.cardBg,
+      backgroundColor: isDark ? 'rgba(17, 30, 23, 0.92)' : 'rgba(255, 255, 255, 0.95)',
       borderWidth: 1,
       borderColor: colors.divider,
       borderRadius: 12,
@@ -764,7 +951,7 @@ const getStyles = (colors: any, isDark: boolean, isWide: boolean) => {
     },
     statCard: {
       width: isWide ? '23.5%' : '48%',
-      backgroundColor: colors.cardBg,
+      backgroundColor: isDark ? 'rgba(17, 30, 23, 0.92)' : 'rgba(255, 255, 255, 0.95)',
       borderWidth: 1,
       borderColor: colors.divider,
       borderRadius: 12,

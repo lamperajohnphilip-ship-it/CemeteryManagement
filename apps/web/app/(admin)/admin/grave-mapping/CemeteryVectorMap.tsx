@@ -2335,6 +2335,7 @@ function CemeteryVectorMapComponent({
                   <button
                     type="button"
                     className={plotClassName}
+                    data-status={plot.status}
                     disabled={!mapDisplayLayers.graves}
                     aria-label={`${getDisplayPlotLabel(plot.label)}, ${plot.status}${plot.peopleCount && plot.peopleCount > 1 ? `, ${plot.peopleCount} people` : ''}${plot.name ? `, ${plot.name}` : ''}${plot.restingCount ? `, ${plot.restingCount} resting` : ''}`}
                     title={`${getDisplayPlotLabel(plot.label)} · ${plot.status}`}
