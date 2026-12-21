@@ -181,6 +181,8 @@ interface CemeteryVectorMapProps {
 const MIN_PLOT_WIDTH = 8;
 const MIN_PLOT_HEIGHT = 8;
 const MAX_PLOT_LAYERS = 100;
+const MIN_GROUND_WIDTH = MAP_WIDTH;
+const MIN_GROUND_HEIGHT = 1244;
 const DEFAULT_NEW_PLOT_SIZE = { width: 24, height: 48 };
 const MAP_DISPLAY_LAYERS = [
   { id: 'ground', label: 'Ground texture' },
@@ -324,39 +326,13 @@ function CemeteryVectorMapComponent({
   groundHeight = MAP_HEIGHT,
   onResizeGround,
 }: CemeteryVectorMapProps) {
-  const mapWidth = Math.max(MAP_WIDTH, groundWidth);
+  const mapWidth = Math.max(MIN_GROUND_WIDTH, groundWidth);
   const mapHeight = Math.max(MAP_HEIGHT, groundHeight);
   const canShrinkGround = (direction: 'top' | 'right' | 'bottom' | 'left') => {
-    const shrink = 200;
-    if (direction === 'right' && mapWidth <= MAP_WIDTH) return false;
-    if (direction === 'bottom' && mapHeight <= MAP_HEIGHT) return false;
-    if (direction === 'left' && mapWidth <= MAP_WIDTH) return false;
-    if (direction === 'top' && mapHeight <= MAP_HEIGHT) return false;
-
-    if (direction === 'right') {
-      const nextWidth = Math.max(MAP_WIDTH, mapWidth - shrink);
-      return plots.every(plot => !plot.position || plot.position.x + plot.position.width <= nextWidth)
-        && roads.every(road => road.points.every(point => point.x <= nextWidth))
-        && landmarks.every(landmark => landmark.x <= nextWidth)
-        && sections.every(section => section.x + section.width <= nextWidth);
+    if (direction === 'left' || direction === 'right') {
+      return mapWidth > MIN_GROUND_WIDTH;
     }
-    if (direction === 'bottom') {
-      const nextHeight = Math.max(MAP_HEIGHT, mapHeight - shrink);
-      return plots.every(plot => !plot.position || plot.position.y + plot.position.height <= nextHeight)
-        && roads.every(road => road.points.every(point => point.y <= nextHeight))
-        && landmarks.every(landmark => landmark.y <= nextHeight)
-        && sections.every(section => section.y + section.height <= nextHeight);
-    }
-    if (direction === 'left') {
-      return plots.every(plot => !plot.position || plot.position.x >= shrink)
-        && roads.every(road => road.points.every(point => point.x >= shrink))
-        && landmarks.every(landmark => landmark.x >= shrink)
-        && sections.every(section => section.x >= shrink);
-    }
-    return plots.every(plot => !plot.position || plot.position.y >= shrink)
-      && roads.every(road => road.points.every(point => point.y >= shrink))
-      && landmarks.every(landmark => landmark.y >= shrink)
-      && sections.every(section => section.y >= shrink);
+    return mapHeight > MIN_GROUND_HEIGHT;
   };
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -475,7 +451,7 @@ function CemeteryVectorMapComponent({
     if (!onResizeGround) return;
     const horizontal = direction === 'left' || direction === 'right';
     const currentSize = horizontal ? mapWidth : mapHeight;
-    const minimumSize = horizontal ? MAP_WIDTH : MAP_HEIGHT;
+    const minimumSize = horizontal ? MIN_GROUND_WIDTH : MIN_GROUND_HEIGHT;
     const nextSize = Math.max(minimumSize, Math.min(4000, currentSize + amount));
     const actualChange = nextSize - currentSize;
     if (!actualChange) return;
@@ -483,12 +459,12 @@ function CemeteryVectorMapComponent({
     if (direction === 'left') {
       setViewBox(current => clampViewBox({
         ...current,
-        x: current.x + actualChange,
+        x: Math.max(0, current.x + actualChange),
       }, nextSize, mapHeight));
     } else if (direction === 'top') {
       setViewBox(current => clampViewBox({
         ...current,
-        y: current.y + actualChange,
+        y: Math.max(0, current.y + actualChange),
       }, mapWidth, nextSize));
     }
 
@@ -3164,6 +3140,9 @@ function CemeteryVectorMapComponent({
             <div className={styles.groundAdjusterHeader}>
               <span>Map ground</span>
               <strong>{Math.round(mapWidth)} × {Math.round(mapHeight)}</strong>
+            </div>
+            <div style={{ fontSize: '0.68rem', color: '#64748b', textAlign: 'center', marginTop: -4, marginBottom: 4 }}>
+              Min default: {MIN_GROUND_WIDTH} × {MIN_GROUND_HEIGHT}
             </div>
             <div className={styles.groundAdjusterCompass}>
               <div className={styles.groundPreview} aria-hidden="true">
