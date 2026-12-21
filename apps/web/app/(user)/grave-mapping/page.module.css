@@ -1502,27 +1502,23 @@
 
 .statusFilterDot[data-status='all'] {
   border-color: var(--primary);
-  background: linear-gradient(135deg, #16a34a 25%, #64748b 25% 50%, #2563eb 50% 75%, #d97706 75%);
+  background: linear-gradient(135deg, #e5e2d5 25%, #b8d2bb 25% 50%, #bfd4d5 50% 75%, #dfc58e 75%);
 }
 
 .statusFilterDot[data-status='available'] {
-  background: #16a34a;
-  border-color: #15803d;
+  background: #e5e2d5;
 }
 
 .statusFilterDot[data-status='occupied'] {
-  background: #64748b;
-  border-color: #475569;
+  background: #b8d2bb;
 }
 
 .statusFilterDot[data-status='reserved'] {
-  background: #2563eb;
-  border-color: #1d4ed8;
+  background: #bfd4d5;
 }
 
 .statusFilterDot[data-status='maintenance'] {
-  background: #d97706;
-  border-color: #b45309;
+  background: #dfc58e;
 }
 
 .statusFilterCount {

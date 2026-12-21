@@ -1391,23 +1391,19 @@
 }
 
 .statusLegendAvailable {
-  background: #16a34a;
-  border-color: #15803d;
+  background: #e5e2d5;
 }
 
 .statusLegendOccupied {
-  background: #64748b;
-  border-color: #475569;
+  background: #b8d2bb;
 }
 
 .statusLegendReserved {
-  background: #2563eb;
-  border-color: #1d4ed8;
+  background: #bfd4d5;
 }
 
 .statusLegendMaintenance {
-  background: #d97706;
-  border-color: #b45309;
+  background: #dfc58e;
 }
 
 .mapFooter span:nth-child(6) {

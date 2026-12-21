@@ -2,42 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import { getDefaultPlotPosition } from '../app/(admin)/admin/grave-mapping/mapGeometry';
-import type { GravePlotStatus, PublicCemeteryMap } from '../lib/cemetery-map';
+import type { PublicCemeteryMap } from '../lib/cemetery-map';
 import { drawAerialGround } from '../lib/cemetery-ground-texture';
-
-const PLOT_STATUS_PALETTE: Record<
-	GravePlotStatus,
-	{ top: string; mid: string; bottom: string; border: string; accent: string }
-> = {
-	available: {
-		top: '#ECFDF3',
-		mid: '#D1FAE5',
-		bottom: '#A7F3D0',
-		border: '#15803D',
-		accent: '#16A34A',
-	},
-	occupied: {
-		top: '#ECE9E2',
-		mid: '#D6D1C7',
-		bottom: '#B8B1A4',
-		border: '#57534E',
-		accent: '#64748B',
-	},
-	reserved: {
-		top: '#EFF6FF',
-		mid: '#DBEAFE',
-		bottom: '#BFDBFE',
-		border: '#1D4ED8',
-		accent: '#2563EB',
-	},
-	maintenance: {
-		top: '#FFFBEB',
-		mid: '#FEF3C7',
-		bottom: '#FDE68A',
-		border: '#B45309',
-		accent: '#D97706',
-	},
-};
 
 interface CemeteryMapCanvasProps {
 	map: PublicCemeteryMap;
@@ -144,30 +110,27 @@ export default function CemeteryMapCanvas({
 			const centerX = position.x + position.width / 2;
 			const centerY = position.y + position.height / 2;
 			const rotation = (position.rotation ?? 0) * (Math.PI / 180);
-			const palette = PLOT_STATUS_PALETTE[plot.status] ?? PLOT_STATUS_PALETTE.occupied;
-			const halfW = position.width / 2;
-			const halfH = position.height / 2;
-			const accentHeight = Math.max(3, Math.min(6, position.height * 0.22));
 
 			context.save();
 			context.globalAlpha = visiblePlotIds.has(plot.id) ? 1 : 0.18;
 			context.translate(centerX, centerY);
 			context.rotate(rotation);
 
-			const plotGradient = context.createLinearGradient(0, -halfH, 0, halfH);
-			plotGradient.addColorStop(0, palette.top);
-			plotGradient.addColorStop(0.62, palette.mid);
-			plotGradient.addColorStop(1, palette.bottom);
+			const plotGradient = context.createLinearGradient(0, -position.height / 2, 0, position.height / 2);
+			if (plot.referenceBlue) {
+				plotGradient.addColorStop(0, '#e2eff0');
+				plotGradient.addColorStop(0.62, '#bfd4d5');
+				plotGradient.addColorStop(1, '#8ba9ab');
+			} else {
+				plotGradient.addColorStop(0, '#e7e8df');
+				plotGradient.addColorStop(0.62, '#cfd1c7');
+				plotGradient.addColorStop(1, '#a7aa9d');
+			}
 			context.fillStyle = plotGradient;
-			context.fillRect(-halfW, -halfH, position.width, position.height);
-
-			// Crisp top status indicator bar (drawn on the same canvas with zero DOM overhead)
-			context.fillStyle = palette.accent;
-			context.fillRect(-halfW, -halfH, position.width, accentHeight);
-
-			context.strokeStyle = palette.border;
+			context.fillRect(-position.width / 2, -position.height / 2, position.width, position.height);
+			context.strokeStyle = '#777a72';
 			context.lineWidth = 1;
-			context.strokeRect(-halfW, -halfH, position.width, position.height);
+			context.strokeRect(-position.width / 2, -position.height / 2, position.width, position.height);
 			context.restore();
 		}
 
